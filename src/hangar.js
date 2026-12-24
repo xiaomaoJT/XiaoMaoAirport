@@ -105,6 +105,7 @@ export class Hangar {
     disc.position.y = -0.45;
     disc.receiveShadow = true;
     this.scene.add(disc);
+    this.disc = disc;
 
     const ring = new THREE.Mesh(
       new THREE.TorusGeometry(21.2, 0.24, 8, 96),
@@ -114,6 +115,7 @@ export class Hangar {
     ring.position.y = 0.05;
     this.scene.add(ring);
     this.ring = ring;
+    this.baseDiscR = 21;
 
     // 地平线网格
     const grid = new THREE.GridHelper(160, 40, '#1c4d66', '#12283a');
@@ -187,7 +189,8 @@ export class Hangar {
 
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
-      this.dist = Math.max(24, Math.min(110, this.dist + e.deltaY * 0.06));
+      const minD = this.discR * 1.45, maxD = this.discR * 5.5;
+      this.dist = Math.max(minD, Math.min(maxD, this.dist + e.deltaY * 0.06));
     }, { passive: false });
 
     // 双指缩放
@@ -205,7 +208,8 @@ export class Hangar {
         const [a, b] = [...touches.values()];
         const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
         if (this.pinchStart) {
-          this.dist = Math.max(24, Math.min(110, this.dist * (this.pinchStart / Math.max(1, d))));
+          const minD = this.discR * 1.45, maxD = this.discR * 5.5;
+          this.dist = Math.max(minD, Math.min(maxD, this.dist * (this.pinchStart / Math.max(1, d))));
         }
         this.pinchStart = d;
       }
@@ -239,15 +243,25 @@ export class Hangar {
       this.planeHolder.add(normalizedRoot);
       this.planeHolder.updateMatrixWorld(true);
 
-      // 按翼展定距（模型已归一化到米制）
+      // 圆盘与镜头距离随翼展自适应：翼展约占圆盘直径 80%，各机型视觉比例一致
       const span = planeConfig?.wingspan || 36;
-      this.baseDist = Math.max(30, span * 2.05);
+      this.discR = Math.max(11, span * 0.62);
+      const k = this.discR / this.baseDiscR;
+      this.disc.scale.set(k, 1, k);
+      this.ring.scale.set(k, k, 1);
+      this.key.shadow.camera.left = -(this.discR + 3);
+      this.key.shadow.camera.right = this.discR + 3;
+      this.key.shadow.camera.top = this.discR + 3;
+      this.key.shadow.camera.bottom = -(this.discR + 3);
+      this.key.shadow.camera.updateProjectionMatrix();
+      this.baseDist = Math.max(22, this.discR * 2.8);
       const box2 = new THREE.Box3().setFromObject(this.planeHolder);
       const s2 = box2.getSize(new THREE.Vector3());
       this.targetY = s2.y * 0.45;
     }
     this.theta = Math.PI * 0.5;
     this.phi = 0.22;
+    this.discR = this.discR || this.baseDiscR;
     this.dist = this.baseDist || 58;
     this.idleTime = 0;
     this.autoRotate = true;
