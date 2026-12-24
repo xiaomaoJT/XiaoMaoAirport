@@ -62,7 +62,11 @@ export class Cockpit {
     this.yoke.addEventListener('pointercancel', endYoke);
 
     const onThrottle = (e) => {
-      if (this.state.mode.autoThrottle) return;
+      // 玩家一碰油门杆即接管推力，自动油门让位
+      if (this.state.manualThrottle !== true) {
+        this.state.manualThrottle = true;
+        this.cb.onManualThrottle?.();
+      }
       const r = rectOf(this.throttle.querySelector('.throttle-track'));
       const v = 1 - (e.clientY - r.top) / r.height;
       this.state.throttle = Math.max(0, Math.min(1, v));
@@ -71,7 +75,7 @@ export class Cockpit {
     this.throttle.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.throttlePointer = e.pointerId;
-      this.throttle.setPointerCapture(e.pointerId);
+      try { this.throttle.setPointerCapture(e.pointerId); } catch (_) {}
       onThrottle(e);
       this.cb.onTouch?.();
     });
@@ -126,7 +130,7 @@ export class Cockpit {
     document.getElementById('btn-brake').classList.toggle('hidden', l1);
     document.getElementById('btn-assist').classList.toggle('hidden', !l1);
     document.getElementById('hud-mode').textContent = mode.name;
-    this.throttle.style.opacity = l1 ? '0.72' : '1';
+    this.throttle.style.opacity = '1';
   }
 
   renderThrottle() {

@@ -90,8 +90,8 @@ function normalizeAircraft(root, planeConfig) {
 
   const turn = new THREE.Group();
   turn.add(wrapper);
+  // 补件统一挂在已转正的 turn 下，不再额外旋转 normYaw
   const partsGroup = new THREE.Group();
-  partsGroup.rotation.y = normYaw;
   turn.add(partsGroup);
 
   const scaledLength = targetLength || (len * scale);
@@ -103,94 +103,33 @@ function addProceduralParts(result) {
   const span = result.wingspan;
   const len = result.length;
 
-  const flapMat = new THREE.MeshStandardMaterial({ color: '#eef3f8', roughness: 0.45, metalness: 0.2 });
-  const gearMat = new THREE.MeshStandardMaterial({ color: '#3a444e', roughness: 0.7, metalness: 0.3 });
-  const tireMat = new THREE.MeshStandardMaterial({ color: '#1f252b', roughness: 0.95 });
-  const jetMat = new THREE.MeshBasicMaterial({ color: '#a8dcff', transparent: true, opacity: 0.32, depthWrite: false });
-
-  // 襟翼：机翼后缘（机头 -Z，后缘在 +Z 侧）；收起时隐藏，放下才显现
-  const flaps = [];
-  for (const side of [-1, 1]) {
-    const pivot = new THREE.Group();
-    pivot.position.set(side * span * 0.24, 1.35, len * 0.06);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(span * 0.16, 0.12, len * 0.05), flapMat);
-    blade.position.z = len * 0.025;
-    pivot.add(blade);
-    pivot.visible = false;
-    group.add(pivot);
-    flaps.push(pivot);
-  }
-
-  // 起落架（高精模型已有可独立缩放的轮子，低模用补件）
-  const gearGroup = new THREE.Group();
-  if (result.hasOwnWheels) {
-    gearGroup.visible = false; // 由自带 wheel 节点承担
-  } else {
-    const strutGeo = new THREE.CylinderGeometry(0.18, 0.18, 2.4, 6);
-    const tireGeo = new THREE.CylinderGeometry(0.7, 0.7, 0.36, 10);
-    for (const [x, z] of [[0, -len * 0.36], [-span * 0.1, len * 0.02], [span * 0.1, len * 0.02]]) {
-      const strut = new THREE.Mesh(strutGeo, gearMat);
-      strut.position.set(x, 1.2, z);
-      gearGroup.add(strut);
-      for (const dx of [-0.28, 0.28]) {
-        const tire = new THREE.Mesh(tireGeo, tireMat);
-        tire.rotation.z = Math.PI / 2;
-        tire.position.set(x + dx, 0.7, z);
-        gearGroup.add(tire);
-      }
-    }
-    group.add(gearGroup);
-  }
-
-  // 引擎喷流（翼下两台）
+  // 精模自带航行灯、襟翼、副翼、舵面与起落架；不再叠加程序补件，
+  // 避免坐标系差异导致零件悬浮在机翼外。这里只保留随油门变化的发动机尾焰。
   const jets = [];
+  const outerMat = new THREE.MeshBasicMaterial({
+    color: '#ff9b3d', transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+  });
+  const coreMat = new THREE.MeshBasicMaterial({
+    color: '#cdeaff', transparent: true, opacity: 0,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+  });
   for (const side of [-1, 1]) {
-    const jet = new THREE.Mesh(new THREE.ConeGeometry(0.65, 3.6, 10, 1, true), jetMat.clone());
-    jet.rotation.x = Math.PI / 2; // 尖端朝 +Z（后方）
-    jet.position.set(side * span * 0.17, 1.0, len * 0.03);
+    const jet = new THREE.Group();
+    const outer = new THREE.Mesh(new THREE.ConeGeometry(0.52, 3.4, 12, 1, true), outerMat.clone());
+    const core = new THREE.Mesh(new THREE.ConeGeometry(0.26, 2.1, 10, 1, true), coreMat.clone());
+    outer.rotation.x = Math.PI / 2;  // 尖端朝 +Z（机尾方向）
+    core.rotation.x = Math.PI / 2;
+    outer.position.z = 1.3;
+    core.position.z = 0.75;
+    jet.add(outer, core);
+    jet.position.set(side * span * 0.175, 1.15, len * 0.055);
+    jet.visible = false;
     group.add(jet);
-    jets.push(jet);
+    jets.push({ group: jet, outer, core });
   }
 
-  // 翼尖航行灯（partsGroup 已按 normYaw 翻转，故 X 取反使左红右绿）
-  const navL = new THREE.Mesh(new THREE.SphereGeometry(0.42, 8, 6), new THREE.MeshBasicMaterial({ color: '#ff5a5a' }));
-  navL.position.set(span * 0.5, 1.4, len * 0.02);
-  const navR = navL.clone();
-  navR.material = new THREE.MeshBasicMaterial({ color: '#5ef2a0' });
-  navR.position.x = -span * 0.5;
-  const beacon = new THREE.Mesh(new THREE.SphereGeometry(0.4, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
-  beacon.position.set(0, 3.6, len * 0.44);
-  group.add(navL, navR, beacon);
-
-  // 副翼（外翼后缘）：随滚转输入反向偏转
-  const ailerons = [];
-  for (const side of [-1, 1]) {
-    const pivot = new THREE.Group();
-    pivot.position.set(side * span * 0.40, 1.28, len * 0.055);
-    const blade = new THREE.Mesh(new THREE.BoxGeometry(span * 0.09, 0.10, len * 0.032), flapMat);
-    blade.position.z = len * 0.016;
-    pivot.add(blade);
-    group.add(pivot);
-    ailerons.push(pivot);
-  }
-
-  // 升降舵（尾翼后缘）
-  const elevator = new THREE.Group();
-  elevator.position.set(0, 2.05, len * 0.475);
-  const elevBlade = new THREE.Mesh(new THREE.BoxGeometry(span * 0.14, 0.10, len * 0.032), flapMat);
-  elevBlade.position.z = len * 0.016;
-  elevator.add(elevBlade);
-  group.add(elevator);
-
-  // 方向舵（垂直尾翼后缘）
-  const rudder = new THREE.Group();
-  rudder.position.set(0, 4.2, len * 0.478);
-  const rudBlade = new THREE.Mesh(new THREE.BoxGeometry(0.12, 1.9, len * 0.028), flapMat);
-  rudBlade.position.z = len * 0.014;
-  rudder.add(rudBlade);
-  group.add(rudder);
-
-  return { flaps, gearGroup, jets, beacon, navL, navR, ailerons, elevator, rudder };
+  return { jets };
 }
 
 export async function createAircraft(planeConfig) {
@@ -232,27 +171,9 @@ export async function createAircraft(planeConfig) {
 }
 
 export function updateAircraftVisuals(aircraft, state, time) {
-  const { parts, wheelNodes, config } = aircraft;
-  const flapAngle = state.flaps * 0.62; // 最大约 35°
-  for (const p of parts.flaps) {
-    p.visible = state.flaps > 0.05;
-    p.rotation.x = -flapAngle;
-  }
+  const { parts, wheelNodes } = aircraft;
 
-  // 副翼（滚转输入）与升降舵（俯仰输入）真实偏转
-  if (parts.ailerons) {
-    const a = -state.rollInput * 0.42;
-    parts.ailerons[0].rotation.x = a;  // 左副翼
-    parts.ailerons[1].rotation.x = -a; // 右副翼
-  }
-  if (parts.elevator) {
-    parts.elevator.rotation.x = -state.pitchInput * 0.34;
-  }
-  if (parts.rudder) {
-    parts.rudder.rotation.y = state.yawInput * 0.38;
-  }
-
-  // 起落架收放（带动画过渡）
+  // 起落架收放（仅针对自带独立轮子的模型）
   const target = state.gear > 0.5 ? 1 : 0;
   parts.gearAnim = parts.gearAnim === undefined ? target : parts.gearAnim;
   parts.gearAnim += (target - parts.gearAnim) * Math.min(1, 0.08);
@@ -260,17 +181,19 @@ export function updateAircraftVisuals(aircraft, state, time) {
   if (wheelNodes.length) {
     for (const w of wheelNodes) w.scale.setScalar(gearScale);
   }
-  parts.gearGroup.visible = !wheelNodes.length && parts.gearAnim > 0.05;
-  parts.gearGroup.scale.setScalar(gearScale);
 
-  // 喷流随机油量变化（仅空中可见，避免地面滑跑时遮挡跑道）
+  // 发动机尾焰：随油门推力增长而拉长、变亮，带轻微高频抖动
+  const t = state.throttle || 0;
+  const thrustFx = Math.max(0, (t - 0.35) / 0.65);
+  const flicker = 0.92 + Math.sin(time * 37) * 0.06 + Math.sin(time * 63) * 0.03;
+  const speedBoost = 1 + Math.min(0.5, (state.speed || 0) / 260);
   for (const jet of parts.jets) {
-    const t = state.throttle;
-    jet.scale.set(0.6 + t * 0.5, 0.5 + t * 1.2, 0.6 + t * 0.5);
-    jet.material.opacity = 0.06 + t * 0.2;
-    jet.visible = !state.onGround && t > 0.08;
+    jet.group.visible = thrustFx > 0.02;
+    if (!jet.group.visible) continue;
+    const lenScale = (0.45 + thrustFx * 1.35) * speedBoost * flicker;
+    jet.outer.scale.set(0.7 + thrustFx * 0.45, 0.7 + thrustFx * 0.45, lenScale);
+    jet.core.scale.set(0.65 + thrustFx * 0.35, 0.65 + thrustFx * 0.35, lenScale * 0.9);
+    jet.outer.material.opacity = 0.14 + thrustFx * 0.42;
+    jet.core.material.opacity = 0.18 + thrustFx * 0.55;
   }
-
-  // 频闪灯
-  parts.beacon.visible = Math.sin(time * 4) > 0.4;
 }

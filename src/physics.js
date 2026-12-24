@@ -41,7 +41,8 @@ export function createFlightState(config, startPos = { x: 0, y: 0, z: 1120 }) {
     pitchInput: 0,
     rollInput: 0,
     yawInput: 0,
-    autoAssist: true,
+    autoAssist: false,
+    manualThrottle: false,
     /**
      * 地面高度查询函数 (x,z) => y。
      * 必须由外部注入 world 的高度表 —— 这样物理判定与渲染网格同源，
@@ -100,7 +101,7 @@ export function stepFlight(state, mode, dt, guide = null) {
   const rho = airDensity(state.pos.y);
 
   /* ---------- 1. 自动油门（L1） ---------- */
-  if (mode.autoThrottle) {
+  if (mode.autoThrottle && !state.manualThrottle) {
     let targetSpeed;
     if (state.onGround) targetSpeed = c.vRotate * 1.10;
     else if (guide?.phase === 'climb') targetSpeed = c.vCruise * 0.80;
@@ -241,10 +242,11 @@ export function stepFlight(state, mode, dt, guide = null) {
     state.verticalSpeed = 0;
     state.flightPathAngle = 0;
 
-    // 地面转向：前轮转向，低速才有效
-    const steerAuthority = clamp(state.speed / 22, 0, 1);
-    const steerRate = 0.42 * steerAuthority;
-    state.yaw += (state.yawInput * steerRate) * dt;
+    // 地面转向：前轮转向，驾驶杆左右直接控制（低速也保留基础转向权限）
+    const steerInput = state.yawInput || state.rollInput || 0;
+    const steerAuthority = 0.28 + 0.72 * clamp(state.speed / 25, 0, 1);
+    const steerRate = 0.55 * steerAuthority;
+    state.yaw -= steerInput * steerRate * dt;
     state.roll = approach(state.roll, 0, 2.2 * dt);
 
     // 地面姿态：机头可抬起准备离地，但受速度限制（没到抬轮速度抬也没用）
@@ -360,14 +362,48 @@ export function stepFlight(state, mode, dt, guide = null) {
     state.pos.z += state.wind.z * dt * k;
   }
 
-  /* ---------- 5. 接地判定 ---------- */
-  // 关键：接地高度必须取「真实地面高度」，而不是海平面 0。
-  // 世界地形最高 1700m，若用 y<=0 判断，低空飞越山体时飞机会直接穿过山体（穿模）。
-  const groundY = state.groundHeight ? state.groundHeight(state.pos.x, state.pos.z) : 0;
+  /**
+ * 多点采样飞机外形覆盖范围内的最高地面高度。
+ * 单采样中心点会让翼尖/机头在陡坡上插入山体，造成"撞山穿模"。
+ */
+function sampleGroundEnvelope(state) {
+  const gh = state.groundHeight;
+  if (!gh) return 0;
+  const sp = state.config?.wingspan || 40;
+  const ln = state.config?.length || 45;
+  const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw);
+  const pts = [
+    [0, 0], [0, -ln * 0.44], [0, ln * 0.44],
+    [-sp * 0.46, 0], [sp * 0.46, 0],
+    [-sp * 0.32, -ln * 0.28], [sp * 0.32, -ln * 0.28]
+  ];
+  let max = -Infinity;
+  for (const [lx, lz] of pts) {
+    const wx = state.pos.x + lx * cy + lz * sy;
+    const wz = state.pos.z - lx * sy + lz * cy;
+    const h = gh(wx, wz);
+    if (h > max) max = h;
+  }
+  return max;
+}
+
+/* ---------- 5. 接地判定 ---------- */
+  // 关键：取飞机外形覆盖范围内的最高地面高度，而非只测中心点或海平面 0
+  const groundY = sampleGroundEnvelope(state);
   state.groundY = groundY;
+  const onStrip = state.overRunway ? state.overRunway(state.pos.x, state.pos.z) : true;
+
+  // 地面滑跑冲出跑道撞上隆起地形
+  if (state.onGround && groundY > state.pos.y + 12 && !onStrip) {
+    return { landed: true, hard: true, impactVS: -state.speed * 0.25, crash: true };
+  }
 
   if (!state.onGround && state.pos.y <= groundY) {
     state.pos.y = groundY;
+    // 非跑道区域触地 = 撞山，直接触发爆炸，而不是当作普通着陆
+    if (!onStrip) {
+      return { landed: true, hard: true, impactVS: state.verticalSpeed, crash: true };
+    }
     const vs = state.verticalSpeed;
     const yawRate = state.yaw - (state.yaw - 0); // 上一帧偏航差
     const hard = vs < -4.5 || state.gear < 0.5 || Math.abs(state.roll) > 0.30 ||
@@ -393,8 +429,9 @@ export function stepFlight(state, mode, dt, guide = null) {
     state.agl = clearance;
     const sinkRate = -state.verticalSpeed;
     // AGL < 25m 且下沉率大 → 危险；AGL < 8m → 撞山
-    state.terrainWarn = clearance < 60 && sinkRate > 4;
-    if (clearance < 6 && sinkRate > 2) {
+    state.terrainWarn = clearance < 80 && (sinkRate > 4 || clearance < 25);
+    // 平飞撞上陡坡（下沉率≈0）同样必须判定撞山，否则直接穿模
+    if ((clearance < 3 && !onStrip) || (clearance < 6 && sinkRate > 2)) {
       return { landed: true, hard: true, impactVS: state.verticalSpeed, crash: true };
     }
   } else if (!state.onGround) {

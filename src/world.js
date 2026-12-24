@@ -205,6 +205,101 @@ export class World {
     this.buildAirports();
     this.buildClouds();
     this.buildFarScenery();
+    this.buildEasterEggs();
+  }
+
+  /* ---------- 地图彩蛋：「小宇仔」等专属地标 ---------- */
+  buildEasterEggs() {
+    const makeTex = (text, sub = '', theme = 'gold') => {
+      const cv = document.createElement('canvas');
+      cv.width = 1024; cv.height = 384;
+      const ctx = cv.getContext('2d');
+      ctx.clearRect(0, 0, cv.width, cv.height);
+      const pal = theme === 'gold'
+        ? { bg: 'rgba(18, 32, 52, 0.42)', line: '#ffd977', fill: '#fff6d6', glow: '#ffb43c' }
+        : { bg: 'rgba(16, 48, 72, 0.38)', line: '#7fe6ff', fill: '#eafcff', glow: '#3bc4ff' };
+      // 圆角底板
+      ctx.fillStyle = pal.bg;
+      ctx.beginPath();
+      ctx.roundRect(18, 18, 988, 348, 44);
+      ctx.fill();
+      ctx.strokeStyle = pal.line;
+      ctx.lineWidth = 8;
+      ctx.stroke();
+      // 主标题
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.font = '900 172px "PingFang SC", "Microsoft YaHei", sans-serif';
+      ctx.shadowColor = pal.glow;
+      ctx.shadowBlur = 28;
+      ctx.lineWidth = 12;
+      ctx.strokeStyle = 'rgba(10, 22, 40, 0.75)';
+      ctx.strokeText(text, 512, sub ? 168 : 192);
+      ctx.fillStyle = pal.fill;
+      ctx.fillText(text, 512, sub ? 168 : 192);
+      ctx.shadowBlur = 0;
+      if (sub) {
+        ctx.font = '700 54px "PingFang SC", sans-serif';
+        ctx.fillStyle = pal.line;
+        ctx.fillText(sub, 512, 296);
+      }
+      const tex = new THREE.CanvasTexture(cv);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.anisotropy = 4;
+      return tex;
+    };
+
+    const makeGround = (tex, x, z, y, w, h, rot = 0) => {
+      const m = new THREE.Mesh(
+        new THREE.PlaneGeometry(w, h),
+        new THREE.MeshBasicMaterial({ map: tex, transparent: true, opacity: 0.92, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -3 })
+      );
+      m.rotation.x = -Math.PI / 2;
+      m.rotation.z = rot;
+      m.position.set(x, y + 1.2, z);
+      this.root.add(m);
+    };
+
+    const makeSign = (tex, x, y, z, w = 260) => {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, transparent: true, depthWrite: false }));
+      sp.scale.set(w, w * 0.375, 1);
+      sp.position.set(x, y + w * 0.36, z);
+      this.root.add(sp);
+    };
+
+    const home = this.map.airports[0];
+    // 跑道两侧平整区的巨型地面彩绘（起飞瞬间就能看到）
+    makeGround(makeTex('小宇仔', 'XIAOMAO · 6岁机长专属', 'gold'),
+      home.x + 190, home.z + 420, home.elevation, 170, 64, -Math.PI / 2);
+    makeGround(makeTex('XIAOMAO', '小宇仔的机场', 'blue'),
+      home.x - 190, home.z - 380, home.elevation, 190, 71, Math.PI / 2);
+    makeGround(makeTex('加油！', '飞向蓝天', 'gold'),
+      home.x + 210, home.z - 620, home.elevation, 120, 45, -Math.PI / 2);
+
+    // 各机场上空的悬浮欢迎牌
+    const greetings = ['小宇仔 · 到此一飞', '小宇仔的天空', '小宇仔加油站', '小宇仔降落点'];
+    this.map.airports.forEach((ap, i) => {
+      const tex = makeTex(i === 0 ? '小宇仔' : greetings[i % greetings.length], ap.name, i % 2 ? 'blue' : 'gold');
+      makeSign(tex, ap.x + (ap.runwayWidth || 60) * 0.5 + 120, ap.elevation + 35, ap.z - 260, 240);
+    });
+
+    // 在地图山脊上找几处高地，立「小宇仔」地标牌供探索
+    const H = this.field.height;
+    const half = 22000;
+    let peaks = [];
+    for (let gx = -3; gx <= 3; gx++) {
+      for (let gz = -3; gz <= 3; gz++) {
+        const x = gx * half / 3, z = gz * half / 3;
+        const h = H(x, z);
+        peaks.push({ x, z, h });
+      }
+    }
+    peaks.sort((a, b) => b.h - a.h);
+    const peakTex = makeTex('⭐ 小宇仔 ⭐', '山顶彩蛋 · 找到我啦', 'gold');
+    for (const p of peaks.slice(0, 3)) {
+      if (p.h < 120) continue;
+      makeSign(peakTex, p.x, this.groundHeight(p.x, p.z), p.z, 320);
+    }
   }
 
   /* ---------- 光照 ---------- */
@@ -1438,6 +1533,19 @@ export class World {
    *  2) 用解析高度判断 → 与渲染网格有偏差，飞机贴着山面却判定还在空中
    * 用同一张高度表，两者永远不会脱节。
    */
+  /** 判断坐标是否位于任一机场跑道范围（接地判定用于区分正常着陆与撞山） */
+  isOverRunway(x, z) {
+    for (const ap of this.map.airports) {
+      const dx = x - ap.x, dz = z - ap.z;
+      const c = Math.cos(-ap.heading), sn = Math.sin(-ap.heading);
+      const lx = dx * c + dz * sn;
+      const lz = -dx * sn + dz * c;
+      if (Math.abs(lx) <= (ap.runwayWidth || 60) * 0.5 + 22 &&
+          Math.abs(lz) <= (ap.runwayLength || 3000) * 0.5 + 60) return true;
+    }
+    return false;
+  }
+
   groundHeight(x, z) {
     const H = this.heightTable;
     if (!H) return 0;

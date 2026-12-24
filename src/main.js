@@ -309,6 +309,7 @@ function startMission() {
   flight = createFlightState(planeConfig, { x: home.x, y: home.elevation, z: startZ });
   // 接入地面高度查询与风 —— 与渲染网格同源，杜绝穿模
   flight.groundHeight = (x, z) => world.groundHeight(x, z);
+  flight.overRunway = (x, z) => world.isOverRunway(x, z);
   if (world.windVector) flight.wind.copy(world.windVector);
   flight.mode = mode;
   flightElapsed = 0;
@@ -396,7 +397,8 @@ function startMission() {
     onTouch: () => voice.unlock(),
     onFlaps: (v) => voice.chime('ok'),
     onGear: (v) => voice.chime('ok'),
-    onAssist: (v) => voice.say(v ? '自动辅助已开启，我会帮你对准跑道' : '自动辅助已关闭，全部交给你啦', { force: true })
+    onAssist: (v) => voice.say(v ? '自动辅助已开启，我会帮你对准跑道' : '自动辅助已关闭，全部交给你啦', { force: true }),
+    onManualThrottle: () => voice.say('油门已切换为手动控制', { force: true })
   });
   cockpit.applyMode(mode);
 
