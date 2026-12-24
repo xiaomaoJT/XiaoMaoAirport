@@ -1,6 +1,6 @@
 # 素材台账（本地个人测试用途）
 
-> 本项目仅用于本地个人测试玩耍，不发布、不商用。以下记录每个外部模型与贴图的来源与授权状态，供后续扩展或分享时核对。
+> 本项目用于个人试玩与公开非商业演示，不商用。以下记录每个外部模型与贴图的来源与授权状态；其中 amvlab 系列（CC BY 4.0）已按许可要求在本文档与 `public/models/AMVLAB-LICENSE.txt` 中署名、附许可链接并说明修改。
 
 ## 一、3D 模型
 
@@ -73,9 +73,9 @@ Mint 模型均为 CC0 1.0 Universal（public domain dedication），可商用、
 | B747-8 | 待下载 | Sketchfab `Free Boeing 747 Replica (Low-Poly / Basic Model)`，57.5k 面，**CC BY**，需署名 |
 | 更精细的 A380 | 备选 | Sketchfab `Airbus A380 — G-XLEA`，377k 面，**CC0**，需 Blender 减面到约 10 万面后再用 |
 
-## 五、若将来要公开发布，需处理的授权事项
+## 五、公开发布授权核对（当前状态）
 
-1. **amvlab 系列（CC BY 4.0）**：A320neo / A350 / A380 / B737 / B787 五个模型需在游戏内或 README 标注作者、许可链接、并说明做过修改。
+1. **amvlab 系列（CC BY 4.0）**：A320neo / A350 / A380 / B737 / B787 五个模型已在本台账与 `public/models/AMVLAB-LICENSE.txt` 标注作者、许可链接及修改说明；若嵌入游戏内展示页，可再补一行 credits。
 2. **Grab3D / Poly Haven / Mint**：CC0，无需署名，但建议在 credits 页列出来源以示尊重。
 3. **本次新增的地面设备模型**：全部 Mint CC0，同样无需署名。
 4. 若替换掉 amvlab 模型为全 CC0 组合，则整个项目可做到零署名发布。
