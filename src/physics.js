@@ -42,6 +42,15 @@ export function createFlightState(config, startPos = { x: 0, y: 0, z: 1120 }) {
     rollInput: 0,
     yawInput: 0,
     autoAssist: true,
+    /**
+     * 地面高度查询函数 (x,z) => y。
+     * 必须由外部注入 world 的高度表 —— 这样物理判定与渲染网格同源，
+     * 飞机绝不会穿过山体。缺失时退化为海平面（仅用于离线物理测试）。
+     */
+    groundHeight: null,
+    wind: new THREE.Vector3(0, 0, 0),
+    agl: 0,
+    terrainWarn: false,
     // 触地记录
     touchdownVS: 0,
     touchdownRoll: 0,
@@ -114,18 +123,24 @@ export function stepFlight(state, mode, dt, guide = null) {
   }
 
   /* ---------- 2. 姿态控制 ---------- */
-  const pitchLim = l1 ? [-0.16, 0.24] : [-0.30, 0.36];
-  const rollLim = l1 ? [-0.42, 0.42] : [-0.68, 0.68];
+  const pitchLim = l1 ? [-0.26, 0.28] : [-0.38, 0.38];
+  const rollLim = l1 ? [-0.52, 0.52] : [-0.72, 0.72];
+  // 玩家是否主动操纵俯仰：任何自动辅助都必须给玩家输入让位，
+  // 否则「拨杆往下机头却不低头」。
+  const playerPitch = Math.abs(state.pitchInput) > 0.07;
+  const playerRoll = Math.abs(state.rollInput) > 0.07;
 
-  // L1 自动抬轮：滑跑达到抬轮速度后自动柔和抬头（6 岁孩子不需要精准操作）
-  // 必须在计算 targetPitch 之前更新 pitchInput
-  if (l1 && state.onGround) {
+  let targetPitch = state.pitchInput < 0
+    ? state.pitchInput * -pitchLim[0]   // 压杆低头：用负向权限
+    : state.pitchInput * pitchLim[1];
+  let targetRoll = -state.rollInput * (state.rollInput < 0 ? -rollLim[0] : rollLim[1]);
+
+  // L1 自动抬轮：滑跑达到抬轮速度后自动柔和抬头（仅在玩家没有主动压杆时）
+  // 直接作用于 targetPitch，不写回 state.pitchInput，避免被下一帧误判为玩家输入
+  if (l1 && state.onGround && !playerPitch) {
     const autoPitch = clamp((state.speed - c.vRotate * 0.78) / (c.vRotate * 0.32), 0, 1) * 0.70;
-    state.pitchInput = Math.max(state.pitchInput, autoPitch);
+    targetPitch = Math.max(targetPitch, autoPitch * pitchLim[1]);
   }
-
-  let targetPitch = state.pitchInput * pitchLim[1];
-  let targetRoll = -state.rollInput * rollLim[1];
 
   // 气动配平稳定性（静态稳定性）
   // 真实飞机有纵向静稳定性：机头会自然趋向「航迹角 + 配平迎角」。
@@ -140,7 +155,8 @@ export function stepFlight(state, mode, dt, guide = null) {
 
   // L1 自动稳定：用「目标爬升率闭环」控制姿态，孩子不需要精细操纵
   // 原理：先算出维持目标爬升率所需的迎角，再反推机头俯仰角
-  if (l1 && !state.onGround) {
+  // 玩家一旦推杆/拉杆，立即交还控制权，实现上下左右自由飞行
+  if (l1 && !state.onGround && !playerPitch) {
     if (guide?.phase === 'approach') {
       // 进近：柔和压杆跟随下滑道
       const altErr = guide.target ? guide.target.y - state.pos.y : 0;
@@ -162,8 +178,8 @@ export function stepFlight(state, mode, dt, guide = null) {
     }
   }
 
-  // L1 进近辅助：柔和对准跑道与下滑道
-  if (l1 && state.autoAssist && guide?.target &&
+  // L1 进近辅助：柔和对准跑道与下滑道（玩家主动操纵时让位）
+  if (l1 && state.autoAssist && !playerPitch && !playerRoll && guide?.target &&
       (guide.phase === 'approach' || guide.phase === 'landing')) {
     const t = guide.target;
     const dx = t.x - state.pos.x;
@@ -193,7 +209,7 @@ export function stepFlight(state, mode, dt, guide = null) {
 
   // 离地后迎角建立：真实飞机离地后需要维持足够迎角才能保持升力。
   // 若迎角过小，飞机升力不足会立刻掉回地面。
-  if (state.justLifted !== undefined && state.justLifted < 2.5 && !state.onGround) {
+  if (state.justLifted !== undefined && state.justLifted < 1.2 && !state.onGround && !playerPitch) {
     const minAlpha = 0.085;   // 约 4.9°，保证升力接近重量
     if (state.alpha < minAlpha) {
       // 通过抬高机头（而非压低）来提高迎角
@@ -335,9 +351,24 @@ export function stepFlight(state, mode, dt, guide = null) {
   state.pos.y += state.vel.y * dt;
   state.pos.z += state.vel.z * dt;
 
+  /* ---------- 4b. 风偏移 ---------- */
+  // 侧风让飞机在地面滑跑时漂移、空中时轻微偏离航线。
+  // 这是"侧风降落"任务难度的物理来源。
+  if (state.wind && state.wind.lengthSq() > 0.01) {
+    const wx = state.wind.x * dt;
+    const wz = state.wind.z * dt;
+    state.pos.x += wx;
+    state.pos.z += wz;
+  }
+
   /* ---------- 5. 接地判定 ---------- */
-  if (!state.onGround && state.pos.y <= 0) {
-    state.pos.y = 0;
+  // 关键：接地高度必须取「真实地面高度」，而不是海平面 0。
+  // 世界地形最高 1700m，若用 y<=0 判断，低空飞越山体时飞机会直接穿过山体（穿模）。
+  const groundY = state.groundHeight ? state.groundHeight(state.pos.x, state.pos.z) : 0;
+  state.groundY = groundY;
+
+  if (!state.onGround && state.pos.y <= groundY) {
+    state.pos.y = groundY;
     const vs = state.verticalSpeed;
     const yawRate = state.yaw - (state.yaw - 0); // 上一帧偏航差
     const hard = vs < -4.5 || state.gear < 0.5 || Math.abs(state.roll) > 0.30 ||
@@ -352,6 +383,24 @@ export function stepFlight(state, mode, dt, guide = null) {
     state.touchdownRoll = state.roll;
     state.touchdownYawRate = yawRate;
     return { landed: true, hard, impactVS: vs };
+  }
+
+  /* ---------- 6. 地形碰撞（撞山） ---------- */
+  // 空中段：若离地高度过低且在快速接近地面，判定为撞山。
+  // 真实模拟器不直接"弹开"，而是给出撞击提示并强制拉起 ——
+  // 对 6 岁孩子来说，"撞山"必须被明确告知，而不是默默穿过地形。
+  if (!state.onGround && state.groundHeight) {
+    const clearance = state.pos.y - groundY;      // 离地高度 AGL
+    state.agl = clearance;
+    const sinkRate = -state.verticalSpeed;
+    // AGL < 25m 且下沉率大 → 危险；AGL < 8m → 撞山
+    state.terrainWarn = clearance < 60 && sinkRate > 4;
+    if (clearance < 6 && sinkRate > 2) {
+      return { landed: true, hard: true, impactVS: state.verticalSpeed, crash: true };
+    }
+  } else if (!state.onGround) {
+    state.agl = state.pos.y;
+    state.terrainWarn = false;
   }
 
   return { landed: false, hard: false };

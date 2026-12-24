@@ -76,6 +76,29 @@
       </button>
     </div>
 
+    <div class="hud-env">
+      <button id="view-cycle" class="env-chip" aria-label="切换视角">
+        <span id="view-chip-icon">▶</span><span id="view-chip-name">追尾</span>
+      </button>
+      <button id="view-reset" class="env-chip hidden" aria-label="视角回正">
+        <span class="env-icon">↺</span><span>回正</span>
+      </button>
+      <button id="weather-cycle" class="env-chip" aria-label="切换天气">
+        <span id="weather-chip-icon">☀</span><span id="weather-chip-name">晴</span>
+      </button>
+      <button id="hour-cycle" class="env-chip" aria-label="切换时间">
+        <span id="hour-chip-icon">🌤</span><span id="hour-chip-name">上午</span>
+      </button>
+      <button id="minimap-toggle" class="env-chip" aria-label="小地图">
+        <span class="env-icon">🗺</span><span id="minimap-chip-name">地图</span>
+      </button>
+    </div>
+
+    <div id="minimap-panel" class="minimap-panel hidden">
+      <canvas id="minimap-canvas" width="220" height="220"></canvas>
+      <div class="minimap-caption" id="minimap-caption">XiaoMao 领空</div>
+    </div>
+
     <div id="alert-banner" class="alert-banner hidden"></div>
     <div id="phase-banner" class="phase-banner">STANDBY · 准备起飞</div>
 
@@ -169,6 +192,27 @@
         <h2>训练任务 <span>MISSION PROFILE</span></h2>
         <div id="mission-list" class="card-row"></div>
       </div>
+      <div class="menu-section">
+        <h2>选择地图 <span>MAP · 开放世界</span></h2>
+        <div id="map-list" class="card-row map-grid"></div>
+      </div>
+
+      <div class="menu-section menu-section-env">
+        <div class="env-block">
+          <h2>天气 <span>WEATHER</span></h2>
+          <div id="weather-list" class="pill-row"></div>
+        </div>
+        <div class="env-block">
+          <h2>时刻 <span>TIME OF DAY</span></h2>
+          <div id="time-list" class="pill-row"></div>
+        </div>
+        <div class="env-block">
+          <h2>视角 <span>CAMERA VIEW</span></h2>
+          <div id="view-list" class="pill-row"></div>
+          <p class="env-hint">飞行中滑动屏幕可自由旋转视角 · 双指缩放 · 双击回正</p>
+        </div>
+      </div>
+
       <div class="menu-section menu-section-row">
         <div>
           <h2>操作档位 <span>ASSIST LEVEL</span></h2>
@@ -239,6 +283,20 @@
       <h2>小飞机也要休息啦</h2>
       <p>已经连续飞行了一段时间，让眼睛休息一下，看看窗外的蓝天吧。</p>
       <button id="rest-ok" class="primary-btn">好的，休息一下</button>
+    </div>
+  </div>
+
+  <div id="crash-flash" class="crash-flash hidden"></div>
+
+  <div id="crash-modal" class="overlay modal hidden">
+    <div class="modal-card rest-card">
+      <div class="modal-kicker">CRASH · 碰撞提醒</div>
+      <h2>飞机撞到啦</h2>
+      <p>没关系，小机长！每次失败都是练习的一部分。我们再飞一次，这次一定会更稳！</p>
+      <div class="modal-actions">
+        <button id="crash-retry" class="primary-btn">再飞一次</button>
+        <button id="crash-home" class="secondary-btn">返回机库</button>
+      </div>
     </div>
   </div>
 

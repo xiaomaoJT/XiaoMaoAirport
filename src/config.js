@@ -51,7 +51,7 @@ export const PLANES = [
     vCruise: 255,
     vApproach: 84,
     maxThrust: 706000,
-    noseYaw: 0,
+    noseYaw: Math.PI,
     detail: 'mid',
     hasWheels: false
   },
@@ -73,7 +73,7 @@ export const PLANES = [
     vCruise: 250,
     vApproach: 82,
     maxThrust: 578000,
-    noseYaw: 0,
+    noseYaw: Math.PI,
     detail: 'mid',
     hasWheels: false
   },
@@ -95,7 +95,7 @@ export const PLANES = [
     vCruise: 250,
     vApproach: 80,
     maxThrust: 487000,
-    noseYaw: Math.PI,
+    noseYaw: Math.PI / 2,
     detail: 'mid',
     hasWheels: false
   },
@@ -117,7 +117,7 @@ export const PLANES = [
     vCruise: 248,
     vApproach: 79,
     maxThrust: 455000,
-    noseYaw: Math.PI,
+    noseYaw: Math.PI / 2,
     detail: 'mid',
     hasWheels: false
   },
@@ -139,7 +139,7 @@ export const PLANES = [
     vCruise: 255,
     vApproach: 84,
     maxThrust: 692000,
-    noseYaw: Math.PI,
+    noseYaw: Math.PI / 2,
     detail: 'mid',
     hasWheels: false
   },
@@ -161,7 +161,7 @@ export const PLANES = [
     vCruise: 243,
     vApproach: 78,
     maxThrust: 201000,
-    noseYaw: 0,
+    noseYaw: Math.PI,
     detail: 'mid',
     hasWheels: false
   },
@@ -205,7 +205,7 @@ export const PLANES = [
     vCruise: 243,
     vApproach: 78,
     maxThrust: 201000,
-    noseYaw: Math.PI,
+    noseYaw: Math.PI / 2,
     detail: 'low',
     hasWheels: false
   },
@@ -227,7 +227,7 @@ export const PLANES = [
     vCruise: 210,
     vApproach: 74,
     maxThrust: 233000,
-    noseYaw: Math.PI / 2,
+    noseYaw: Math.PI,
     detail: 'mid',
     hasWheels: false
   },
@@ -249,7 +249,7 @@ export const PLANES = [
     vCruise: 205,
     vApproach: 76,
     maxThrust: 267000,
-    noseYaw: Math.PI / 2,
+    noseYaw: Math.PI,
     detail: 'mid',
     hasWheels: false
   },
@@ -271,7 +271,7 @@ export const PLANES = [
     vCruise: 220,
     vApproach: 72,
     maxThrust: 92000,
-    noseYaw: Math.PI / 2,
+    noseYaw: Math.PI,
     detail: 'mid',
     hasWheels: false
   },
@@ -293,7 +293,7 @@ export const PLANES = [
     vCruise: 250,
     vApproach: 64,
     maxThrust: 54000,
-    noseYaw: 0,
+    noseYaw: Math.PI,
     detail: 'mid',
     hasWheels: false
   }

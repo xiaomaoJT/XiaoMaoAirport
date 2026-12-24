@@ -1,13 +1,25 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
-import { AIRPORTS } from './config.js';
+import { createField, makeNoise2D } from './maps.js';
 
 /* ============================================================
    常量
    ============================================================ */
 
-export const WORLD_SIZE = 40000;      // 世界边长（米）
+export const WORLD_SIZE = 64000;      // 默认世界边长（米），实际尺寸由地图档案决定
 export const SEA_LEVEL = 0;
+
+/**
+ * 分级网格参数：中心密、边缘疏。
+ *
+ * 为什么要分级？地图从 40km 扩到 64km，如果仍用均匀网格，
+ * 机场附近的网格会被稀释到无法压平跑道；而全图加密又会让三角形
+ * 预算爆炸。分级网格把有限的顶点集中到玩家真正会低空掠过的地方，
+ * 远景则用大格子铺开 —— 面积翻 2.5 倍，三角形预算基本不变。
+ */
+export const GRID_SEG = 384;          // 每轴分段数
+export const GRID_CENTER_BIAS = 0.34; // 中心线性权重，其余用三次曲线拉伸
+export const GRID_CURVE = 3;
 
 /* ============================================================
    工具
@@ -23,161 +35,21 @@ function mulberry32(seed) {
   };
 }
 
-/** 2D 值噪声 + 多层分形，用于程序化地形 */
-function makeNoise2D(seed) {
-  const rand = mulberry32(seed);
-  const perm = new Uint8Array(512);
-  const p = new Uint8Array(256);
-  for (let i = 0; i < 256; i++) p[i] = i;
-  for (let i = 255; i > 0; i--) {
-    const j = Math.floor(rand() * (i + 1));
-    [p[i], p[j]] = [p[j], p[i]];
-  }
-  for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
-
-  const fade = t => t * t * t * (t * (t * 6 - 15) + 10);
-  const lerp = (a, b, t) => a + (b - a) * t;
-  const grad = (hash, x, y) => {
-    switch (hash & 3) {
-      case 0: return x + y;
-      case 1: return -x + y;
-      case 2: return x - y;
-      default: return -x - y;
-    }
-  };
-
-  function noise(x, y) {
-    const X = Math.floor(x) & 255, Y = Math.floor(y) & 255;
-    const xf = x - Math.floor(x), yf = y - Math.floor(y);
-    const u = fade(xf), v = fade(yf);
-    const aa = perm[perm[X] + Y], ab = perm[perm[X] + Y + 1];
-    const ba = perm[perm[X + 1] + Y], bb = perm[perm[X + 1] + Y + 1];
-    const x1 = lerp(grad(aa, xf, yf), grad(ba, xf - 1, yf), u);
-    const x2 = lerp(grad(ab, xf, yf - 1), grad(bb, xf - 1, yf - 1), u);
-    return lerp(x1, x2, v);
-  }
-
-  /** 分形叠加 */
-  function fbm(x, y, octaves = 5, lacunarity = 2.03, gain = 0.5) {
-    let amp = 1, freq = 1, sum = 0, norm = 0;
-    for (let i = 0; i < octaves; i++) {
-      sum += amp * noise(x * freq, y * freq);
-      norm += amp;
-      amp *= gain;
-      freq *= lacunarity;
-    }
-    return sum / norm;
-  }
-
-  /**
-   * Ridged Multifractal：山脊型分形。
-   * 与普通 fbm 的区别在于每层用「上一层的结果」加权，
-   * 使山脊沿着已有脉络延伸、互相连接，形成山脉链而非孤立锥形包。
-   */
-  function ridged(x, y, octaves = 5, lacunarity = 2.07, gain = 0.52) {
-    let sum = 0, freq = 1, amp = 0.55, weight = 1, norm = 0;
-    for (let i = 0; i < octaves; i++) {
-      let n = 1 - Math.abs(noise(x * freq, y * freq));
-      n *= n;
-      n *= weight;                       // 上一层的山脊强度决定这层能长多高
-      weight = Math.min(1, Math.max(0, n * 2.1));
-      sum += n * amp;
-      norm += amp;
-      amp *= gain;
-      freq *= lacunarity;
-    }
-    return sum / norm;
-  }
-
-  return { noise, fbm, ridged };
-}
-
-/** 世界地形高度场：与 generateTerrain 保持一致 */
-const terrainNoise = makeNoise2D(20261224);
-
-export function terrainHeight(x, z) {
-  const s = 1 / 2600;
-  // 注意：noise/fbm 返回的是 [-1,1] 的有符号值，不是 [0,1]
-  // 大陆基底：低频起伏，决定这片地是平原、高原还是盆地
-  const continental = terrainNoise.fbm(x * s * 0.55 + 100, z * s * 0.55 + 100, 4);
-  // 山脉带遮罩：低频噪声决定哪里隆起 —— 让山脉连成一条条脉络，而不是满地孤立的锥形包
-  const rmRaw = terrainNoise.fbm(x * s * 0.9 + 4000, z * s * 0.9 + 4000, 3);
-  const rangeMask = THREE.MathUtils.smoothstep(rmRaw * 0.5 + 0.5, 0.50, 0.80);
-  // 各向异性域扭曲：X/Z 采样比例不同 → 山脊被拉长成走向明确的山脉链
-  const warpX = terrainNoise.fbm(x * s * 1.3 + 700, z * s * 1.3 + 700, 3);
-  const warpZ = terrainNoise.fbm(x * s * 1.3 + 1700, z * s * 1.3 + 1700, 3);
-  // 主山脉：走向偏西北—东南
-  const wx = (x + warpX * 1800) * 0.52;
-  const wz = (z + warpZ * 1800) * 1.35;
-  const ridgeA = terrainNoise.ridged(wx * s * 0.8 + 50, wz * s * 0.8 + 50, 6);
-  // 次山脉：走向偏东北—西南，与主脉交叉形成山系网络
-  const ux = (x - warpZ * 1500) * 1.25;
-  const uz = (z + warpX * 1500) * 0.55;
-  const ridgeB = terrainNoise.ridged(ux * s * 1.05 + 900, uz * s * 1.05 + 900, 5);
-  const ridge = Math.max(ridgeA, ridgeB * 0.86);
-  const mountains = Math.pow(Math.max(0, ridge - 0.16), 1.3) * 1700 * rangeMask;
-  // 中尺度丘陵，让地形有层次而不是平原
-  const hills = terrainNoise.fbm(x * s * 3.6 + 900, z * s * 3.6 + 900, 4) * 260;
-  const rolling = continental * 620 + hills + 45;
-  // 边缘下降成海洋：只有世界最外围才是海，其余是陆地
-  const edge = Math.max(Math.abs(x), Math.abs(z)) / (WORLD_SIZE * 0.46);
-  const oceanFade = 1 - THREE.MathUtils.smoothstep(edge, 0.88, 1.02);
-  let h = (rolling + mountains) * oceanFade;
-  // 陆地最低点抬到海平面以上，避免内陆出现水潭
-  if (oceanFade > 0.5) {
-    const minLand = 10;
-    h = Math.max(h, minLand * oceanFade);
-  }
-  // 机场附近压平：必须完全压平（否则残留高度会把跑道埋掉），
-  // 且压平范围要覆盖整条跑道长度 + 缓冲区
-  for (const ap of AIRPORTS) {
-    const d = Math.hypot(x - ap.x, z - ap.z);
-    const flatR = (ap.runwayLength || 3000) * 0.5 + 700;
-    const flat = 1 - THREE.MathUtils.smoothstep(d, flatR, flatR + 2400);
-    h = THREE.MathUtils.lerp(h, ap.elevation, flat);
-  }
-  return h - 60 * (1 - oceanFade);
-}
-
-/** 城区位置：供植被场与建筑生成共用，避免森林长在城市里 */
-const CITY_SPOTS = [
-  { x: 2400, z: 3200, r: 900, n: 150 },
-  { x: -4600, z: -2400, r: 700, n: 100 },
-  { x: 11200, z: -8200, r: 800, n: 110 },
-  { x: -9800, z: 13600, r: 640, n: 80 },
-  { x: 6800, z: 5200, r: 560, n: 70 },
-  { x: -12500, z: -6500, r: 520, n: 60 },
-  { x: 15000, z: 2000, r: 480, n: 55 },
-  { x: 3000, z: -14000, r: 600, n: 75 }
-];
-
 /**
- * 植被密度场：0 = 荒原/草原，1 = 茂密森林。
- * 与地形共用同一份噪声，让森林与山脉分布一致（树长在山腰缓坡），
- * 同时供地形顶点色使用 —— 远看是成片深绿林地，近看有单棵树立体感。
+ * 当前生效的地图字段（高度场 + 植被密度场）。
+ * 切换地图时整体替换 —— world.js 内部所有生成逻辑共用这一份数据，
+ * 因此「看到的」与「算出的」永远来自同一套参数。
  */
+let currentField = null;
+
+/** 世界地形高度场（解析值，用于对象散布） */
+export function terrainHeight(x, z) {
+  return currentField ? currentField.height(x, z) : 0;
+}
+
+/** 植被密度场：0 = 荒原，1 = 茂密森林 */
 export function forestDensity(x, z) {
-  const s = 1 / 2600;
-  const n = terrainNoise.fbm(x * s * 2.1 + 7700, z * s * 2.1 + 7700, 4) * 0.5 + 0.5;
-  // 低频聚落：大片林区与小片空地交替
-  const cluster = terrainNoise.fbm(x * s * 0.75 + 3300, z * s * 0.75 + 3300, 3) * 0.5 + 0.5;
-  // 基础覆盖率：多数地方有植被，只在少数开阔地是纯草原
-  let d = 0.18 + 0.82 * THREE.MathUtils.smoothstep(n, 0.28, 0.62);
-  d *= 0.45 + 0.55 * THREE.MathUtils.smoothstep(cluster, 0.30, 0.62);
-  // 高海拔与陡坡森林稀疏
-  const h = terrainHeight(x, z);
-  d *= 1 - THREE.MathUtils.smoothstep(h, 750, 1150) * 0.75;
-  // 城市与机场周边不长林
-  for (const ap of AIRPORTS) {
-    const dist = Math.hypot(x - ap.x, z - ap.z);
-    d *= THREE.MathUtils.smoothstep(dist, 1600, 3600);
-  }
-  // 城区让位给建筑
-  for (const c of CITY_SPOTS) {
-    const dist = Math.hypot(x - c.x, z - c.z);
-    d *= THREE.MathUtils.smoothstep(dist, c.r * 0.75, c.r * 1.35);
-  }
-  return d;
+  return currentField ? currentField.density(x, z) : 0;
 }
 
 /* ============================================================
@@ -207,19 +79,21 @@ function loadTextureSet(base, repeat, srgb = true) {
    天空与光照
    ============================================================ */
 
-function createSkyDome() {
-  // 远景天空穹顶：与 HDRI 色调匹配的渐变，配合 HDRI 做 IBL
-  const geo = new THREE.SphereGeometry(18000, 40, 24);
+function createSkyDome(pal) {
+  // 远景天空穹顶：与 HDRI 色调匹配的渐变，配合 HDRI 做 IBL。
+  // 半径必须大于世界边长（64km），否则玩家会看到"天边"——那是最出戏的破绽。
+  const geo = new THREE.SphereGeometry(90000, 48, 28);
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide,
     depthWrite: false,
     fog: false,
     uniforms: {
-      topColor: { value: new THREE.Color('#1b6fc4') },
-      midColor: { value: new THREE.Color('#74b8ee') },
-      horizonColor: { value: new THREE.Color('#d8ecfb') },
+      topColor: { value: new THREE.Color(pal.skyTop) },
+      midColor: { value: new THREE.Color(pal.skyMid) },
+      horizonColor: { value: new THREE.Color(pal.skyHorizon) },
       sunDir: { value: new THREE.Vector3(0.42, 0.52, -0.74).normalize() },
-      sunColor: { value: new THREE.Color('#fff6e2') }
+      sunColor: { value: new THREE.Color('#fff6e2') },
+      nightMix: { value: 0 }
     },
     vertexShader: `
       varying vec3 vDir;
@@ -234,6 +108,7 @@ function createSkyDome() {
       uniform vec3 horizonColor;
       uniform vec3 sunDir;
       uniform vec3 sunColor;
+      uniform float nightMix;
       varying vec3 vDir;
       void main() {
         vec3 d = normalize(vDir);
@@ -244,6 +119,8 @@ function createSkyDome() {
         col = mix(col * 0.72, col, smoothstep(-0.12, 0.02, d.y));
         float sd = max(dot(d, sunDir), 0.0);
         col += sunColor * (pow(sd, 900.0) * 6.0 + pow(sd, 22.0) * 0.35 + pow(sd, 5.0) * 0.10);
+        // 夜间：整体压暗并偏冷蓝（保留月光下可辨认的地形轮廓）
+        col = mix(col, col * vec3(0.34, 0.42, 0.62), nightMix);
         gl_FragColor = vec4(col, 1.0);
       }
     `
@@ -253,20 +130,74 @@ function createSkyDome() {
   return mesh;
 }
 
+/**
+ * 天气预设。
+ * fog      —— 雾浓度倍数
+ * cloud    —— 云不透明度 / cloudCount 云量 / cloudColor 云色
+ * precip   —— 降水类型（none / rain / snow）
+ * wind     —— 风速（m/s），影响飞行中的侧风偏移
+ */
+export const WEATHER_PRESETS = {
+  clear: {
+    name: '晴', icon: '☀', fog: 1.0, fogColor: null, cloud: 0.85, cloudCount: 0.55,
+    cloudColor: '#fdfdff', precip: 'none', precipSpeed: 0, wind: 1.2, windDir: 0.4, windDir2: 0.9, sun: 1.0
+  },
+  partly: {
+    name: '多云', icon: '⛅', fog: 1.5, fogColor: '#d3e6f5', cloud: 0.95, cloudCount: 1.0,
+    cloudColor: '#f4f7fb', precip: 'none', precipSpeed: 0, wind: 3.5, windDir: 0.2, windDir2: 0.98, sun: 0.82
+  },
+  overcast: {
+    name: '阴', icon: '☁', fog: 2.6, fogColor: '#c2ccd4', cloud: 1.0, cloudCount: 1.35,
+    cloudColor: '#c8d0d8', precip: 'none', precipSpeed: 0, wind: 5.0, windDir: 0.6, windDir2: 0.8, sun: 0.5
+  },
+  rain: {
+    name: '雨', icon: '🌧', fog: 4.2, fogColor: '#93a5b0', cloud: 1.0, cloudCount: 1.5,
+    cloudColor: '#9aa8b4', precip: 'rain', precipSpeed: 34, wind: 7.0, windDir: 0.5, windDir2: 0.87, sun: 0.35
+  },
+  snow: {
+    name: '雪', icon: '❄', fog: 3.4, fogColor: '#cfdae4', cloud: 1.0, cloudCount: 1.4,
+    cloudColor: '#e8eef4', precip: 'snow', precipSpeed: 4.5, wind: 4.5, windDir: 0.35, windDir2: 0.94, sun: 0.45
+  },
+  fog: {
+    name: '雾', icon: '🌫', fog: 9.0, fogColor: '#c9d3da', cloud: 0.7, cloudCount: 0.4,
+    cloudColor: '#dde4ea', precip: 'none', precipSpeed: 0, wind: 1.0, windDir: 0.1, windDir2: 0.99, sun: 0.55
+  },
+  storm: {
+    name: '雷暴', icon: '⛈', fog: 5.0, fogColor: '#5d6b78', cloud: 1.0, cloudCount: 1.8,
+    cloudColor: '#5c6874', precip: 'rain', precipSpeed: 46, wind: 12.0, windDir: 0.7, windDir2: 0.71, sun: 0.22
+  }
+};
+
 /* ============================================================
    World
    ============================================================ */
 
 export class World {
-  constructor(scene, renderer) {
+  /**
+   * @param {THREE.Scene} scene
+   * @param {THREE.WebGLRenderer} renderer
+   * @param {object} map 地图档案（见 maps.js）
+   */
+  constructor(scene, renderer, map) {
     this.scene = scene;
     this.renderer = renderer;
+    this.map = map;
     this.markers = [];
     this.animated = [];
     this.dropZone = null;
     this.fireZone = null;
     this.explorerRings = [];
     this.loadedScenery = new Set();
+
+    // 高度场与植被场来自当前地图档案
+    this.field = createField(map);
+    currentField = this.field;
+    this.terrainNoise = makeNoise2D(map.seed + 31);
+
+    // 所有生成对象挂到根节点，切换地图时整体释放
+    this.root = new THREE.Group();
+    this.root.name = 'world-root';
+    scene.add(this.root);
 
     this.buildLighting();
     this.buildTerrain();
@@ -293,10 +224,11 @@ export class World {
     });
 
     // 太阳平行光（与 HDRI 主光方向大致一致，阴影靠它）
-    this.sun = new THREE.DirectionalLight('#fff4dd', 3.1);
+    const pal = this.map.palette;
+    this.sun = new THREE.DirectionalLight(pal.sun, pal.sunIntensity);
     this.sun.position.set(600, 900, -900);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(2048, 2048);
+    this.sun.shadow.mapSize.set(1024, 1024);
     this.sun.shadow.camera.near = 20;
     this.sun.shadow.camera.far = 3200;
     // 阴影相机覆盖范围：以飞机为中心的 520m 见方。
@@ -310,60 +242,116 @@ export class World {
     scene.add(this.sun);
     scene.add(this.sun.target);
 
-    // 天空穹顶
-    this.sky = createSkyDome();
+    // 天空穹顶（半径需大于世界边长，否则会看到天边）
+    this.sky = createSkyDome(this.map.palette);
     scene.add(this.sky);
+    this.skyUniforms = this.sky.material.uniforms;
 
     // 补光：模拟天空散射，让背光面不死黑
-    const hemi = new THREE.HemisphereLight('#bfe3ff', '#6b8f5c', 0.85);
-    scene.add(hemi);
+    this.hemi = new THREE.HemisphereLight(pal.hemiSky, pal.hemiGround, pal.hemiIntensity);
+    scene.add(this.hemi);
 
     // 体积感雾：远处淡入地平线
-    scene.fog = new THREE.FogExp2('#c9e4f7', 0.000045);
+    scene.fog = new THREE.FogExp2(pal.fog, pal.fogDensity);
+    this.baseFogDensity = pal.fogDensity;
+    this.baseFogColor = new THREE.Color(pal.fog);
   }
 
   /* ---------- 地形 ---------- */
+  /* ---------- 地形 ---------- */
+  /**
+   * 分级网格地形
+   *
+   * 均匀网格在 64km 世界上会把机场附近的网格稀释到无法压平跑道；
+   * 全图加密则三角形预算爆炸。这里用「中心密、边缘疏」的分级网格：
+   *   - 中心区（玩家低空掠过的地方）网格密，跑道压平精确
+   *   - 外围网格疏，铺满远景而不爆预算
+   *
+   * 关键：高度同时写入 heightTable（一张规则分辨率的高度表），
+   * 物理层用它做地面碰撞 —— 渲染的地面与撞到的地面完全一致，
+   * 从根本上消除低空掠过山体时穿透地形（穿模）。
+   */
   buildTerrain() {
-    const seg = 448;
-    const geo = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, seg, seg);
-    geo.rotateX(-Math.PI / 2);
-    const pos = geo.attributes.position;
-    const colors = new Float32Array(pos.count * 3);
+    const seg = GRID_SEG;
+    const half = this.map.size / 2;
+    const pal = this.map.palette;
+
+    // 分级坐标：t ∈ [-1,1] → 靠近中心时压缩采样密度
+    const warp = (t) => {
+      const a = Math.abs(t);
+      const s = Math.sign(t);
+      return s * (GRID_CENTER_BIAS * a + (1 - GRID_CENTER_BIAS) * a * a * a) * half;
+    };
+    this.warp = warp;
+
+    const n = seg + 1;
+    const xs = new Float32Array(n);
+    const zs = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const t = (i / seg) * 2 - 1;
+      xs[i] = warp(t);
+      zs[i] = warp(t);
+    }
+
+    const positions = new Float32Array(n * n * 3);
+    const uvs = new Float32Array(n * n * 2);
+    const colors = new Float32Array(n * n * 3);
     const c = new THREE.Color();
 
-    const rockC = new THREE.Color('#8a7f6d');
-    const grassC = new THREE.Color('#7ba85f');
-    const darkGrassC = new THREE.Color('#5d8a45');
-    const sandC = new THREE.Color('#c4b48c');
-    const snowC = new THREE.Color('#eef3f7');
-    const forestC = new THREE.Color('#3d6b32');
+    const rockC = new THREE.Color(pal.rock);
+    const grassC = new THREE.Color(pal.grass);
+    const darkGrassC = new THREE.Color(pal.darkGrass);
+    const sandC = new THREE.Color(pal.sand);
+    const snowC = new THREE.Color(pal.snow);
+    const forestC = new THREE.Color(pal.forest);
+    const treeLine = this.map.id === 'alpine' ? 1500 : 1050;
 
-    for (let i = 0; i < pos.count; i++) {
-      const x = pos.getX(i), z = pos.getZ(i);
-      const h = terrainHeight(x, z);
-      pos.setY(i, h);
+    for (let j = 0; j < n; j++) {
+      for (let i = 0; i < n; i++) {
+        const k = j * n + i;
+        const x = xs[i], z = zs[j];
+        const h = terrainHeight(x, z);
+        positions[k * 3] = x;
+        positions[k * 3 + 1] = h;
+        positions[k * 3 + 2] = z;
+        // UV 按世界坐标铺开，贴图密度与地形分级保持一致
+        uvs[k * 2] = x / 1200;
+        uvs[k * 2 + 1] = z / 1200;
 
-      // 按高度与坡度混合颜色
-      const t = THREE.MathUtils.clamp((h + 20) / 1050, 0, 1);
-      c.copy(darkGrassC).lerp(grassC, THREE.MathUtils.smoothstep(t, 0.0, 0.18));
-      c.lerp(rockC, THREE.MathUtils.smoothstep(t, 0.24, 0.52));
-      c.lerp(snowC, THREE.MathUtils.smoothstep(t, 0.60, 0.86));
-      // 植被密度高的区域染成深林色，远看是成片森林
-      const fd = forestDensity(x, z);
-      if (fd > 0.02 && h < 1000) {
-        c.lerp(forestC, THREE.MathUtils.smoothstep(fd, 0.02, 0.55) * 0.85);
+        const t = THREE.MathUtils.clamp((h + 20) / 1050, 0, 1);
+        c.copy(darkGrassC).lerp(grassC, THREE.MathUtils.smoothstep(t, 0.0, 0.18));
+        c.lerp(rockC, THREE.MathUtils.smoothstep(t, 0.24, 0.52));
+        c.lerp(snowC, THREE.MathUtils.smoothstep(t, 0.60, 0.86));
+        const fd = forestDensity(x, z);
+        if (fd > 0.02 && h < treeLine) {
+          c.lerp(forestC, THREE.MathUtils.smoothstep(fd, 0.02, 0.55) * 0.85);
+        }
+        if (h < 30) c.lerp(sandC, THREE.MathUtils.smoothstep(h, 6, 28));
+        colors[k * 3] = c.r; colors[k * 3 + 1] = c.g; colors[k * 3 + 2] = c.b;
       }
-      // 近海平面的沙滩带
-      if (h < 30) c.lerp(sandC, THREE.MathUtils.smoothstep(h, 6, 28));
-      colors[i * 3] = c.r; colors[i * 3 + 1] = c.g; colors[i * 3 + 2] = c.b;
     }
+
+    // 索引：标准网格三角化
+    const indices = [];
+    for (let j = 0; j < seg; j++) {
+      for (let i = 0; i < seg; i++) {
+        const a = j * n + i, b = j * n + i + 1;
+        const d = (j + 1) * n + i, e = (j + 1) * n + i + 1;
+        indices.push(a, d, b, b, d, e);
+      }
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
     geo.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+    geo.setIndex(indices);
     geo.computeVertexNormals();
 
     // 草地 PBR 贴图 + 顶点色叠加
-    // 注意：重复次数过大（>100）会在大平面掠射角下产生明显摩尔纹（放射状条纹）。
-    // 40km 世界用 100 次重复 → 每格 400m，配合各向异性过滤即可平滑。
-    const grassSet = loadTextureSet('./textures/grass_ground', 100);
+    // 重复次数过大会在大平面掠射角下产生明显摩尔纹（放射状条纹）。
+    // 64km 世界用 130 次重复 → 每格约 490m，配合各向异性过滤即可平滑。
+    const grassSet = loadTextureSet('./textures/grass_ground', 130);
     const mat = new THREE.MeshStandardMaterial({
       map: grassSet.map,
       normalMap: grassSet.normalMap,
@@ -378,41 +366,30 @@ export class World {
     ground.receiveShadow = true;
     ground.position.y = 0;
     ground.userData.map = mat.map;
-    this.scene.add(ground);
+    this.root.add(ground);
     this.ground = ground;
+    this.groundMat = mat;
 
-    // 远景山脊：扰动过的锥体，避免出现规整的"圆锥面包"，形成起伏连绵的天际线
-    const farMat = new THREE.MeshStandardMaterial({ color: '#6f8a86', roughness: 1, flatShading: true });
-    const rand = mulberry32(7788);
-    for (let i = 0; i < 46; i++) {
-      const a = (i / 46) * Math.PI * 2 + rand() * 0.08;
-      const dist = WORLD_SIZE * (0.38 + rand() * 0.15);
-      const h = 520 + rand() * 760;
-      const r = 1100 + rand() * 1500;
-      const geo = new THREE.ConeGeometry(r, h, 9, 3);
-      // 对锥体顶点做径向噪声扰动，打破圆锥对称
-      const p = geo.attributes.position;
-      for (let v = 0; v < p.count; v++) {
-        const vx = p.getX(v), vy = p.getY(v), vz = p.getZ(v);
-        const n = terrainNoise.fbm(vx * 0.0012 + i * 13, vz * 0.0012 - i * 7, 3);
-        const k = 1 + n * 0.28;
-        p.setX(v, vx * k);
-        p.setZ(v, vz * k);
-        p.setY(v, vy + n * h * 0.07);
+    /**
+     * 高度表：规则分辨率采样，物理层用它做地面碰撞。
+     * 渲染网格与高度表来自同一高度函数，因此视觉与判定不会脱节。
+     */
+    const HX = 512, HZ = 512;
+    const table = new Float32Array(HX * HZ);
+    for (let j = 0; j < HZ; j++) {
+      const wz = warp((j / (HZ - 1)) * 2 - 1);
+      for (let i = 0; i < HX; i++) {
+        const wx = warp((i / (HX - 1)) * 2 - 1);
+        table[j * HX + i] = terrainHeight(wx, wz);
       }
-      geo.computeVertexNormals();
-      const m = new THREE.Mesh(geo, farMat);
-      m.position.set(Math.cos(a) * dist, h / 2 - 150, Math.sin(a) * dist);
-      m.rotation.y = rand() * 6;
-      m.rotation.z = (rand() - 0.5) * 0.10;
-      this.scene.add(m);
     }
+    this.heightTable = { table, size: HX, half, warp };
   }
 
   /* ---------- 海洋 ---------- */
   buildOcean() {
     // 海洋位于世界外围，用一个巨大的平面覆盖，地形边缘会沉入其中
-    const geo = new THREE.PlaneGeometry(WORLD_SIZE * 3.4, WORLD_SIZE * 3.4, 1, 1);
+    const geo = new THREE.PlaneGeometry(this.map.size * 3.4, this.map.size * 3.4, 1, 1);
     geo.rotateX(-Math.PI / 2);
     const mat = new THREE.MeshStandardMaterial({
       color: '#1a5c8c',
@@ -424,16 +401,16 @@ export class World {
     const ocean = new THREE.Mesh(geo, mat);
     ocean.position.y = -18;
     ocean.renderOrder = -10;
-    this.scene.add(ocean);
+    this.root.add(ocean);
     this.ocean = ocean;
   }
 
   /* ---------- 机场 ---------- */
   buildAirports() {
     this.airportGroups = [];
-    for (const ap of AIRPORTS) {
+    for (const ap of this.map.airports) {
       const g = this.buildOneAirport(ap);
-      this.scene.add(g);
+      this.root.add(g);
       this.airportGroups.push(g);
     }
   }
@@ -581,7 +558,10 @@ export class World {
   buildRunwayLights(ap, y) {
     const g = new THREE.Group();
     const bulb = new THREE.SphereGeometry(0.75, 6, 5);
-    const white = new THREE.MeshBasicMaterial({ color: '#fff4d6' });
+    // 用 MeshStandard + emissive，夜里可调亮度，白天几乎不可见
+    const white = new THREE.MeshStandardMaterial({
+      color: '#3a3a34', emissive: '#fff4d6', emissiveIntensity: 1.0, roughness: 0.5
+    });
     const green = new THREE.MeshBasicMaterial({ color: '#5ef2a4' });
     const red = new THREE.MeshBasicMaterial({ color: '#ff5f5f' });
     const amber = new THREE.MeshBasicMaterial({ color: '#ffb347' });
@@ -602,6 +582,8 @@ export class World {
     }
     edge.instanceMatrix.needsUpdate = true;
     g.add(edge);
+    this.nightLights = this.nightLights || [];
+    this.nightLights.push(edge);
 
     // 入口绿灯 / 末端红灯
     const thr = new THREE.InstancedMesh(bulb, green, 14);
@@ -878,7 +860,7 @@ export class World {
     }
     clouds.instanceMatrix.needsUpdate = true;
     clouds.frustumCulled = false;
-    this.scene.add(clouds);
+    this.root.add(clouds);
     this.clouds = clouds;
 
     // 高层卷云
@@ -898,7 +880,7 @@ export class World {
       cirrus.position.set((rand2() - 0.5) * 26000, 1500 + rand2() * 500, (rand2() - 0.5) * 26000);
       cirrus.userData.baseX = cirrus.position.x;
       cirrus.userData.baseZ = cirrus.position.z;
-      this.scene.add(cirrus);
+      this.root.add(cirrus);
       this.cirrus.push(cirrus);
     }
   }
@@ -957,7 +939,7 @@ export class World {
     const coniferMat = new THREE.MeshStandardMaterial({ color: '#2f5a3a', roughness: 0.93, flatShading: true });
     const coniferTopMat = new THREE.MeshStandardMaterial({ color: '#3a6b45', roughness: 0.92, flatShading: true });
 
-    const TREES = 20000;
+    const TREES = 10000;
     const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, TREES);
     const canopies = new THREE.InstancedMesh(canopyGeo, leafMat, TREES);
     const canopyTops = new THREE.InstancedMesh(canopyTopGeo, leafTopMat, TREES);
@@ -975,8 +957,8 @@ export class World {
     const gr = mulberry32(555);
     let seedGuard = 0;
     while (groveSeeds.length < 220 && seedGuard++ < 60000) {
-      const x = (gr() - 0.5) * WORLD_SIZE * 0.90;
-      const z = (gr() - 0.5) * WORLD_SIZE * 0.90;
+      const x = (gr() - 0.5) * this.map.size * 0.90;
+      const z = (gr() - 0.5) * this.map.size * 0.90;
       const fd = forestDensity(x, z);
       if (fd < 0.45) continue;
       const h = terrainHeight(x, z);
@@ -987,8 +969,8 @@ export class World {
     if (groveSeeds.length === 0) {
       for (let i = 0; i < 60; i++) {
         groveSeeds.push({
-          x: (gr() - 0.5) * WORLD_SIZE * 0.88,
-          z: (gr() - 0.5) * WORLD_SIZE * 0.88,
+          x: (gr() - 0.5) * this.map.size * 0.88,
+          z: (gr() - 0.5) * this.map.size * 0.88,
           r: 400 + gr() * 900,
           fd: 0.8
         });
@@ -1016,7 +998,7 @@ export class World {
       if (rand() > fd * 1.25) continue;
       // 避开机场
       let skip = false;
-      for (const ap of AIRPORTS) {
+      for (const ap of this.map.airports) {
         if (Math.hypot(x - ap.x, z - ap.z) < 2200) { skip = true; break; }
       }
       if (skip) continue;
@@ -1064,7 +1046,7 @@ export class World {
     conifers.castShadow = false;
     coniferMids.castShadow = false;
     coniferTops.castShadow = false;
-    this.scene.add(trunks, canopies, canopyTops, conifers, coniferMids, coniferTops);
+    this.root.add(trunks, canopies, canopyTops, conifers, coniferMids, coniferTops);
     this.trees = [trunks, canopies, canopyTops, conifers, coniferMids, coniferTops];
     // 调试：林子中心坐标，方便在飞行中快速定位到有森林的地方
     this.groveSeeds = groveSeeds;
@@ -1072,16 +1054,16 @@ export class World {
     // 岩石
     const rockGeo = new THREE.DodecahedronGeometry(2.4, 0);
     const rockMat = new THREE.MeshStandardMaterial({ color: '#8a8377', roughness: 0.96, flatShading: true });
-    const ROCKS = 720;
+    const ROCKS = 480;
     const rocks = new THREE.InstancedMesh(rockGeo, rockMat, ROCKS);
     placed = 0; guard = 0;
     while (placed < ROCKS && guard++ < ROCKS * 40) {
-      const x = (rand() - 0.5) * WORLD_SIZE * 0.86;
-      const z = (rand() - 0.5) * WORLD_SIZE * 0.86;
+      const x = (rand() - 0.5) * this.map.size * 0.86;
+      const z = (rand() - 0.5) * this.map.size * 0.86;
       const h = terrainHeight(x, z);
       if (h < 60 || h > 1500) continue;
       let skip = false;
-      for (const ap of AIRPORTS) {
+      for (const ap of this.map.airports) {
         if (Math.hypot(x - ap.x, z - ap.z) < 1600) { skip = true; break; }
       }
       if (skip) continue;
@@ -1096,7 +1078,7 @@ export class World {
     rocks.count = placed;
     rocks.instanceMatrix.needsUpdate = true;
     rocks.castShadow = true;
-    this.scene.add(rocks);
+    this.root.add(rocks);
     this.rocks = rocks;
 
     this.buildRivers();
@@ -1163,7 +1145,7 @@ export class World {
       geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, waterMat);
       mesh.receiveShadow = true;
-      this.scene.add(mesh);
+      this.root.add(mesh);
     }
   }
 
@@ -1176,13 +1158,12 @@ export class World {
     });
     const rand = mulberry32(6161);
 
-    // 连接四座机场的公路网
-    const roads = [
-      [AIRPORTS[0], AIRPORTS[1]],
-      [AIRPORTS[0], AIRPORTS[2]],
-      [AIRPORTS[1], AIRPORTS[3]],
-      [AIRPORTS[0], AIRPORTS[3]]
-    ];
+    // 连接所有机场的公路网（全连接，保证每座机场都能开车到其它机场）
+    const aps = this.map.airports;
+    const roads = [];
+    for (let i = 0; i < aps.length; i++) {
+      for (let j = i + 1; j < aps.length; j++) roads.push([aps[i], aps[j]]);
+    }
 
     for (const [a, b] of roads) {
       const N = 90;
@@ -1218,7 +1199,7 @@ export class World {
       geo.computeVertexNormals();
       const mesh = new THREE.Mesh(geo, roadMat);
       mesh.receiveShadow = true;
-      this.scene.add(mesh);
+      this.root.add(mesh);
     }
   }
 
@@ -1228,7 +1209,7 @@ export class World {
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
     const concrete = loadTextureSet('./textures/concrete', 8);
 
-    const cities = CITY_SPOTS;
+    const cities = this.map.cities;
 
     for (const c of cities) {
       const group = new THREE.Group();
@@ -1293,18 +1274,18 @@ export class World {
       pad.receiveShadow = true;
       group.add(pad);
 
-      this.scene.add(group);
+      this.root.add(group);
     }
   }
 
   /* ---------- 任务标记 ---------- */
   clearMarkers() {
-    for (const m of this.markers) this.scene.remove(m);
+    for (const m of this.markers) this.root.remove(m);
     this.markers = [];
     this.animated = [];
-    if (this.dropZone) { this.scene.remove(this.dropZone); this.dropZone = null; }
-    if (this.fireZone) { this.scene.remove(this.fireZone); this.fireZone = null; }
-    for (const r of this.explorerRings) this.scene.remove(r);
+    if (this.dropZone) { this.root.remove(this.dropZone); this.dropZone = null; }
+    if (this.fireZone) { this.root.remove(this.fireZone); this.fireZone = null; }
+    for (const r of this.explorerRings) this.root.remove(r);
     this.explorerRings = [];
   }
 
@@ -1325,7 +1306,7 @@ export class World {
     group.add(inner);
     group.position.set(x, y, z);
     group.userData = { radius: 30, label, passed: false };
-    this.scene.add(group);
+    this.root.add(group);
     this.markers.push(group);
     this.animated.push({ obj: ring, type: 'spin' });
     return group;
@@ -1333,7 +1314,7 @@ export class World {
 
   /** 开放世界探索航标：沿地图撒一圈 */
   addExplorerRings() {
-    for (const r of this.explorerRings) this.scene.remove(r);
+    for (const r of this.explorerRings) this.root.remove(r);
     this.explorerRings = [];
     const rand = mulberry32(5150);
     for (let i = 0; i < 26; i++) {
@@ -1367,7 +1348,7 @@ export class World {
     );
     beam.position.y = 140;
     g.add(beam);
-    this.scene.add(g);
+    this.root.add(g);
     this.dropZone = g;
     return g;
   }
@@ -1389,7 +1370,7 @@ export class World {
     );
     smoke.position.y = 110;
     g.add(smoke);
-    this.scene.add(g);
+    this.root.add(g);
     this.fireZone = g;
     return g;
   }
@@ -1416,6 +1397,275 @@ export class World {
     this.sun.position.set(planePos.x + 420, 820, planePos.z - 640);
     this.sun.target.position.set(planePos.x, 0, planePos.z);
     this.sun.target.updateMatrixWorld();
+
+    // 降水粒子：跟随飞机的盒式粒子场（超出边界即回卷）
+    if (this.precip && planePos) {
+      const arr = this.precip.geometry.attributes.position.array;
+      const box = this.precipBox;
+      const fall = this.precipSpeed || 20;
+      const drift = this.weatherWind ? this.weatherWind * 0.55 : 2;
+      const snow = this.precipType === 'snow';
+      for (let i = 0; i < arr.length / 3; i++) {
+        const v = this.precipVel[i];
+        arr[i * 3 + 1] -= fall * v * dt;
+        arr[i * 3] += drift * v * dt;
+        arr[i * 3 + 2] += (snow ? Math.sin(performance.now() * 0.001 + i) * 3 : 0) * dt;
+        // 相对飞机的位置回卷
+        const dx = arr[i * 3] - (planePos.x - this.precipOrigin.x);
+        const dy = arr[i * 3 + 1] - planePos.y;
+        const dz = arr[i * 3 + 2] - (planePos.z - this.precipOrigin.z);
+        if (dy < -box * 0.55) {
+          arr[i * 3 + 1] += box * 1.1;
+        }
+        if (Math.abs(dx) > box) arr[i * 3] -= Math.sign(dx) * box * 2;
+        if (Math.abs(dz) > box) arr[i * 3 + 2] -= Math.sign(dz) * box * 2;
+      }
+      this.precip.geometry.attributes.position.needsUpdate = true;
+      // 粒子场跟随飞机（保持在相机附近才看得见）
+      this.precip.position.set(planePos.x, planePos.y - box * 0.3, planePos.z);
+    }
+  }
+
+  /* ============================================================
+     高度查询（物理层碰撞用）
+     ============================================================ */
+
+  /**
+   * 地面高度：与渲染网格同源的双线性插值。
+   *
+   * 物理层必须用这个值判断接地，否则会出现两种穿模：
+   *  1) 用 y<=0 判断 → 低空飞越山体时直接穿山
+   *  2) 用解析高度判断 → 与渲染网格有偏差，飞机贴着山面却判定还在空中
+   * 用同一张高度表，两者永远不会脱节。
+   */
+  groundHeight(x, z) {
+    const H = this.heightTable;
+    if (!H) return 0;
+    // 反解分级坐标：世界坐标 → [-1,1] 归一化参数
+    const inv = (v) => {
+      const a = Math.abs(v) / H.half;
+      if (a <= 0) return 0;
+      // 反解 warp(t) = t*（bias + (1-bias)*t²）·half 的近似：
+      // 用二分法求 t，使 warp(t) 命中目标值
+      let lo = 0, hi = 1;
+      for (let k = 0; k < 24; k++) {
+        const mid = (lo + hi) / 2;
+        const w = (GRID_CENTER_BIAS * mid + (1 - GRID_CENTER_BIAS) * mid * mid * mid);
+        if (w * H.half < a) lo = mid; else hi = mid;
+      }
+      return Math.sign(v) * (lo + hi) / 2;
+    };
+    const tx = inv(x), tz = inv(z);
+    const fx = (tx + 1) / 2 * (H.size - 1);
+    const fz = (tz + 1) / 2 * (H.size - 1);
+    const i0 = Math.max(0, Math.min(H.size - 1, Math.floor(fx)));
+    const j0 = Math.max(0, Math.min(H.size - 1, Math.floor(fz)));
+    const i1 = Math.min(H.size - 1, i0 + 1);
+    const j1 = Math.min(H.size - 1, j0 + 1);
+    const u = Math.max(0, Math.min(1, fx - i0));
+    const v = Math.max(0, Math.min(1, fz - j0));
+    const T = H.table;
+    const h00 = T[j0 * H.size + i0];
+    const h10 = T[j0 * H.size + i1];
+    const h01 = T[j1 * H.size + i0];
+    const h11 = T[j1 * H.size + i1];
+    return (h00 * (1 - u) + h10 * u) * (1 - v) + (h01 * (1 - u) + h11 * u) * v;
+  }
+
+  /* ============================================================
+     昼夜 / 天气
+     ============================================================ */
+
+  /**
+   * 设置一天中的时刻（0~24）。
+   * 太阳沿东→西轨迹运动，高度角决定正午与深夜的差异；
+   * 天空渐变色与雾色同步变化，夜里打开机场灯光。
+   */
+  setTimeOfDay(hour) {
+    this.hour = ((hour % 24) + 24) % 24;
+    const t = this.hour / 24;
+
+    // 太阳方位：6 点东升、12 点正南、18 点西落
+    const angle = (t - 0.25) * Math.PI * 2;
+    const elev = Math.sin(angle);
+    const azim = Math.cos(angle);
+
+    // 白天强度：正午 1.0，夜半 0.0，晨昏有柔和过渡
+    const dayness = THREE.MathUtils.smoothstep(elev, -0.18, 0.22);
+    const goldenness = Math.max(0, 1 - Math.abs(elev) * 4.5);   // 日出日落的暖色权重
+
+    const sunColor = new THREE.Color(this.map.palette.sun);
+    const warm = new THREE.Color('#ff9a4d');
+    sunColor.lerp(warm, goldenness * 0.85);
+
+    const sunDist = 1400;
+    this.sun.position.set(
+      Math.cos(azim * 0.5) * sunDist,
+      Math.max(60, elev * sunDist * 0.9 + 300),
+      Math.sin(azim * 0.5) * sunDist
+    );
+    this.sun.color.copy(sunColor).lerp(new THREE.Color('#9db8e8'), (1 - dayness) * 0.85);
+    this.sun.intensity = this.map.palette.sunIntensity * (0.30 + dayness * 0.80);
+
+    // 天空穹顶渐变：夜 → 晨昏 → 正午
+    const night = new THREE.Color('#162744');
+    const dusk = new THREE.Color('#e8804a');
+    const day = new THREE.Color(this.map.palette.skyTop);
+    const top = night.clone().lerp(day, dayness);
+    if (goldenness > 0) top.lerp(dusk, goldenness * 0.4);
+    this.skyUniforms.topColor.value.copy(top);
+
+    const mid = night.clone().lerp(new THREE.Color(this.map.palette.skyMid), dayness);
+    if (goldenness > 0) mid.lerp(dusk, goldenness * 0.45);
+    this.skyUniforms.midColor.value.copy(mid);
+
+    const hor = night.clone().lerp(new THREE.Color(this.map.palette.skyHorizon), dayness);
+    if (goldenness > 0) hor.lerp(dusk, goldenness * 0.55);
+    this.skyUniforms.horizonColor.value.copy(hor);
+    this.skyUniforms.nightMix.value = 1 - dayness;
+
+    // 太阳方向（供天空高光用）
+    const sd = new THREE.Vector3(
+      Math.cos(azim * 0.5),
+      Math.max(-0.2, elev),
+      Math.sin(azim * 0.5)
+    ).normalize();
+    this.skyUniforms.sunDir.value.copy(sd);
+    this.skyUniforms.sunColor.value.copy(sunColor);
+
+    // 雾色跟随天空
+    const fog = this.scene.fog;
+    if (fog) {
+      fog.color.copy(hor).lerp(new THREE.Color(this.map.palette.fog), 0.45);
+      // 夜间减弱雾浓度，避免与暗天空叠加后完全看不见地形
+      fog.density = this.baseFogDensity * (this.weatherFogScale ?? 1) * (0.62 + dayness * 0.38);
+    }
+
+    // 半球光：夜里保留冷调月光环境光，保证跑道与地形可辨认
+    this.hemi.intensity = this.map.palette.hemiIntensity * (0.42 + dayness * 0.68);
+    this.hemi.color.set(this.map.palette.hemiSky);
+    if (dayness < 0.4) this.hemi.color.lerp(new THREE.Color('#4a5e8c'), (0.4 - dayness) * 2.2);
+
+    // 环境反射强度：夜里降低，避免金属蒙皮过亮
+    this.scene.environmentIntensity = 0.30 + dayness * 0.80;
+
+    // 机场与城市灯光：夜里点亮
+    const nightLit = dayness < 0.35;
+    if (this.nightLights) {
+      for (const m of this.nightLights) {
+        m.material.emissiveIntensity = nightLit ? (m.userData.nightEmissive ?? 1.2) : 0;
+      }
+    }
+    this.isNight = nightLit;
+    this.dayness = dayness;
+  }
+
+  /**
+   * 设置天气。
+   * 每种天气改变：雾浓度、云量、雨雪粒子、太阳强度与风速。
+   */
+  setWeather(preset) {
+    const W = WEATHER_PRESETS[preset] || WEATHER_PRESETS.clear;
+    this.weather = preset;
+    this.weatherFogScale = W.fog;
+    this.weatherWind = W.wind;
+
+    // 雾
+    const fog = this.scene.fog;
+    if (fog) {
+      fog.density = this.baseFogDensity * W.fog;
+      fog.color.set(W.fogColor || this.map.palette.fog);
+    }
+
+    // 云量
+    if (this.clouds) {
+      this.clouds.material.opacity = W.cloud;
+      this.clouds.material.color.set(W.cloudColor || '#fdfdff');
+      this.clouds.count = Math.round(110 * W.cloudCount);
+    }
+    if (this.cirrus) {
+      for (const c of this.cirrus) c.material.opacity = 0.26 * W.cloud;
+    }
+
+    // 雨雪粒子
+    this.setPrecipitation(W.precip, W.precipSpeed);
+
+    // 太阳强度（阴天/雨雪削弱直射光）
+    if (this.hour !== undefined) {
+      const saved = this.hour;
+      this.setTimeOfDay(saved);
+      this.sun.intensity *= W.sun;
+    }
+
+    // 风影响物理（侧风）
+    this.windVector = new THREE.Vector3(W.windDir, 0, W.windDir2).normalize().multiplyScalar(W.wind);
+  }
+
+  /**
+   * 雨/雪粒子系统：跟随飞机的盒式粒子场。
+   * 用 Points + 简单的每帧位置更新，比 shader 粒子更省，兼容性更好。
+   */
+  setPrecipitation(type, speed) {
+    if (this.precip) {
+      this.root.remove(this.precip);
+      this.precip.geometry.dispose();
+      this.precip.material.dispose();
+      this.precip = null;
+    }
+    this.precipType = type;
+    this.precipSpeed = speed;
+    if (!type || type === 'none') return;
+
+    const COUNT = type === 'snow' ? 1800 : 2600;
+    const BOX = 420;
+    const pos = new Float32Array(COUNT * 3);
+    const vel = new Float32Array(COUNT);
+    for (let i = 0; i < COUNT; i++) {
+      pos[i * 3] = (Math.random() - 0.5) * BOX * 2;
+      pos[i * 3 + 1] = Math.random() * BOX;
+      pos[i * 3 + 2] = (Math.random() - 0.5) * BOX * 2;
+      vel[i] = 0.7 + Math.random() * 0.6;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({
+      color: type === 'snow' ? '#ffffff' : '#b8d4e8',
+      size: type === 'snow' ? 2.4 : 1.5,
+      transparent: true,
+      opacity: type === 'snow' ? 0.85 : 0.55,
+      sizeAttenuation: true,
+      depthWrite: false
+    });
+    const pts = new THREE.Points(geo, mat);
+    pts.frustumCulled = false;
+    this.root.add(pts);
+    this.precip = pts;
+    this.precipVel = vel;
+    this.precipBox = BOX;
+    this.precipOrigin = new THREE.Vector3();
+  }
+
+  /* ============================================================
+     资源释放（切换地图时调用）
+     ============================================================ */
+
+  dispose() {
+    this.root.traverse((o) => {
+      if (o.geometry) o.geometry.dispose();
+      const mats = o.material ? (Array.isArray(o.material) ? o.material : [o.material]) : [];
+      for (const m of mats) {
+        for (const k of ['map', 'normalMap', 'roughnessMap', 'emissiveMap', 'alphaMap']) {
+          if (m[k]) m[k].dispose();
+        }
+        m.dispose();
+      }
+    });
+    this.root.parent?.remove(this.root);
+    this.root.clear();
+    this.markers = [];
+    this.animated = [];
+    this.explorerRings = [];
+    this.heightTable = null;
   }
 }
 

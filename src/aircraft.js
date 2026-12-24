@@ -75,15 +75,18 @@ function normalizeAircraft(root, planeConfig) {
   root.position.y += (box.max.y - box.min.y) / 2; // 最低点抬到 y=0
   root.updateMatrixWorld(true);
 
-  const finalBox = new THREE.Box3().setFromObject(root);
-  const finalSize = finalBox.getSize(new THREE.Vector3());
-  const scale = targetWingspan / Math.max(finalSize.x, 1e-3);
-  wrapper.scale.setScalar(scale);
-
   // 归一化朝向放在内层，避免被飞行姿态的 root.rotation 覆盖
-  // 优先使用机型配置的显式朝向（已实测确认），缺省用启发式
+  // 每个机型的 noseYaw 已按实机渲染逐一校准：保证机头朝 -Z、翼展沿 X
   const normYaw = planeConfig.noseYaw ?? (noseAtMinZ ? 0 : Math.PI);
   wrapper.rotation.y = normYaw;
+  wrapper.updateMatrixWorld(true);
+
+  // 必须按「旋转后的 X 跨度」换算翼展：部分 AMVLAB 模型原始机身沿 X、翼展沿 Z，
+  // 旋转 90° 后翼展才落到 X 轴。先旋转再测量，避免把机身长度当翼展缩放。
+  const orientedBox = new THREE.Box3().setFromObject(wrapper);
+  const orientedSize = orientedBox.getSize(new THREE.Vector3());
+  const scale = targetWingspan / Math.max(orientedSize.x, 1e-3);
+  wrapper.scale.setScalar(scale);
 
   const turn = new THREE.Group();
   turn.add(wrapper);

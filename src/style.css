@@ -363,3 +363,326 @@ button { cursor: pointer; border: none; outline: none; }
   .sw-btn { min-width: 82px; min-height: 78px; }
   .throttle-track, .throttle-scale { height: 108px; }
 }
+/* ============================================================
+   新增：地图/天气/时间/视角选择 + HUD 快捷条 + 小地图
+   ============================================================ */
+
+/* ---------- 菜单：地图网格 ---------- */
+.map-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: 10px;
+  overflow: visible;
+}
+.env-card {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  min-height: 68px;
+}
+.env-card .title { font-size: 15px; font-weight: 700; color: var(--text); }
+.env-card .sub { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.env-card.active { border-color: var(--cyan); background: var(--cyan-soft); }
+.env-card.active .title { color: var(--cyan); }
+
+/* ---------- 菜单：环境设置三栏 ---------- */
+.menu-section-env {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 18px 22px;
+  align-items: start;
+}
+.env-block h2 { font-size: 12px; }
+.pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.env-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(56, 214, 255, 0.06);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  white-space: nowrap;
+}
+.env-pill .env-icon { font-size: 14px; line-height: 1; }
+.env-pill:hover { border-color: rgba(56, 214, 255, 0.55); color: var(--text); }
+.env-pill.active {
+  background: rgba(56, 214, 255, 0.18);
+  border-color: var(--cyan);
+  color: var(--text);
+  box-shadow: 0 0 14px rgba(56, 214, 255, 0.22);
+}
+
+/* ---------- HUD：环境快捷条 ---------- */
+.hud-env {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(var(--safe-b) + 14px);
+  display: flex;
+  gap: 8px;
+  z-index: 6;
+  pointer-events: auto;
+}
+.env-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-strong);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+  box-shadow: var(--shadow);
+}
+.env-chip .env-icon, .env-chip span:first-child { font-size: 14px; line-height: 1; }
+.env-chip:hover { border-color: var(--cyan); color: var(--text); }
+.env-chip:active { background: var(--cyan-soft); }
+
+/* ---------- HUD：小地图 ---------- */
+.minimap-panel {
+  position: absolute;
+  right: calc(var(--safe-r) + 14px);
+  bottom: calc(var(--safe-b) + 14px);
+  z-index: 6;
+  padding: 8px 8px 6px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel-strong);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.minimap-panel canvas {
+  display: block;
+  width: 220px;
+  height: 220px;
+  border-radius: 8px;
+  image-rendering: auto;
+}
+.minimap-caption {
+  margin-top: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* 小地图与快捷条在小屏上不重叠 */
+@media (max-width: 900px), (orientation: portrait) {
+  .minimap-panel canvas { width: 150px; height: 150px; }
+  .minimap-panel { bottom: calc(var(--safe-b) + 58px); }
+  .env-chip { padding: 7px 10px; font-size: 11.5px; }
+  .hud-env { gap: 5px; }
+}
+/* ============================================================
+   新增：地图/天气/时间/视角选择 + HUD 快捷条 + 小地图
+   ============================================================ */
+
+/* ---------- 菜单：地图网格 ---------- */
+.map-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(168px, 1fr));
+  gap: 10px;
+  overflow: visible;
+}
+.env-card {
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 4px;
+  padding: 12px 14px;
+  min-height: 68px;
+}
+.env-card .title { font-size: 15px; font-weight: 700; color: var(--text); }
+.env-card .sub { font-size: 11.5px; color: var(--muted); line-height: 1.4; }
+.env-card.active { border-color: var(--cyan); background: var(--cyan-soft); }
+.env-card.active .title { color: var(--cyan); }
+
+/* ---------- 菜单：环境设置三栏 ---------- */
+.menu-section-env {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 18px 22px;
+  align-items: start;
+}
+.env-block h2 { font-size: 12px; }
+.pill-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+.env-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 8px 11px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(56, 214, 255, 0.06);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s, color 0.15s;
+  white-space: nowrap;
+}
+.env-pill .env-icon { font-size: 14px; line-height: 1; }
+.env-pill:hover { border-color: rgba(56, 214, 255, 0.55); color: var(--text); }
+.env-pill.active {
+  background: rgba(56, 214, 255, 0.18);
+  border-color: var(--cyan);
+  color: var(--text);
+  box-shadow: 0 0 14px rgba(56, 214, 255, 0.22);
+}
+
+/* ---------- HUD：环境快捷条 ---------- */
+.hud-env {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(var(--safe-b) + 14px);
+  display: flex;
+  gap: 8px;
+  z-index: 6;
+  pointer-events: auto;
+}
+.env-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 9px 14px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--panel-strong);
+  color: var(--muted);
+  font-size: 12.5px;
+  font-family: inherit;
+  cursor: pointer;
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  transition: border-color 0.15s, color 0.15s, background 0.15s;
+  box-shadow: var(--shadow);
+}
+.env-chip .env-icon, .env-chip span:first-child { font-size: 14px; line-height: 1; }
+.env-chip:hover { border-color: var(--cyan); color: var(--text); }
+.env-chip:active { background: var(--cyan-soft); }
+
+/* ---------- HUD：小地图 ---------- */
+.minimap-panel {
+  position: absolute;
+  right: calc(var(--safe-r) + 14px);
+  bottom: calc(var(--safe-b) + 14px);
+  z-index: 6;
+  padding: 8px 8px 6px;
+  border-radius: 12px;
+  border: 1px solid var(--line);
+  background: var(--panel-strong);
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+}
+.minimap-panel canvas {
+  display: block;
+  width: 220px;
+  height: 220px;
+  border-radius: 8px;
+  image-rendering: auto;
+}
+.minimap-caption {
+  margin-top: 6px;
+  font-family: var(--mono);
+  font-size: 10px;
+  letter-spacing: 0.6px;
+  color: var(--muted);
+  text-align: center;
+}
+
+/* 小地图与快捷条在小屏上不重叠 */
+@media (max-width: 900px), (orientation: portrait) {
+  .minimap-panel canvas { width: 150px; height: 150px; }
+  .minimap-panel { bottom: calc(var(--safe-b) + 58px); }
+  .env-chip { padding: 7px 10px; font-size: 11.5px; }
+  .hud-env { gap: 5px; }
+}
+
+.env-hint {
+  margin: 7px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+.env-hint {
+  margin: 7px 0 0;
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--muted);
+  opacity: 0.85;
+}
+
+/* ---------- 修正：环境快捷条移至右侧竖排，避免与底部驾驶杆重叠 ---------- */
+.hud-env {
+  left: auto;
+  right: calc(14px + var(--safe-r));
+  top: calc(138px + var(--safe-t));
+  bottom: auto;
+  transform: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+}
+.env-chip { padding: 8px 12px; font-size: 12px; }
+
+/* 菜单适度紧凑，让地图/天气/时刻/视角在 iPad 一屏内可见 */
+.menu-panel { padding: 18px 24px 16px; }
+.menu-head { padding-bottom: 12px; margin-bottom: 12px; }
+.menu-section { margin-bottom: 12px; }
+.env-hint { font-size: 10.5px; margin-top: 5px; }
+
+/* ---------- 修正：环境快捷条移至右侧竖排，避免与底部驾驶杆重叠 ---------- */
+.hud-env {
+  left: auto;
+  right: calc(14px + var(--safe-r));
+  top: calc(138px + var(--safe-t));
+  bottom: auto;
+  transform: none;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 7px;
+}
+.env-chip { padding: 8px 12px; font-size: 12px; }
+
+/* 菜单适度紧凑，让地图/天气/时刻/视角在 iPad 一屏内可见 */
+.menu-panel { padding: 18px 24px 16px; }
+.menu-head { padding-bottom: 12px; margin-bottom: 12px; }
+.menu-section { margin-bottom: 12px; }
+.env-hint { font-size: 10.5px; margin-top: 5px; }
+
+/* 撞击瞬间的红色闪屏 */
+.crash-flash {
+  position: fixed; inset: 0; z-index: 30; pointer-events: none;
+  background: radial-gradient(circle, rgba(255, 190, 90, 0.45), rgba(255, 70, 40, 0.55));
+  animation: crash-flash-out 0.35s ease-out forwards;
+}
+@keyframes crash-flash-out {
+  0% { opacity: 1; }
+  100% { opacity: 0; }
+}
