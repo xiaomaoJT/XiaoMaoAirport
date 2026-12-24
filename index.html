@@ -145,14 +145,14 @@
           <button id="btn-assist" class="sw-btn sw-assist" data-l1="1">
             <span class="sw-led"></span>
             <span class="sw-title">AUTO 辅助</span>
-            <span id="assist-val" class="sw-val">ON</span>
+            <span id="assist-val" class="sw-val">OFF</span>
           </button>
         </div>
       </div>
 
       <div class="cockpit-right">
         <div id="throttle" class="throttle" aria-label="推力杆">
-          <div class="panel-caption">THRUST · N1</div>
+          <div class="panel-caption">THRUST · 手动油门</div>
           <div class="throttle-body">
             <div class="throttle-track">
               <div id="throttle-fill" class="throttle-fill"></div>
@@ -160,6 +160,11 @@
             </div>
             <div class="throttle-scale"><span>100</span><span>50</span><span>IDLE</span></div>
           </div>
+          <button id="btn-rev" class="rev-btn" aria-label="发动机反推">
+            <span class="sw-led"></span>
+            <span>REV 反推</span>
+            <span id="reverse-val" class="sw-val">OFF</span>
+          </button>
         </div>
       </div>
     </div>

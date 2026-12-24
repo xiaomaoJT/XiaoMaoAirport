@@ -59,12 +59,13 @@ console.log('============================================');
 console.log('A320 气动参数：', aeroFor(A320));
 console.log('============================================');
 
-/* --- 测试 1：L1 全自动起飞 --- */
+/* --- 测试 1：L1 手动满油门 + 姿态辅助起飞 --- */
 {
   const r = simulate(A320, L1, 40, (s, t) => {
+    s.throttle = 1;
     s.__phase = s.onGround ? 'ready' : (s.pos.y < 300 ? 'climb' : 'cruise');
   });
-  printTable('【测试1】L1 自动模式：能否自行起飞并爬升', r.log);
+  printTable('【测试1】L1 手动满油门：能否起飞并爬升', r.log);
   console.log('  结果：', r.landed ? `接地 t=${r.landed.t}s vs=${r.landed.vs}` : '未接地（持续飞行）');
   console.log(`  30s 后：高度 ${r.final.pos.y.toFixed(0)}m，速度 ${(r.final.speed * 1.94384).toFixed(0)}kt`);
 }
@@ -107,9 +108,10 @@ console.log('============================================');
 }
 
 /* --- 测试 5：所有机型基本健全性 --- */
-console.log('\n【测试5】全机型 45 秒起飞健全性检查（L1 自动模式）');
+console.log('\n【测试5】全机型 45 秒起飞健全性检查（L1 手动满油门）');
 for (const p of PLANES) {
   const r = simulate(p, L1, 45, (s) => {
+    s.throttle = 1;
     s.__phase = s.onGround ? 'ready' : (s.pos.y < 300 ? 'climb' : 'cruise');
   });
   const ok = !r.landed && r.final.pos.y > 80;
@@ -121,4 +123,22 @@ for (const p of PLANES) {
     `stall=${r.final.stall ? 'YES' : 'no'}` +
     (r.landed ? `  [接地 t=${r.landed.t}s]` : '')
   );
+}
+
+/* --- 测试 6：刹车与反推减速 --- */
+{
+  const s = createFlightState(A320, { x: 0, y: 0, z: 1200 });
+  s.throttle = 0; s.speed = 60;
+  for (let i = 0; i < 120; i++) stepFlight(s, L2, 1/120);
+  const coast = s.speed;
+  const s2 = createFlightState(A320, { x: 0, y: 0, z: 1200 });
+  s2.throttle = 0; s2.speed = 60; s2.brakes = true;
+  for (let i = 0; i < 120; i++) stepFlight(s2, L2, 1/120);
+  const braked = s2.speed;
+  const s3 = createFlightState(A320, { x: 0, y: 0, z: 1200 });
+  s3.throttle = 0; s3.speed = 60; s3.reverse = true;
+  for (let i = 0; i < 120; i++) stepFlight(s3, L2, 1/120);
+  const reversed = s3.speed;
+  console.log('\n【测试6】1秒减速对比（起始 60m/s）：',
+    `自然滑行 ${coast.toFixed(1)}m/s | 刹车 ${braked.toFixed(1)}m/s | 反推 ${reversed.toFixed(1)}m/s`);
 }

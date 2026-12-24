@@ -41,9 +41,14 @@ function mulberry32(seed) {
  * 因此「看到的」与「算出的」永远来自同一套参数。
  */
 let currentField = null;
+let renderHeightFn = null; // 渲染网格三角插值：设置后全场景高度查询与碰撞共用它
 
-/** 世界地形高度场（解析值，用于对象散布） */
+/**
+ * 世界地形高度。渲染网格建好后改为「渲染网格精确三角插值」，
+ * 保证物理、相机、树木、建筑、跑道彩蛋与看到的地面 100% 同源、零误差。
+ */
 export function terrainHeight(x, z) {
+  if (renderHeightFn) return renderHeightFn(x, z);
   return currentField ? currentField.height(x, z) : 0;
 }
 
@@ -256,7 +261,7 @@ export class World {
       );
       m.rotation.x = -Math.PI / 2;
       m.rotation.z = rot;
-      m.position.set(x, y + 1.2, z);
+      m.position.set(x, Math.max(y, this.groundHeight(x, z)) + 1.2, z);
       this.root.add(m);
     };
 
@@ -367,6 +372,7 @@ export class World {
    * 从根本上消除低空掠过山体时穿透地形（穿模）。
    */
   buildTerrain() {
+    renderHeightFn = null; // 顶点采样用解析函数，网格建完再切换为网格插值
     const seg = GRID_SEG;
     const half = this.map.size / 2;
     const pal = this.map.palette;
@@ -455,7 +461,8 @@ export class World {
       vertexColors: true,
       roughness: 1.0,
       metalness: 0.0,
-      dithering: true
+      dithering: true,
+      side: THREE.DoubleSide
     });
     const ground = new THREE.Mesh(geo, mat);
     ground.receiveShadow = true;
@@ -465,20 +472,13 @@ export class World {
     this.ground = ground;
     this.groundMat = mat;
 
-    /**
-     * 高度表：规则分辨率采样，物理层用它做地面碰撞。
-     * 渲染网格与高度表来自同一高度函数，因此视觉与判定不会脱节。
-     */
-    const HX = 512, HZ = 512;
-    const table = new Float32Array(HX * HZ);
-    for (let j = 0; j < HZ; j++) {
-      const wz = warp((j / (HZ - 1)) * 2 - 1);
-      for (let i = 0; i < HX; i++) {
-        const wx = warp((i / (HX - 1)) * 2 - 1);
-        table[j * HX + i] = terrainHeight(wx, wz);
-      }
-    }
-    this.heightTable = { table, size: HX, half, warp };
+    // 直接复用渲染网格的顶点高度数组：物理碰撞、相机防穿地、物件散布
+    // 全部走 groundHeight() 的三角重心插值，与 GPU 绘制的三角形严格一致。
+    this.gridHeights = positions;
+    this.gridSeg = seg;
+    this.gridHalf = half;
+    this.heightTable = { half, warp };
+    renderHeightFn = (x, z) => this.groundHeight(x, z);
   }
 
   /* ---------- 海洋 ---------- */
@@ -1546,38 +1546,39 @@ export class World {
     return false;
   }
 
+  /**
+   * 渲染网格精确高度：反解分级 warp → 找到所在网格单元 → 按实际三角化做重心插值。
+   * 与 GPU 绘制的三角形完全一致，从根源消除「物理/相机/物件与地面脱节」型穿模。
+   */
   groundHeight(x, z) {
-    const H = this.heightTable;
-    if (!H) return 0;
-    // 反解分级坐标：世界坐标 → [-1,1] 归一化参数
+    const G = this.gridHeights;
+    if (!G) return 0;
+    const seg = this.gridSeg, half = this.gridHalf;
+    const n = seg + 1;
     const inv = (v) => {
-      const a = Math.abs(v) / H.half;
+      const a = Math.abs(v) / half;
       if (a <= 0) return 0;
-      // 反解 warp(t) = t*（bias + (1-bias)*t²）·half 的近似：
-      // 用二分法求 t，使 warp(t) 命中目标值
+      if (a >= 1) return Math.sign(v);
       let lo = 0, hi = 1;
-      for (let k = 0; k < 24; k++) {
+      for (let k = 0; k < 26; k++) {
         const mid = (lo + hi) / 2;
-        const w = (GRID_CENTER_BIAS * mid + (1 - GRID_CENTER_BIAS) * mid * mid * mid);
-        if (w * H.half < a) lo = mid; else hi = mid;
+        const w = GRID_CENTER_BIAS * mid + (1 - GRID_CENTER_BIAS) * mid * mid * mid;
+        if (w < a) lo = mid; else hi = mid;
       }
       return Math.sign(v) * (lo + hi) / 2;
     };
     const tx = inv(x), tz = inv(z);
-    const fx = (tx + 1) / 2 * (H.size - 1);
-    const fz = (tz + 1) / 2 * (H.size - 1);
-    const i0 = Math.max(0, Math.min(H.size - 1, Math.floor(fx)));
-    const j0 = Math.max(0, Math.min(H.size - 1, Math.floor(fz)));
-    const i1 = Math.min(H.size - 1, i0 + 1);
-    const j1 = Math.min(H.size - 1, j0 + 1);
-    const u = Math.max(0, Math.min(1, fx - i0));
-    const v = Math.max(0, Math.min(1, fz - j0));
-    const T = H.table;
-    const h00 = T[j0 * H.size + i0];
-    const h10 = T[j0 * H.size + i1];
-    const h01 = T[j1 * H.size + i0];
-    const h11 = T[j1 * H.size + i1];
-    return (h00 * (1 - u) + h10 * u) * (1 - v) + (h01 * (1 - u) + h11 * u) * v;
+    const fx = THREE.MathUtils.clamp((tx + 1) * 0.5 * seg, 0, seg - 1e-6);
+    const fz = THREE.MathUtils.clamp((tz + 1) * 0.5 * seg, 0, seg - 1e-6);
+    const i0 = Math.floor(fx), j0 = Math.floor(fz);
+    const u = fx - i0, v = fz - j0;
+    const h = (i, j) => G[(j * n + i) * 3 + 1];
+    const hA = h(i0, j0), hB = h(i0 + 1, j0);
+    const hD = h(i0, j0 + 1), hE = h(i0 + 1, j0 + 1);
+    // 索引为 (a,d,b) 与 (b,d,e)：对角线 u+v=1
+    return u + v <= 1
+      ? hA * (1 - u - v) + hB * u + hD * v
+      : hE * (u + v - 1) + hB * (1 - v) + hD * (1 - u);
   }
 
   /* ============================================================
@@ -1774,6 +1775,8 @@ export class World {
     this.animated = [];
     this.explorerRings = [];
     this.heightTable = null;
+    this.gridHeights = null;
+    renderHeightFn = null;
   }
 }
 

@@ -303,8 +303,8 @@ export const MODES = {
   L1: {
     id: 'L1',
     name: 'L1 小小副驾',
-    desc: '自动油门与自动稳定，轻松开大飞机',
-    autoThrottle: true,
+    desc: '手动油门与姿态稳定，轻松开大飞机',
+    autoThrottle: false,
     autoCoordTurn: true,
     stallProtection: true,
     showFullInstruments: false,

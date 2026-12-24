@@ -12,6 +12,7 @@ export class Cockpit {
     this.throttle = document.getElementById('throttle');
     this.fill = document.getElementById('throttle-fill');
     this.handle = document.getElementById('throttle-handle');
+    this.revBtn = document.getElementById('btn-rev');
     this.yokePointer = null;
     this.throttlePointer = null;
     this.bind();
@@ -68,7 +69,13 @@ export class Cockpit {
         this.cb.onManualThrottle?.();
       }
       const r = rectOf(this.throttle.querySelector('.throttle-track'));
-      const v = 1 - (e.clientY - r.top) / r.height;
+      let v = 1 - (e.clientY - r.top) / r.height;
+      // 反推与正推力互斥：推油门即自动退出反推
+      if (this.state.reverse && v > 0.04) {
+        this.state.reverse = false;
+        this.cb.onReverse?.(false);
+      }
+      if (this.state.reverse) v = 0;
       this.state.throttle = Math.max(0, Math.min(1, v));
       this.renderThrottle();
     };
@@ -107,15 +114,27 @@ export class Cockpit {
       this.cb.onGear?.(this.state.gear);
     });
 
+    // 刹车：点按切换，适合iPad单手操作，也避免按住时无法同时推油门/侧杆
     brakeBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.cb.onTouch?.();
-      this.state.brakes = true;
+      this.state.brakes = !this.state.brakes;
+      this.cb.onBrake?.(this.state.brakes);
     });
-    const releaseBrake = () => { this.state.brakes = false; };
-    brakeBtn.addEventListener('pointerup', releaseBrake);
-    brakeBtn.addEventListener('pointercancel', releaseBrake);
-    brakeBtn.addEventListener('pointerleave', releaseBrake);
+
+    this.revBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation(); // 按钮在油门容器内，阻止冒泡触发 onThrottle 取消反推
+      this.cb.onTouch?.();
+      if (!this.state.onGround) {
+        this.cb.onReverse?.(false, true);
+        return;
+      }
+      this.state.reverse = !this.state.reverse;
+      if (this.state.reverse) this.state.throttle = 0;
+      this.cb.onReverse?.(this.state.reverse);
+      this.renderThrottle();
+    });
 
     assistBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -127,18 +146,20 @@ export class Cockpit {
 
   applyMode(mode) {
     const l1 = mode.id === 'L1';
-    document.getElementById('btn-brake').classList.toggle('hidden', l1);
     document.getElementById('btn-assist').classList.toggle('hidden', !l1);
     document.getElementById('hud-mode').textContent = mode.name;
+    document.getElementById('assist-val').textContent = this.state.autoAssist ? 'ON' : 'OFF';
     this.throttle.style.opacity = '1';
   }
 
   renderThrottle() {
+    const rev = !!this.state.reverse;
     const pct = Math.round(this.state.throttle * 100);
     this.fill.style.height = `${pct}%`;
     this.handle.style.bottom = `${pct}%`;
+    this.throttle.classList.toggle('reverse', rev);
     const n1 = document.getElementById('inst-n1');
-    if (n1) n1.textContent = String(pct).padStart(2, '0');
+    if (n1) n1.textContent = rev ? 'REV' : String(pct).padStart(2, '0');
   }
 
   update() {
@@ -177,6 +198,13 @@ export class Cockpit {
     const brakeBtn = document.getElementById('btn-brake');
     document.getElementById('brake-val').textContent = s.brakes ? 'ON' : 'OFF';
     brakeBtn.classList.toggle('warn', s.brakes);
+    // 离地自动解除刹车与反推
+    if (!s.onGround && (s.brakes || s.reverse)) {
+      s.brakes = false;
+      s.reverse = false;
+    }
+    document.getElementById('reverse-val').textContent = s.reverse ? 'ON' : 'OFF';
+    this.revBtn.classList.toggle('warn', !!s.reverse);
 
     const assistBtn = document.getElementById('btn-assist');
     document.getElementById('assist-val').textContent = s.autoAssist ? 'ON' : 'OFF';

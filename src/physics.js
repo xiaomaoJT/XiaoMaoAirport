@@ -42,7 +42,8 @@ export function createFlightState(config, startPos = { x: 0, y: 0, z: 1120 }) {
     rollInput: 0,
     yawInput: 0,
     autoAssist: false,
-    manualThrottle: false,
+    manualThrottle: true,
+    reverse: false,
     /**
      * 地面高度查询函数 (x,z) => y。
      * 必须由外部注入 world 的高度表 —— 这样物理判定与渲染网格同源，
@@ -222,10 +223,10 @@ export function stepFlight(state, mode, dt, guide = null) {
   // 失速保护：自动压机头 + 补油
   if (mode.stallProtection && state.stall && !state.onGround) {
     state.pitch = approach(state.pitch, -0.05, 1.4 * dt);
-    state.throttle = Math.min(1, state.throttle + 0.7 * dt);
   }
 
   /* ---------- 3. 速度与航迹角积分 ---------- */
+  if (!state.onGround && state.reverse) state.reverse = false;
   const thrust = state.throttle * a.maxThrust;
   // 襟翼与起落架带来的额外阻力
   const flapDrag = state.flaps * 0.045 * a.maxThrust;
@@ -236,8 +237,10 @@ export function stepFlight(state, mode, dt, guide = null) {
     const mass = a.mass;
     // 滚动阻力：约为重力的 1.5%（真实客机约 1%~2%）
     const rollingFriction = (0.012 + state.gear * 0.006) * mass * G;
-    const brakeForce = state.brakes ? 0.42 * mass * G : 0;
-    const accel = (thrust - rollingFriction - brakeForce) / mass;
+    const brakeForce = state.brakes ? 0.55 * mass * G : 0;
+    // 反推：发动机反向推力，仅地面有效，用于着陆/滑跑减速
+    const reverseForce = state.reverse ? 0.75 * a.maxThrust : 0;
+    const accel = (thrust - reverseForce - rollingFriction - brakeForce) / mass;
     state.speed = Math.max(0, state.speed + accel * dt);
     state.verticalSpeed = 0;
     state.flightPathAngle = 0;
@@ -248,6 +251,8 @@ export function stepFlight(state, mode, dt, guide = null) {
     const steerRate = 0.55 * steerAuthority;
     state.yaw -= steerInput * steerRate * dt;
     state.roll = approach(state.roll, 0, 2.2 * dt);
+    // 完全停稳后自动退出反推，避免长期挂挡
+    if (state.reverse && state.speed < 1.0) state.reverse = false;
 
     // 地面姿态：机头可抬起准备离地，但受速度限制（没到抬轮速度抬也没用）
     // 姿态目标已在第 2 节统一算出，这里只做速率趋近

@@ -433,7 +433,9 @@ function startMission() {
     onFlaps: (v) => voice.chime('ok'),
     onGear: (v) => voice.chime('ok'),
     onAssist: (v) => voice.say(v ? '自动辅助已开启，我会帮你对准跑道' : '自动辅助已关闭，全部交给你啦', { force: true }),
-    onManualThrottle: () => voice.say('油门已切换为手动控制', { force: true })
+    onManualThrottle: () => voice.say('油门已切换为手动控制', { force: true }),
+    onBrake: (v) => voice.say(v ? '刹车已踩下' : '刹车已松开', { force: true }),
+    onReverse: (v, inAir) => voice.say(inAir ? '反推只能在地面使用' : (v ? '反推已开启，正在减速' : '反推已关闭'), { force: true })
   });
   cockpit.applyMode(mode);
 
@@ -453,7 +455,7 @@ function startMission() {
       : kind === 'cross'
         ? `XiaoMao Airport 塔台欢迎你，小机长！今天驾驶${planeConfig.name}，我们要去${dest.name}。沿着金色的光环一路飞过去，到那边降落就算完成啦！`
         : mode.id === 'L1'
-          ? `XiaoMao Airport 塔台欢迎你，小机长！今天驾驶${planeConfig.name}。自动油门已经设好，轻轻向上拖动侧杆，速度够了就起飞吧！`
+          ? `XiaoMao Airport 塔台欢迎你，小机长！今天驾驶${planeConfig.name}。油门已设为手动控制，先向上推油门杆，速度够了轻轻向上拖动侧杆就起飞吧！`
           : `XiaoMao Airport 塔台欢迎你，机长！请自己把推力杆推到最大，速度够了再向上拉杆起飞。`;
     voice.say(opening, { force: true });
   }).catch((err) => {
@@ -925,7 +927,7 @@ function updateCamera(dt) {
 
   // 塔台机位：取母港塔台位置
   const tower = towerPosition();
-  camDir.update(dt, flight, aircraft, { towerPos: tower });
+  camDir.update(dt, flight, aircraft, { towerPos: tower, groundHeight: (x, z) => world.groundHeight(x, z) });
 
   // 座舱视角下隐藏飞机模型（否则会看到机壳内部）
   if (aircraft) {
@@ -1151,6 +1153,8 @@ window.__camDebug = () => ({
   zoom: +camDir.zoom.toFixed(3),
   camPos: camera.position.toArray().map(v => +v.toFixed(1)),
   camDir: camera.getWorldDirection(new THREE.Vector3()).toArray().map(v => +v.toFixed(3)),
+  ground: +(world?.groundHeight(camera.position.x, camera.position.z) ?? 0).toFixed(1),
+  clearance: +(camera.position.y - (world?.groundHeight(camera.position.x, camera.position.z) ?? 0)).toFixed(1),
   resetVisible: !el('view-reset').classList.contains('hidden')
 });
 
@@ -1165,7 +1169,13 @@ window.__flightDebug = () => flight ? ({
   onGround: flight.onGround,
   wind: flight.wind.toArray().map(v => +v.toFixed(2)),
   inputs: [flight.pitchInput, flight.rollInput, flight.yawInput],
-  mode: flight.mode?.id
+  mode: flight.mode?.id,
+  throttle: +flight.throttle.toFixed(2),
+  brakes: !!flight.brakes,
+  reverse: !!flight.reverse,
+  manualThrottle: !!flight.manualThrottle,
+  autoAssist: !!flight.autoAssist,
+  groundY: +(flight.groundY || 0).toFixed(1)
 }) : null;
 
 // 调试：世界场景对象统计（本地测试用）
@@ -1201,3 +1211,31 @@ window.__modelDebug = () => {
 }
 
 init();
+
+// 调试：验证渲染网格与物理高度函数是否严格同源（射线命中 vs groundHeight）
+window.__rayCheck = (pts) => {
+  const ray = new THREE.Raycaster();
+  return pts.map(([x, z]) => {
+    ray.set(new THREE.Vector3(x, 4000, z), new THREE.Vector3(0, -1, 0));
+    const hit = ray.intersectObject(world.ground, false)[0];
+    return {
+      x, z,
+      meshY: hit ? +hit.point.y.toFixed(2) : null,
+      fnY: +world.groundHeight(x, z).toFixed(2)
+    };
+  });
+};
+
+// 调试：验证渲染网格与物理高度函数是否严格同源（射线命中 vs groundHeight）
+window.__rayCheck = (pts) => {
+  const ray = new THREE.Raycaster();
+  return pts.map(([x, z]) => {
+    ray.set(new THREE.Vector3(x, 4000, z), new THREE.Vector3(0, -1, 0));
+    const hit = ray.intersectObject(world.ground, false)[0];
+    return {
+      x, z,
+      meshY: hit ? +hit.point.y.toFixed(2) : null,
+      fnY: +world.groundHeight(x, z).toFixed(2)
+    };
+  });
+};

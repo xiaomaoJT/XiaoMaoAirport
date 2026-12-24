@@ -754,3 +754,22 @@ button { cursor: pointer; border: none; outline: none; }
   0%, 100% { margin-top: 0; }
   50% { margin-top: -4px; }
 }
+
+/* ---------- 反推按钮与反推状态 ---------- */
+.rev-btn {
+  margin-top: 8px; width: 100%;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  padding: 7px 8px; border-radius: 7px;
+  background: rgba(255, 90, 90, 0.08); border: 1px solid var(--line);
+  color: var(--muted); font-size: 10px; font-family: var(--mono);
+  cursor: pointer; touch-action: manipulation;
+}
+.rev-btn .sw-led { width: 6px; height: 6px; border-radius: 50%; background: #46566b; }
+.rev-btn.warn {
+  border-color: var(--red); background: rgba(255, 90, 90, 0.18); color: #ffb3a7;
+}
+.rev-btn.warn .sw-led { background: var(--red); box-shadow: 0 0 8px var(--red); }
+.rev-btn .sw-val { margin-left: auto; color: var(--muted); }
+.rev-btn.warn .sw-val { color: var(--red); }
+.throttle.reverse .throttle-track { border-color: var(--red); background: rgba(255, 90, 90, 0.12); }
+.throttle.reverse .throttle-handle { border-color: var(--red); box-shadow: 0 0 10px rgba(255, 90, 90, 0.45); }

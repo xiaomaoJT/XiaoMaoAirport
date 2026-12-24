@@ -252,7 +252,7 @@ export class CameraDirector {
           const yaw = Math.atan2(this._rel.x, this._rel.z) + this.lookYaw;
           const pitch = THREE.MathUtils.clamp(
             Math.asin(THREE.MathUtils.clamp(this._rel.y / dist, -1, 1)) + this.lookPitch,
-            -0.32, 1.38
+            -0.20, 1.38
           );
           const d = dist * this.zoom;
           this._desiredPos.set(
@@ -270,6 +270,19 @@ export class CameraDirector {
     const k = 1 - Math.exp(-dt * (this.blend < 0.99 ? 4.5 : 12));
     this.pos.lerp(this._desiredPos, k);
     this.look.lerp(this._desiredLook, k);
+
+    // 相机防穿地：所有视角（含滑动旋转、塔台、环绕、俯视）都不允许钻到地面以下。
+    // 高度与渲染网格严格同源，留出 near 裁剪面以上的安全余量。
+    if (opts.groundHeight) {
+      const margin = v.id === 'cockpit' ? 2.5 : 6;
+      const clampCam = (p) => {
+        const g = opts.groundHeight(p.x, p.z);
+        const minY = (Number.isFinite(g) ? g : 0) + margin;
+        if (p.y < minY) p.y = minY;
+      };
+      clampCam(this._desiredPos);
+      clampCam(this.pos);
+    }
 
     // 座舱视角：飞机几乎贴在镜头处，用 lookAt 会抖动 → 改用朝向向量
     if (v.id === 'cockpit') {
@@ -311,6 +324,21 @@ export class CameraDirector {
       const lk = [v.look[0] * span, v.look[1] * span, v.look[2] * span];
       toWorld(lk, this._tmp);
       this.look.copy(flight.pos).add(this._tmp);
+      if (flight.groundHeight) {
+        const g = flight.groundHeight(this.pos.x, this.pos.z);
+        const minY = (Number.isFinite(g) ? g : 0) + 6;
+        if (this.pos.y < minY) this.pos.y = minY;
+      }
+      if (flight.groundHeight) {
+        const g = flight.groundHeight(this.pos.x, this.pos.z);
+        const minY = (Number.isFinite(g) ? g : 0) + 6;
+        if (this.pos.y < minY) this.pos.y = minY;
+      }
+      if (flight.groundHeight) {
+        const g = flight.groundHeight(this.pos.x, this.pos.z);
+        const minY = (Number.isFinite(g) ? g : 0) + 6;
+        if (this.pos.y < minY) this.pos.y = minY;
+      }
       this.camera.position.copy(this.pos);
       this.camera.lookAt(this.look);
     }
