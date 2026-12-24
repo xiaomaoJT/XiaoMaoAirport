@@ -102,7 +102,10 @@ function setLoading(pct, text) {
   const n = Math.max(0, Math.min(100, Math.round(pct)));
   const bar = el('loading-bar');
   bar.style.width = `${n}%`;
-  bar.parentElement.style.setProperty('--progress', `${n}%`);
+  // 小飞机与进度条必须共享同一父级 .progress-wrap 上的变量，
+  // 之前写在 .progress-track 上导致子元素读不到、飞机永远停在 0%
+  bar.parentElement.parentElement.style.setProperty('--progress', `${n}%`);
+  el('loading-plane').style.left = `${n}%`;
   if (text) el('loading-status').textContent = text;
   el('loading-text').textContent = `${n}%`;
 }
