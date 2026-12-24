@@ -65,11 +65,46 @@ let crashed = false;      // 撞击/坠毁后暂停物理，等待爆炸与重�
 const explosion = new Explosion(scene);
 
 const el = (id) => document.getElementById(id);
-const show = (id, visible) => el(id).classList.toggle('hidden', !visible);
+const show = (id, visible) => {
+  const node = el(id);
+  if (id === 'loading') {
+    hideLoading._seq = (hideLoading._seq || 0) + 1;
+    if (visible) {
+      clearTimeout(hideLoading._t1);
+      clearTimeout(hideLoading._t2);
+      node.classList.remove('hidden', 'fade-out');
+    } else {
+      hideLoading();
+    }
+    return;
+  }
+  node.classList.toggle('hidden', !visible);
+};
+
+function hideLoading() {
+  const node = el('loading');
+  if (node.classList.contains('hidden')) return;
+  const seq = ++hideLoading._seq;
+  clearTimeout(hideLoading._t1);
+  clearTimeout(hideLoading._t2);
+  hideLoading._t1 = setTimeout(() => {
+    if (seq !== hideLoading._seq) return;
+    node.classList.add('fade-out');
+    hideLoading._t2 = setTimeout(() => {
+      if (seq !== hideLoading._seq) return;
+      node.classList.add('hidden');
+      node.classList.remove('fade-out');
+    }, 460);
+  }, 220);
+}
 
 function setLoading(pct, text) {
-  el('loading-bar').style.width = `${pct}%`;
-  if (text) el('loading-text').textContent = text;
+  const n = Math.max(0, Math.min(100, Math.round(pct)));
+  const bar = el('loading-bar');
+  bar.style.width = `${n}%`;
+  bar.parentElement.style.setProperty('--progress', `${n}%`);
+  if (text) el('loading-status').textContent = text;
+  el('loading-text').textContent = `${n}%`;
 }
 
 function showAlert(text, ms = 2500) {
@@ -991,18 +1026,28 @@ function tick(now) {
 }
 
 /* ---------- 启动 ---------- */
+const nextFrame = () => new Promise(r => requestAnimationFrame(() => setTimeout(r, 30)));
+
 async function init() {
-  setLoading(15, '正在准备机场…');
+  setLoading(6, '正在唤醒 XiaoMao 机场…');
+  await nextFrame();
+  setLoading(18, '正在生成地形与山脉…');
+  await nextFrame();
   // 先建世界（地图档案决定地形、机场、天气、时刻）
   buildWorld(store.map);
+  setLoading(64, '正在铺设跑道、城市与彩蛋…');
+  await nextFrame();
   renderMenu();
   refreshEnvChips();
   const p = PLANES.find(x => x.id === store.plane) || PLANES[0];
   updateSpecs(p);
+  setLoading(78, '正在加载 3D 飞机模型…');
+  await nextFrame();
   hangar.active = true;
   hangar.resize();
   await hangar.showModel(p.model, p);
-  setLoading(100, '准备就绪');
+  setLoading(100, '准备就绪，欢迎小机长！');
+  await nextFrame();
   show('loading', false);
   requestAnimationFrame(tick);
 }

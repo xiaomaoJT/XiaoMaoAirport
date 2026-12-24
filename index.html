@@ -16,13 +16,20 @@
 
   <div id="loading" class="overlay loading">
     <div class="loading-card">
-      <div class="brand-mark large" aria-hidden="true">
-        <svg viewBox="0 0 48 48" width="64" height="64"><path d="M24 3 43 12 43 32 24 45 5 32 5 12Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 27 24 17 38 27" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/><path d="M15 32 24 25 33 32" fill="none" stroke="#ffb54d" stroke-width="2.1" stroke-linecap="round"/><circle cx="24" cy="13" r="2" fill="#ffb54d"/></svg>
+      <div class="loading-emblem" aria-hidden="true">
+        <div class="loading-orbit"></div>
+        <div class="loading-orbit loading-orbit-2"></div>
+        <div class="brand-mark large">
+          <svg viewBox="0 0 48 48" width="64" height="64"><path d="M24 3 43 12 43 32 24 45 5 32 5 12Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 27 24 17 38 27" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/><path d="M15 32 24 25 33 32" fill="none" stroke="#ffb54d" stroke-width="2.1" stroke-linecap="round"/><circle cx="24" cy="13" r="2" fill="#ffb54d"/></svg>
+        </div>
       </div>
       <div class="brand-word">XIAOMAO <span>AIRPORT</span></div>
       <div class="brand-sub">大飞机飞行训练系统 · FLIGHT TRAINING SYSTEM</div>
-      <div class="loading-status">正在初始化机场与机队…</div>
-      <div class="progress-track"><div id="loading-bar" class="progress-fill"></div></div>
+      <div id="loading-status" class="loading-status">正在唤醒 XiaoMao 机场…</div>
+      <div class="progress-wrap">
+        <div class="progress-track"><div id="loading-bar" class="progress-fill"></div></div>
+        <div id="loading-plane" class="progress-plane" aria-hidden="true">✈</div>
+      </div>
       <div id="loading-text" class="loading-text">0%</div>
     </div>
   </div>

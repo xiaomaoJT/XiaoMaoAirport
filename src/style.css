@@ -686,3 +686,71 @@ button { cursor: pointer; border: none; outline: none; }
   0% { opacity: 1; }
   100% { opacity: 0; }
 }
+
+/* ---------- 页面初始化加载动画 ---------- */
+.loading {
+  z-index: 60; /* 必须高于菜单 overlay(40)，否则菜单渲染后会盖住初始化加载动画 */
+  transition: opacity 0.45s ease, transform 0.45s ease;
+}
+.loading.fade-out {
+  opacity: 0;
+  transform: scale(1.035);
+  pointer-events: none;
+}
+.loading-emblem {
+  position: relative;
+  width: 132px; height: 132px;
+  margin: 0 auto 14px;
+  display: flex; align-items: center; justify-content: center;
+}
+.loading-emblem .brand-mark {
+  animation: emblem-breathe 2.2s ease-in-out infinite;
+  filter: drop-shadow(0 0 14px rgba(56, 214, 255, 0.45));
+}
+.loading-orbit {
+  position: absolute; inset: 0;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  border-top-color: var(--cyan);
+  border-right-color: rgba(56, 214, 255, 0.35);
+  animation: orbit-spin 2.6s linear infinite;
+}
+.loading-orbit-2 {
+  inset: 11px;
+  border-top-color: #ffb54d;
+  border-right-color: rgba(255, 181, 77, 0.25);
+  animation: orbit-spin 3.8s linear infinite reverse;
+}
+@keyframes orbit-spin { to { transform: rotate(360deg); } }
+@keyframes emblem-breathe {
+  0%, 100% { transform: scale(1); filter: drop-shadow(0 0 10px rgba(56, 214, 255, 0.35)); }
+  50% { transform: scale(1.06); filter: drop-shadow(0 0 22px rgba(56, 214, 255, 0.75)); }
+}
+.progress-wrap { position: relative; margin-top: 4px; }
+.progress-fill {
+  background-image: linear-gradient(100deg,
+    rgba(255,255,255,0) 0%, rgba(255,255,255,0.30) 45%,
+    rgba(255,255,255,0.55) 50%, rgba(255,255,255,0.30) 55%, rgba(255,255,255,0) 100%);
+  background-size: 220% 100%;
+  animation: loading-shimmer 1.25s linear infinite;
+}
+@keyframes loading-shimmer {
+  from { background-position: 120% 0; }
+  to { background-position: -120% 0; }
+}
+.progress-plane {
+  position: absolute;
+  top: -15px;
+  left: var(--progress, 0%);
+  transform: translateX(-50%) rotate(90deg);
+  color: #ffb54d;
+  font-size: 17px;
+  line-height: 1;
+  text-shadow: 0 0 10px rgba(255, 181, 77, 0.8);
+  transition: left 0.35s ease;
+  animation: plane-bob 1.1s ease-in-out infinite;
+}
+@keyframes plane-bob {
+  0%, 100% { margin-top: 0; }
+  50% { margin-top: -4px; }
+}
