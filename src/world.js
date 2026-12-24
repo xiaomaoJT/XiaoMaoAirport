@@ -140,31 +140,31 @@ function createSkyDome(pal) {
 export const WEATHER_PRESETS = {
   clear: {
     name: '晴', icon: '☀', fog: 1.0, fogColor: null, cloud: 0.85, cloudCount: 0.55,
-    cloudColor: '#fdfdff', precip: 'none', precipSpeed: 0, wind: 1.2, windDir: 0.4, windDir2: 0.9, sun: 1.0
+    cloudColor: '#fdfdff', precip: 'none', precipSpeed: 0, wind: 1.2, windDir: 0.92, windDir2: -0.38, sun: 1.0
   },
   partly: {
     name: '多云', icon: '⛅', fog: 1.5, fogColor: '#d3e6f5', cloud: 0.95, cloudCount: 1.0,
-    cloudColor: '#f4f7fb', precip: 'none', precipSpeed: 0, wind: 3.5, windDir: 0.2, windDir2: 0.98, sun: 0.82
+    cloudColor: '#f4f7fb', precip: 'none', precipSpeed: 0, wind: 3.5, windDir: 0.94, windDir2: -0.34, sun: 0.82
   },
   overcast: {
     name: '阴', icon: '☁', fog: 2.6, fogColor: '#c2ccd4', cloud: 1.0, cloudCount: 1.35,
-    cloudColor: '#c8d0d8', precip: 'none', precipSpeed: 0, wind: 5.0, windDir: 0.6, windDir2: 0.8, sun: 0.5
+    cloudColor: '#c8d0d8', precip: 'none', precipSpeed: 0, wind: 5.0, windDir: 0.88, windDir2: -0.47, sun: 0.5
   },
   rain: {
     name: '雨', icon: '🌧', fog: 4.2, fogColor: '#93a5b0', cloud: 1.0, cloudCount: 1.5,
-    cloudColor: '#9aa8b4', precip: 'rain', precipSpeed: 34, wind: 7.0, windDir: 0.5, windDir2: 0.87, sun: 0.35
+    cloudColor: '#9aa8b4', precip: 'rain', precipSpeed: 34, wind: 7.0, windDir: 0.90, windDir2: -0.44, sun: 0.35
   },
   snow: {
     name: '雪', icon: '❄', fog: 3.4, fogColor: '#cfdae4', cloud: 1.0, cloudCount: 1.4,
-    cloudColor: '#e8eef4', precip: 'snow', precipSpeed: 4.5, wind: 4.5, windDir: 0.35, windDir2: 0.94, sun: 0.45
+    cloudColor: '#e8eef4', precip: 'snow', precipSpeed: 4.5, wind: 4.5, windDir: 0.93, windDir2: -0.37, sun: 0.45
   },
   fog: {
     name: '雾', icon: '🌫', fog: 9.0, fogColor: '#c9d3da', cloud: 0.7, cloudCount: 0.4,
-    cloudColor: '#dde4ea', precip: 'none', precipSpeed: 0, wind: 1.0, windDir: 0.1, windDir2: 0.99, sun: 0.55
+    cloudColor: '#dde4ea', precip: 'none', precipSpeed: 0, wind: 1.0, windDir: 0.98, windDir2: -0.20, sun: 0.55
   },
   storm: {
     name: '雷暴', icon: '⛈', fog: 5.0, fogColor: '#5d6b78', cloud: 1.0, cloudCount: 1.8,
-    cloudColor: '#5c6874', precip: 'rain', precipSpeed: 46, wind: 12.0, windDir: 0.7, windDir2: 0.71, sun: 0.22
+    cloudColor: '#5c6874', precip: 'rain', precipSpeed: 46, wind: 12.0, windDir: 0.86, windDir2: -0.51, sun: 0.22
   }
 };
 

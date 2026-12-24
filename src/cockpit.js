@@ -20,15 +20,19 @@ export class Cockpit {
   bind() {
     const rectOf = el => el.getBoundingClientRect();
 
+    const DEADZONE = 0.14;
     const onYoke = (e) => {
       const r = rectOf(this.yoke);
-      const cx = r.left + r.width / 2;
-      const cy = r.top + r.height / 2;
       const max = r.width * 0.33;
-      let dx = (e.clientX - cx) / max;
-      let dy = (e.clientY - cy) / max;
+      let dx = (e.clientX - this.yokeStart.x) / max;
+      let dy = (e.clientY - this.yokeStart.y) / max;
       const d = Math.hypot(dx, dy);
       if (d > 1) { dx /= d; dy /= d; }
+      // 死区：手指刚落在圆盘上或轻微抖动不产生侧滚/俯仰
+      const apply = (v) => Math.abs(v) < DEADZONE
+        ? 0
+        : Math.sign(v) * (Math.abs(v) - DEADZONE) / (1 - DEADZONE);
+      dx = apply(dx); dy = apply(dy);
       this.state.rollInput = dx;
       this.state.pitchInput = -dy; // 向上拖 = 拉杆抬头
       this.knob.style.transform = `translate(${dx * max}px, ${dy * max}px)`;
@@ -37,8 +41,11 @@ export class Cockpit {
     this.yoke.addEventListener('pointerdown', (e) => {
       e.preventDefault();
       this.yokePointer = e.pointerId;
-      this.yoke.setPointerCapture(e.pointerId);
-      onYoke(e);
+      this.yokeStart = { x: e.clientX, y: e.clientY };
+      try { this.yoke.setPointerCapture(e.pointerId); } catch (_) {}
+      this.state.rollInput = 0;
+      this.state.pitchInput = 0;
+      this.knob.style.transform = 'translate(0px, 0px)';
       this.cb.onTouch?.();
     });
     this.yoke.addEventListener('pointermove', (e) => {

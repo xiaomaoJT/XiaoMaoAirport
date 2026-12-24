@@ -1103,8 +1103,23 @@ window.__camDebug = () => ({
   lookPitch: +camDir.lookPitch.toFixed(3),
   zoom: +camDir.zoom.toFixed(3),
   camPos: camera.position.toArray().map(v => +v.toFixed(1)),
+  camDir: camera.getWorldDirection(new THREE.Vector3()).toArray().map(v => +v.toFixed(3)),
   resetVisible: !el('view-reset').classList.contains('hidden')
 });
+
+// 调试：实时飞行状态（定位开局轨迹偏移）
+window.__flightDebug = () => flight ? ({
+  pos: flight.pos.toArray().map(v => +v.toFixed(1)),
+  vel: flight.vel.toArray().map(v => +v.toFixed(1)),
+  yaw: +flight.yaw.toFixed(4),
+  pitch: +flight.pitch.toFixed(4),
+  roll: +flight.roll.toFixed(4),
+  speed: +flight.speed.toFixed(1),
+  onGround: flight.onGround,
+  wind: flight.wind.toArray().map(v => +v.toFixed(2)),
+  inputs: [flight.pitchInput, flight.rollInput, flight.yawInput],
+  mode: flight.mode?.id
+}) : null;
 
 // 调试：世界场景对象统计（本地测试用）
 window.__worldDebug = () => {

@@ -352,13 +352,12 @@ export function stepFlight(state, mode, dt, guide = null) {
   state.pos.z += state.vel.z * dt;
 
   /* ---------- 4b. 风偏移 ---------- */
-  // 侧风让飞机在地面滑跑时漂移、空中时轻微偏离航线。
-  // 这是"侧风降落"任务难度的物理来源。
-  if (state.wind && state.wind.lengthSq() > 0.01) {
-    const wx = state.wind.x * dt;
-    const wz = state.wind.z * dt;
-    state.pos.x += wx;
-    state.pos.z += wz;
+  // 地面滑跑时轮胎与跑道摩擦约束机身，风只影响气动/空速，不能把整机往斜后方推着走。
+  // 空中才施加温和的风漂移（侧风降落任务的难度来源）。
+  if (!state.onGround && state.wind && state.wind.lengthSq() > 0.01) {
+    const k = 0.65;
+    state.pos.x += state.wind.x * dt * k;
+    state.pos.z += state.wind.z * dt * k;
   }
 
   /* ---------- 5. 接地判定 ---------- */
