@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { createField, makeNoise2D } from './maps.js';
+import { TrafficSystem } from './traffic.js';
+import { QUALITY_PRESET, IS_PHONE } from './device.js';
 
 /* ============================================================
    常量
@@ -17,7 +19,7 @@ export const SEA_LEVEL = 0;
  * 预算爆炸。分级网格把有限的顶点集中到玩家真正会低空掠过的地方，
  * 远景则用大格子铺开 —— 面积翻 2.5 倍，三角形预算基本不变。
  */
-export const GRID_SEG = 384;          // 每轴分段数
+export const GRID_SEG = QUALITY_PRESET.gridSeg;  // 每轴分段数（按设备档位自适应）
 export const GRID_CENTER_BIAS = 0.34; // 中心线性权重，其余用三次曲线拉伸
 export const GRID_CURVE = 3;
 
@@ -43,6 +45,14 @@ function mulberry32(seed) {
 let currentField = null;
 let renderHeightFn = null; // 渲染网格三角插值：设置后全场景高度查询与碰撞共用它
 
+/** 世界资源就绪追踪：所有异步纹理 / HDR / 模型加载完成后才允许关闭加载动画 */
+let readyPromises = [];
+export function trackReady(promise) { readyPromises.push(Promise.resolve(promise)); return promise; }
+export function worldReady() { return Promise.all(readyPromises.map(p => p.catch(() => {}))); }
+export function resetWorldReady() { readyPromises = []; supportGlbCache.clear(); }
+/** 同一 GLB 只解析一次，多实例共享几何与材质，避免重复解析与贴图膨胀 */
+const supportGlbCache = new Map();
+
 /**
  * 世界地形高度。渲染网格建好后改为「渲染网格精确三角插值」，
  * 保证物理、相机、树木、建筑、跑道彩蛋与看到的地面 100% 同源、零误差。
@@ -57,27 +67,65 @@ export function forestDensity(x, z) {
   return currentField ? currentField.density(x, z) : 0;
 }
 
+/** 可平铺程序化水面法线贴图：低成本实现海面与河流的波纹闪烁 */
+function makeWaterNormalMap(repeat = 1) {
+  const N = 64;
+  const data = new Uint8Array(N * N * 4);
+  const h = (x, y) => {
+    const u = x * Math.PI * 2, v = y * Math.PI * 2;
+    return Math.sin(u * 3 + v * 2) * 0.45
+      + Math.sin(u * 5 - v * 4 + 1.3) * 0.30
+      + Math.cos(u * 7 + v * 6 + 0.7) * 0.18
+      + Math.sin(u * 2 - v * 9 + 2.1) * 0.12;
+  };
+  const d = 1 / N;
+  for (let j = 0; j < N; j++) {
+    for (let i = 0; i < N; i++) {
+      const x = i / N, y = j / N;
+      const dx = (h(x + d, y) - h(x - d, y)) * 2.2;
+      const dy = (h(x, y + d) - h(x, y - d)) * 2.2;
+      const inv = 1 / Math.hypot(dx, dy, 1);
+      const k = (j * N + i) * 4;
+      data[k] = Math.round((-dx * inv * 0.5 + 0.5) * 255);
+      data[k + 1] = Math.round((-dy * inv * 0.5 + 0.5) * 255);
+      data[k + 2] = Math.round((inv * 0.5 + 0.5) * 255);
+      data[k + 3] = 255;
+    }
+  }
+  const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
+  tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  tex.needsUpdate = true;
+  return tex;
+}
+
 /* ============================================================
    纹理
    ============================================================ */
 
 function loadTextureSet(base, repeat, srgb = true) {
-  const map = new THREE.TextureLoader().load(base + '_Diffuse.jpg');
-  const normalMap = new THREE.TextureLoader().load(base + '_nor_gl.jpg');
-  const roughnessMap = new THREE.TextureLoader().load(base + '_Rough.jpg');
-  const maxAniso = 8;
-  for (const t of [map, normalMap, roughnessMap]) {
-    t.wrapS = t.wrapT = THREE.RepeatWrapping;
-    t.repeat.set(repeat, repeat);
-    // 各向异性过滤：掠射角下是消除摩尔纹的关键
-    t.anisotropy = maxAniso;
-    // 明确启用 mipmap，避免远处高频走样
-    t.generateMipmaps = true;
-    t.minFilter = THREE.LinearMipmapLinearFilter;
-    t.magFilter = THREE.LinearFilter;
-    if (srgb && t === map) t.colorSpace = THREE.SRGBColorSpace;
-  }
-  return { map, normalMap, roughnessMap };
+  const loader = new THREE.TextureLoader();
+  const make = (suffix) => {
+    let tex = null;
+    const done = new Promise(resolve => {
+      tex = loader.load(base + suffix, () => resolve(), undefined, () => resolve());
+      tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeat, repeat);
+      // 各向异性过滤：掠射角下是消除摩尔纹的关键
+      tex.anisotropy = QUALITY_PRESET.aniso;
+      // 明确启用 mipmap，避免远处高频走样
+      tex.generateMipmaps = true;
+      tex.minFilter = THREE.LinearMipmapLinearFilter;
+      tex.magFilter = THREE.LinearFilter;
+      if (srgb && suffix === '_Diffuse.webp') tex.colorSpace = THREE.SRGBColorSpace;
+    });
+    return { tex, done };
+  };
+  const d = make('_Diffuse.webp');
+  const n = make('_nor_gl.webp');
+  const r = make('_Rough.webp');
+  trackReady(Promise.all([d.done, n.done, r.done]));
+  return { map: d.tex, normalMap: n.tex, roughnessMap: r.tex };
 }
 
 /* ============================================================
@@ -193,6 +241,8 @@ export class World {
     this.fireZone = null;
     this.explorerRings = [];
     this.loadedScenery = new Set();
+    this.supportHolders = [];
+    resetWorldReady();
 
     // 高度场与植被场来自当前地图档案
     this.field = createField(map);
@@ -211,6 +261,9 @@ export class World {
     this.buildClouds();
     this.buildFarScenery();
     this.buildEasterEggs();
+    this.clock = 0;
+    this.traffic = new TrafficSystem(scene, map, (x, z) => this.groundHeight(x, z));
+    trackReady(this.traffic.ready);
   }
 
   /* ---------- 地图彩蛋：「小宇仔」等专属地标 ---------- */
@@ -311,24 +364,18 @@ export class World {
   buildLighting() {
     const scene = this.scene;
 
-    // HDRI 环境光：真实反射，让金属蒙皮有正确的高光与反射
-    const rgbeLoader = new HDRLoader();
-    rgbeLoader.load('./textures/kloofendal_48d_partly_cloudy_puresky_2k.hdr', (hdr) => {
-      hdr.mapping = THREE.EquirectangularReflectionMapping;
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      pmrem.compileEquirectangularShader();
-      const envRT = pmrem.fromEquirectangular(hdr);
-      scene.environment = envRT.texture;
-      scene.environmentIntensity = 1.0;
-      pmrem.dispose();
-    });
+    // HDRI 环境光：按时刻按需加载一张（共三张 4~6.7MB，避免首屏全量拉取）
+    this._envLoader = new HDRLoader();
+    this._envCache = new Map();
+    this._envKey = null;
+    this.updateEnvironment(this.hour ?? 10);
 
     // 太阳平行光（与 HDRI 主光方向大致一致，阴影靠它）
     const pal = this.map.palette;
     this.sun = new THREE.DirectionalLight(pal.sun, pal.sunIntensity);
     this.sun.position.set(600, 900, -900);
     this.sun.castShadow = true;
-    this.sun.shadow.mapSize.set(1024, 1024);
+    this.sun.shadow.mapSize.set(QUALITY_PRESET.shadow, QUALITY_PRESET.shadow);
     this.sun.shadow.camera.near = 20;
     this.sun.shadow.camera.far = 3200;
     // 阴影相机覆盖范围：以飞机为中心的 520m 见方。
@@ -486,10 +533,15 @@ export class World {
     // 海洋位于世界外围，用一个巨大的平面覆盖，地形边缘会沉入其中
     const geo = new THREE.PlaneGeometry(this.map.size * 3.4, this.map.size * 3.4, 1, 1);
     geo.rotateX(-Math.PI / 2);
+    const norm = makeWaterNormalMap(180);
+    this.waterNormals = this.waterNormals || [];
+    this.waterNormals.push(norm);
     const mat = new THREE.MeshStandardMaterial({
       color: '#1a5c8c',
       roughness: 0.13,
       metalness: 0.62,
+      normalMap: norm,
+      normalScale: new THREE.Vector2(0.42, 0.42),
       transparent: true,
       opacity: 0.95
     });
@@ -800,6 +852,7 @@ export class World {
    */
   buildGroundSupport(ap, y, rwid, rw) {
     const g = new THREE.Group();
+    g.userData.apron = { x: ap.x, z: ap.z };
     const R = mulberry32(31337 + Math.round(ap.x));
     const apronX = rwid / 2 + 96;
     const apronZ = rw * 0.06;
@@ -814,28 +867,56 @@ export class World {
       { url: './models/Scene-airport-catering-truck.glb', scale: 0.045, off: [-48, 0, 38], ry: 2.4, y: 0 }
     ];
 
-    for (const it of items) {
+    // 3 辆地服车沿停机坪巡回行驶（行李拖车 / 加油车 / 拖车），让机场动起来
+    const patrols = new Map([
+      [2, { ampX: 20, ampZ: 12, speed: 0.22 }],
+      [3, { ampX: 28, ampZ: 10, speed: 0.16 }],
+      [4, { ampX: 16, ampZ: 22, speed: 0.26 }]
+    ]);
+    this.groundVehicles = this.groundVehicles || [];
+    items.forEach((it, i) => {
       const holder = new THREE.Group();
-      holder.position.set(apronX + it.off[0], y + it.y, apronZ + it.off[2]);
-      holder.rotation.y = it.ry + R() * 0.3;
+      const ox = apronX + it.off[0];
+      const oy = y + it.y;
+      const oz = apronZ + it.off[2];
+      const baseRy = it.ry + R() * 0.3;
+      holder.position.set(ox, oy, oz);
+      holder.rotation.y = baseRy;
       holder.userData.modelUrl = it.url;
       holder.userData.modelScale = it.scale;
+      holder.visible = false; // 由 update() 按与飞机的距离开启，远处机场不渲染
       g.add(holder);
-    }
+      this.supportHolders = this.supportHolders || [];
+      this.supportHolders.push({ obj: holder, apron: g.userData.apron });
+      if (i === 0) {
+        // 登机桥：在附近机场缓慢伸缩，模拟对接与撤离
+        this.bridges = this.bridges || [];
+        this.bridges.push({ obj: holder, ox, oy, oz, baseRy, phase: R() * 6.28 });
+      }
+      const patrol = patrols.get(i);
+      if (patrol) {
+        this.groundVehicles.push({
+          obj: holder, ox, oy, oz, baseRy,
+          ampX: patrol.ampX, ampZ: patrol.ampZ,
+          speed: patrol.speed, phase: R() * 6.28
+        });
+      }
+    });
 
-    // 异步载入并归一化尺寸
-    this.loadSupportModels(g);
+    // 异步载入并归一化尺寸；加入世界就绪追踪，避免进入游戏时地服仍是空的
+    trackReady(this.loadSupportModels(g));
     return g;
   }
 
-  /** 载入地面保障设备模型：统一缩放到真实尺度（按包围盒最长边归一） */
+  /** 载入地面保障设备模型：同 URL 只解析一次，多机场共享几何与材质 */
   async loadSupportModels(group) {
-    const { GLTFLoader } = await import('three/examples/jsm/loaders/GLTFLoader.js');
-    const loader = new GLTFLoader();
+    const { createGLTFLoader } = await import('./gltf-loader.js');
+    const loader = createGLTFLoader();
     const holders = group.children.filter(c => c.userData.modelUrl);
-    for (const holder of holders) {
-      try {
-        const gltf = await loader.loadAsync(holder.userData.modelUrl);
+    const loadNormalized = (url, modelScale) => {
+      const key = `${url}|${modelScale}`;
+      if (supportGlbCache.has(key)) return supportGlbCache.get(key);
+      const p = loader.loadAsync(url).then(gltf => {
         const root = gltf.scene;
         root.traverse(o => {
           if (o.isMesh) {
@@ -851,17 +932,20 @@ export class World {
         const box = new THREE.Box3().setFromObject(root);
         const size = box.getSize(new THREE.Vector3());
         const longest = Math.max(size.x, size.y, size.z) || 1;
-        // 目标：最长边约 8~14 米的地面设备
-        const target = 9 + (holder.userData.modelScale * 100) % 5;
+        // 目标：最长边约 9~13 米的地面设备
+        const target = 9 + (modelScale * 100) % 5;
         root.scale.setScalar(target / longest);
-        // 贴地
         const box2 = new THREE.Box3().setFromObject(root);
         root.position.y -= box2.min.y;
-        holder.add(root);
-      } catch (err) {
-        // 模型缺失时静默跳过，不影响主流程
-      }
-    }
+        return root;
+      }).catch(() => null);
+      supportGlbCache.set(key, p);
+      return p;
+    };
+    await Promise.all(holders.map(async (holder) => {
+      const root = await loadNormalized(holder.userData.modelUrl, holder.userData.modelScale);
+      if (root) holder.add(root.clone(true));
+    }));
   }
 
   makeSignTexture() {
@@ -933,7 +1017,7 @@ export class World {
       color: '#fdfdff', roughness: 1, metalness: 0, flatShading: true,
       transparent: true, opacity: 0.95
     });
-    const count = 170;
+    const count = QUALITY_PRESET.clouds;
     const clouds = new THREE.InstancedMesh(cumulus, cumulusMat, count);
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
@@ -1034,13 +1118,21 @@ export class World {
     const coniferMat = new THREE.MeshStandardMaterial({ color: '#2f5a3a', roughness: 0.93, flatShading: true });
     const coniferTopMat = new THREE.MeshStandardMaterial({ color: '#3a6b45', roughness: 0.92, flatShading: true });
 
-    const TREES = 10000;
-    const trunks = new THREE.InstancedMesh(trunkGeo, trunkMat, TREES);
-    const canopies = new THREE.InstancedMesh(canopyGeo, leafMat, TREES);
-    const canopyTops = new THREE.InstancedMesh(canopyTopGeo, leafTopMat, TREES);
-    const conifers = new THREE.InstancedMesh(coniferGeo, coniferMat, TREES);
-    const coniferMids = new THREE.InstancedMesh(coniferMidGeo, coniferMat, TREES);
-    const coniferTops = new THREE.InstancedMesh(coniferTopGeo, coniferTopMat, TREES);
+    const TREES = QUALITY_PRESET.trees;
+    // 4×4 空间分块：每块独立 InstancedMesh 并计算真实包围球，
+    // 让视锥剔除真正生效（全局单批实例包围盒覆盖 64km，等于永不剔除）。
+    // 同时不再为针叶/阔叶占位零缩放实例，总实例数从 60000 降到约 25000。
+    const CHUNK_DIV = 4;
+    const chunkCount = CHUNK_DIV * CHUNK_DIV;
+    const treeBuckets = Array.from({ length: chunkCount }, () => ({ all: [], broad: [], conifer: [] }));
+    const rockBuckets = Array.from({ length: chunkCount }, () => []);
+    const halfWorld = this.map.size * 0.5;
+    const chunkSpan = this.map.size / CHUNK_DIV;
+    const chunkOf = (x, z) => {
+      const cx = THREE.MathUtils.clamp(Math.floor((x + halfWorld) / chunkSpan), 0, CHUNK_DIV - 1);
+      const cz = THREE.MathUtils.clamp(Math.floor((z + halfWorld) / chunkSpan), 0, CHUNK_DIV - 1);
+      return cz * CHUNK_DIV + cx;
+    };
     const m = new THREE.Matrix4();
     const q = new THREE.Quaternion();
     const s = new THREE.Vector3();
@@ -1073,7 +1165,6 @@ export class World {
     }
 
     let placed = 0;
-    let coniferCount = 0;
     let guard = 0;
     while (placed < TREES && guard++ < TREES * 60) {
       const g = groveSeeds[placed % groveSeeds.length];
@@ -1103,54 +1194,50 @@ export class World {
       p.set(x, h - 0.4, z);
       q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), rand() * 6.28);
       m.compose(p, q, s);
-      trunks.setMatrixAt(placed, m);
       // 高海拔与高纬度倾向针叶林，低海拔为阔叶林 —— 垂直地带性植被分异
       const coniferChance = THREE.MathUtils.clamp(
         (h - 180) / 500 + (rand() - 0.5) * 0.55, 0, 1);
-      if (rand() < coniferChance) {
-        // 针叶树：三层锥体
-        conifers.setMatrixAt(coniferCount, m);
-        coniferMids.setMatrixAt(coniferCount, m);
-        coniferTops.setMatrixAt(coniferCount, m);
-        coniferCount++;
-        // 阔叶树槽位留空（用零缩放占位，保持索引对齐）
-        m.compose(p, q, s.set(0.0001, 0.0001, 0.0001));
-        canopies.setMatrixAt(placed, m);
-        canopyTops.setMatrixAt(placed, m);
-      } else {
-        canopies.setMatrixAt(placed, m);
-        canopyTops.setMatrixAt(placed, m);
-        m.compose(p, q, s.set(0.0001, 0.0001, 0.0001));
-        conifers.setMatrixAt(placed, m);
-        coniferMids.setMatrixAt(placed, m);
-        coniferTops.setMatrixAt(placed, m);
-      }
+      const isConifer = rand() < coniferChance;
+      const bucket = treeBuckets[chunkOf(x, z)];
+      const entry = { m: m.clone(), isConifer };
+      bucket.all.push(entry);
+      (isConifer ? bucket.conifer : bucket.broad).push(entry);
       placed++;
     }
-    trunks.count = placed;
-    canopies.count = canopyTops.count = placed;
-    conifers.count = coniferMids.count = coniferTops.count = coniferCount;
-    for (const mesh of [trunks, canopies, canopyTops, conifers, coniferMids, coniferTops]) {
-      mesh.instanceMatrix.needsUpdate = true;
+    // 按块生成实例网格：只保留一层投影（阔叶树冠），省下阴影 pass 的一半三角面
+    const treeParts = [
+      [trunkGeo, trunkMat, 'all', false, false],
+      [canopyGeo, leafMat, 'broad', true, true],
+      [canopyTopGeo, leafTopMat, 'broad', false, false],
+      [coniferGeo, coniferMat, 'conifer', false, false],
+      [coniferMidGeo, coniferMat, 'conifer', false, false],
+      [coniferTopGeo, coniferTopMat, 'conifer', false, false]
+    ];
+    this.trees = [];
+    for (let ci = 0; ci < chunkCount; ci++) {
+      const bucket = treeBuckets[ci];
+      if (!bucket.all.length) continue;
+      for (const [geo, mat, key, cast, receive] of treeParts) {
+        const list = bucket[key];
+        if (!list.length) continue;
+        const mesh = new THREE.InstancedMesh(geo, mat, list.length);
+        mesh.name = `trees-${key}-c${ci}`;
+        for (let i = 0; i < list.length; i++) mesh.setMatrixAt(i, list[i].m);
+        mesh.instanceMatrix.needsUpdate = true;
+        mesh.computeBoundingSphere();
+        mesh.castShadow = cast;
+        mesh.receiveShadow = receive;
+        this.root.add(mesh);
+        this.trees.push(mesh);
+      }
     }
-    trunks.castShadow = false;
-    canopies.castShadow = true;
-    canopies.receiveShadow = true;
-    // 只保留一层投影：上层树冠与针叶树不投阴影，省下阴影 pass 的一半三角面
-    canopyTops.castShadow = false;
-    conifers.castShadow = false;
-    coniferMids.castShadow = false;
-    coniferTops.castShadow = false;
-    this.root.add(trunks, canopies, canopyTops, conifers, coniferMids, coniferTops);
-    this.trees = [trunks, canopies, canopyTops, conifers, coniferMids, coniferTops];
     // 调试：林子中心坐标，方便在飞行中快速定位到有森林的地方
     this.groveSeeds = groveSeeds;
 
-    // 岩石
+    // 岩石（同样分块）
     const rockGeo = new THREE.DodecahedronGeometry(2.4, 0);
     const rockMat = new THREE.MeshStandardMaterial({ color: '#8a8377', roughness: 0.96, flatShading: true });
-    const ROCKS = 480;
-    const rocks = new THREE.InstancedMesh(rockGeo, rockMat, ROCKS);
+    const ROCKS = QUALITY_PRESET.rocks;
     placed = 0; guard = 0;
     while (placed < ROCKS && guard++ < ROCKS * 40) {
       const x = (rand() - 0.5) * this.map.size * 0.86;
@@ -1167,14 +1254,22 @@ export class World {
       p.set(x, h - sc * 0.5, z);
       q.setFromEuler(new THREE.Euler(rand() * 0.6, rand() * 6.28, rand() * 0.6));
       m.compose(p, q, s);
-      rocks.setMatrixAt(placed, m);
+      rockBuckets[chunkOf(x, z)].push(m.clone());
       placed++;
     }
-    rocks.count = placed;
-    rocks.instanceMatrix.needsUpdate = true;
-    rocks.castShadow = true;
-    this.root.add(rocks);
-    this.rocks = rocks;
+    this.rocks = [];
+    for (let ci = 0; ci < chunkCount; ci++) {
+      const list = rockBuckets[ci];
+      if (!list.length) continue;
+      const rocks = new THREE.InstancedMesh(rockGeo, rockMat, list.length);
+      rocks.name = `rocks-c${ci}`;
+      for (let i = 0; i < list.length; i++) rocks.setMatrixAt(i, list[i]);
+      rocks.instanceMatrix.needsUpdate = true;
+      rocks.computeBoundingSphere();
+      rocks.castShadow = true;
+      this.root.add(rocks);
+      this.rocks.push(rocks);
+    }
 
     this.buildRivers();
     this.buildCities(rand);
@@ -1184,8 +1279,12 @@ export class World {
   /* ---------- 河流 ---------- */
   buildRivers() {
     // 河流用弯曲的带状网格，贴着地形高度
+    const riverNorm = makeWaterNormalMap(1);
+    this.waterNormals = this.waterNormals || [];
+    this.waterNormals.push(riverNorm);
     const waterMat = new THREE.MeshStandardMaterial({
       color: '#2b7fa8', roughness: 0.12, metalness: 0.6,
+      normalMap: riverNorm, normalScale: new THREE.Vector2(0.35, 0.35),
       transparent: true, opacity: 0.9
     });
     const rand = mulberry32(3311);
@@ -1303,6 +1402,11 @@ export class World {
     const glassMat = new THREE.MeshStandardMaterial({ color: '#3d5f7a', roughness: 0.14, metalness: 0.72 });
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
     const concrete = loadTextureSet('./textures/concrete', 8);
+    // 夜间玻璃幕墙透出暖黄灯光，白天只保留镜面反射
+    glassMat.emissive = new THREE.Color('#ffd48a');
+    glassMat.emissiveIntensity = 0;
+    this.nightLights = this.nightLights || [];
+    this.nightLights.push({ material: glassMat, userData: { nightEmissive: 0.72 } });
 
     const cities = this.map.cities;
 
@@ -1412,6 +1516,10 @@ export class World {
     for (const r of this.explorerRings) this.root.remove(r);
     this.explorerRings = [];
     const rand = mulberry32(5150);
+    const landmarkNames = [
+      '小宇仔秘密基地', '云顶观测站', '蓝湾灯塔', '雪山之巅', '彩虹谷',
+      '星尘停机坪', '长风峡谷', '翡翠湖心', '晨曦航标', '小机长瞭望台'
+    ];
     for (let i = 0; i < 26; i++) {
       const a = rand() * Math.PI * 2;
       const rad = 1800 + rand() * 14000;
@@ -1421,6 +1529,7 @@ export class World {
       const y = Math.max(ground + 220, 260 + rand() * 700);
       const r = this.addRing(x, y, z, 'explore');
       r.userData.isExplorer = true;
+      r.userData.name = landmarkNames[i] || `神秘航标 ${i + 1}`;
       this.explorerRings.push(r);
     }
   }
@@ -1472,9 +1581,47 @@ export class World {
 
   /* ---------- 每帧更新 ---------- */
   update(dt, planePos) {
+    this.clock = (this.clock || 0) + dt;
     for (const a of this.animated) {
       if (a.type === 'spin') a.obj.rotation.z += dt * 0.85;
     }
+    // 只渲染玩家附近机场的地服模型（远处机场隐藏，省约 75% 地服三角面与 drawCalls）
+    if (this.supportHolders) {
+      for (const v of this.supportHolders) {
+        v.obj.visible = Math.hypot(v.apron.x - planePos.x, v.apron.z - planePos.z) < 6500;
+      }
+    }
+    // 地服车辆巡回
+    if (this.groundVehicles) {
+      for (const v of this.groundVehicles) {
+        const a = this.clock * v.speed + v.phase;
+        const dx = -Math.sin(a) * v.ampX;
+        const dz = Math.cos(a) * v.ampZ;
+        v.obj.position.set(v.ox + Math.cos(a) * v.ampX, v.oy, v.oz + Math.sin(a) * v.ampZ);
+        v.obj.rotation.y = Math.atan2(-dx, -dz) + v.baseRy;
+      }
+    }
+    // 登机桥缓慢伸缩（仅在可见的附近机场更新）
+    if (this.bridges) {
+      for (const b of this.bridges) {
+        if (!b.obj.visible) continue;
+        const ext = (Math.sin(this.clock * 0.18 + b.phase) * 0.5 + 0.5) * 4.5;
+        b.obj.position.set(
+          b.ox + Math.cos(b.baseRy) * ext,
+          b.oy,
+          b.oz - Math.sin(b.baseRy) * ext
+        );
+      }
+    }
+    // 水面波纹缓慢漂移
+    if (this.waterNormals) {
+      for (const n of this.waterNormals) {
+        n.offset.x = this.clock * 0.012;
+        n.offset.y = this.clock * 0.008 + Math.sin(this.clock * 0.11) * 0.04;
+      }
+    }
+    // AI 空中交通
+    if (this.traffic) this.traffic.update(dt, planePos);
     if (!planePos) return;
 
     // 天空穹顶跟随（永远看不到边界），云层保持世界坐标
@@ -1667,6 +1814,42 @@ export class World {
     }
     this.isNight = nightLit;
     this.dayness = dayness;
+    this.updateEnvironment(this.hour);
+  }
+
+  /** 按时刻选择环境 HDR 并缓存 PMREM 结果，切换时刻无需重复解码 */
+  updateEnvironment(hour) {
+    const h = ((hour ?? 10) % 24 + 24) % 24;
+    const key = (h >= 19 || h < 5) ? 'night' : (h >= 5 && h < 8) ? 'morning' : 'day';
+    if (key === this._envKey) return;
+    this._envKey = key;
+    const apply = (tex) => {
+      if (this._envKey === key) this.scene.environment = tex;
+    };
+    if (this._envCache.has(key)) { apply(this._envCache.get(key)); return; }
+    // 手机只保留 1 张 PMREM 环境贴图，切换时刻换掉旧的，避免显存累积触发 iOS 回收
+    if (IS_PHONE) {
+      for (const [k, tex] of this._envCache) {
+        if (k !== key) { tex.dispose(); this._envCache.delete(k); }
+      }
+    }
+    const url = key === 'night' ? './textures/dikhololo_night_2k.hdr'
+      : key === 'morning' ? './textures/qwantani_mid_morning_puresky_2k.hdr'
+      : './textures/kloofendal_48d_partly_cloudy_puresky_2k.hdr';
+    const done = new Promise(resolve => {
+      this._envLoader.load(url, (hdr) => {
+        hdr.mapping = THREE.EquirectangularReflectionMapping;
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        pmrem.compileEquirectangularShader();
+        const envRT = pmrem.fromEquirectangular(hdr);
+        pmrem.dispose();
+        hdr.dispose();
+        this._envCache.set(key, envRT.texture);
+        apply(envRT.texture);
+        resolve();
+      }, undefined, () => resolve());
+    });
+    if (!this._envReadyTracked) { this._envReadyTracked = true; trackReady(done); }
   }
 
   /**
@@ -1690,7 +1873,7 @@ export class World {
     if (this.clouds) {
       this.clouds.material.opacity = W.cloud;
       this.clouds.material.color.set(W.cloudColor || '#fdfdff');
-      this.clouds.count = Math.round(110 * W.cloudCount);
+      this.clouds.count = Math.round(QUALITY_PRESET.clouds * W.cloudCount);
     }
     if (this.cirrus) {
       for (const c of this.cirrus) c.material.opacity = 0.26 * W.cloud;
@@ -1725,7 +1908,7 @@ export class World {
     this.precipSpeed = speed;
     if (!type || type === 'none') return;
 
-    const COUNT = type === 'snow' ? 1800 : 2600;
+    const COUNT = type === 'snow' ? QUALITY_PRESET.snow : QUALITY_PRESET.precip;
     const BOX = 420;
     const pos = new Float32Array(COUNT * 3);
     const vel = new Float32Array(COUNT);
@@ -1773,7 +1956,16 @@ export class World {
     this.root.clear();
     this.markers = [];
     this.animated = [];
+    this.groundVehicles = [];
+    this.supportHolders = [];
+    this.bridges = [];
+    this.waterNormals = [];
     this.explorerRings = [];
+    if (this.traffic) { this.traffic.dispose(); this.traffic = null; }
+    if (this._envCache) {
+      for (const tex of this._envCache.values()) tex.dispose();
+      this._envCache.clear();
+    }
     this.heightTable = null;
     this.gridHeights = null;
     renderHeightFn = null;

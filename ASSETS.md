@@ -22,8 +22,12 @@
 | `public/models/Mint-low-poly-jet-airliner.glb` | 轻型支线喷气机 | 同上 | Mint | CC0 1.0 | 同上 |
 | `public/models/Mint-black-private-jet.glb` | 黑色公务机 | 同上 | Mint | CC0 1.0 | 同上 |
 | `public/models/Mint-jet-trainer-aircraft.glb` | 教练机 | 同上 | Mint | CC0 1.0 | 备用，未接入机型列表 |
+| `public/models/B747-400.glb` | B747-400 女王 | https://github.com/zuujis-cc0/free-game-assets-aircraft | Zuujis | **CC0 1.0** | 原 `b744.glb`，经 gltf-transform Meshopt + WebP 压缩；已按实机比例归一化 |
+| `public/models/G650.glb` | G650 公务机 | 同上 | Zuujis | **CC0 1.0** | 原 `g650.glb`，同上压缩与归一化 |
+| `public/models/Concorde.glb` | 协和号超音速 | 同上 | Zuujis | **CC0 1.0** | 原 `concorde.glb`，同上压缩与归一化 |
 
 amvlab 许可全文见 `public/models/AMVLAB-LICENSE.txt`。
+Zuujis CC0 仓库声明为 CC0 1.0 Universal（public domain dedication），免署名、可修改、可商用；本项目仅做格式压缩与尺寸归一化，未改变几何与配色。
 Mint 模型均为 CC0 1.0 Universal（public domain dedication），可商用、可修改、无需署名、无需账号。
 
 ### 1.2 地面设备与场景模型
@@ -54,11 +58,13 @@ Mint 模型均为 CC0 1.0 Universal（public domain dedication），可商用、
 | `public/textures/kloofendal_48d_partly_cloudy_puresky_2k.hdr` | 主环境光照（晴空，IBL / PMREM） |
 | `public/textures/qwantani_mid_morning_puresky_2k.hdr` | 备选环境（清晨） |
 | `public/textures/dikhololo_night_2k.hdr` | 备选环境（夜间场景） |
-| `public/textures/grass_ground_{Diffuse,nor_gl,Rough}.jpg` | 地表 PBR 三件套 |
-| `public/textures/grass_medium_01_{Diffuse,nor_gl,Rough}.jpg` | 草地变体 |
-| `public/textures/asphalt_01_{Diffuse,nor_gl,Rough}.jpg` | 跑道 / 道肩沥青 |
-| `public/textures/concrete_{Diffuse,nor_gl,Rough}.jpg` | 航站楼 / 塔台混凝土 |
-| `public/textures/gravel_{Diffuse,nor_gl,Rough}.jpg` | 碎石道面 |
+| `public/textures/grass_ground_{Diffuse,nor_gl,Rough}.webp` | 地表 PBR 三件套（JPG 转 WebP） |
+| `public/textures/grass_medium_01_{Diffuse,nor_gl,Rough}.webp` | 草地变体（JPG 转 WebP） |
+| `public/textures/asphalt_01_{Diffuse,nor_gl,Rough}.webp` | 跑道 / 道肩沥青（JPG 转 WebP） |
+| `public/textures/concrete_{Diffuse,nor_gl,Rough}.webp` | 航站楼 / 塔台混凝土（JPG 转 WebP） |
+| `public/textures/gravel_{Diffuse,nor_gl,Rough}.webp` | 碎石道面（JPG 转 WebP） |
+
+原始 JPG 与未接入的备选 GLB 已移至 `assets-archive/`，不进入打包产物。
 
 ## 三、程序化生成（无外部授权）
 
@@ -70,8 +76,8 @@ Mint 模型均为 CC0 1.0 Universal（public domain dedication），可商用、
 |---|---|---|
 | C919 | **未找到干净现成 GLB** | 当前以「窄体单通道客机」（`Mint-commercial-passenger-airliner.glb` / `A320_nologo.glb`）替代，**并非原厂 C919 模型**。若后续要精确还原，需在 Sketchfab 按 `C919` / `COMAC` 检索并确认授权 |
 | C909（ARJ21） | 待检索 | 同上，当前用支线喷气机模型替代 |
-| B747-8 | 待下载 | Sketchfab `Free Boeing 747 Replica (Low-Poly / Basic Model)`，57.5k 面，**CC BY**，需署名 |
-| 更精细的 A380 | 备选 | Sketchfab `Airbus A380 — G-XLEA`，377k 面，**CC0**，需 Blender 减面到约 10 万面后再用 |
+| B747-8 | 已用 B747-400 替代 | 已接入 Zuujis CC0 `B747-400.glb`，经典女王机型；暂不引入需署名的 Sketchfab CC BY 模型 |
+| 更精细的 A380 | 备选 | 已有 amvlab `A380_nologo.glb` 与 Mint 双层宽体；Sketchfab `Airbus A380 — G-XLEA` 需 Blender 减面后再评估 |
 
 ## 五、公开发布授权核对（当前状态）
 

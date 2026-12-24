@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGLTFLoader } from './gltf-loader.js';
 
-const loader = new GLTFLoader();
+const loader = createGLTFLoader();
 const cache = new Map();
 
 async function loadGLB(url) {
@@ -176,7 +176,11 @@ export const LIVERIES = [
   { id: 'factory', name: '原厂涂装', color: '#e8eef5', h: null, s: null, l: 1.0 },
   { id: 'xiaomao', name: '小宇仔蓝', color: '#3aa8ff', h: 0.57, s: 0.72, l: 0.62 },
   { id: 'sunset',  name: '朝阳橙',   color: '#ff9440', h: 0.065, s: 0.85, l: 0.64 },
-  { id: 'aurora',  name: '极光青',   color: '#38e0c8', h: 0.47, s: 0.70, l: 0.60 }
+  { id: 'aurora',  name: '极光青',   color: '#38e0c8', h: 0.47, s: 0.70, l: 0.60 },
+  { id: 'crimson', name: '赤霞红',   color: '#d8323c', h: 0.985, s: 0.72, l: 0.56 },
+  { id: 'ocean',   name: '沧海蓝',   color: '#2468b8', h: 0.60, s: 0.70, l: 0.52 },
+  { id: 'jade',    name: '青云绿',   color: '#1f9f86', h: 0.465, s: 0.68, l: 0.48 },
+  { id: 'silver',  name: '星辉银',   color: '#c8d4e2', h: 0.58, s: 0.22, l: 0.78 }
 ];
 
 /** 收集模型可换色的蒙皮材质（跳过玻璃、轮胎、深色部件） */

@@ -15,6 +15,7 @@ export class Cockpit {
     this.revBtn = document.getElementById('btn-rev');
     this.yokePointer = null;
     this.throttlePointer = null;
+    this.rudPointers = new Map(); // 方向舵按住的多指集合 pointerId -> -1/1
     this.bind();
   }
 
@@ -41,6 +42,8 @@ export class Cockpit {
 
     this.yoke.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      // 多指保护：已有手指在操纵驾驶杆时，第二根手指不能抢占/重置起点
+      if (this.yokePointer !== null) return;
       this.yokePointer = e.pointerId;
       this.yokeStart = { x: e.clientX, y: e.clientY };
       try { this.yoke.setPointerCapture(e.pointerId); } catch (_) {}
@@ -81,6 +84,8 @@ export class Cockpit {
     };
     this.throttle.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      // 多指保护：一边转向一边推油门时互不抢占
+      if (this.throttlePointer !== null) return;
       this.throttlePointer = e.pointerId;
       try { this.throttle.setPointerCapture(e.pointerId); } catch (_) {}
       onThrottle(e);
@@ -138,10 +143,79 @@ export class Cockpit {
 
     assistBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
+      e.stopPropagation();
       this.cb.onTouch?.();
       this.state.autoAssist = !this.state.autoAssist;
       this.cb.onAssist?.(this.state.autoAssist);
     });
+
+    /* ---------- 扩展操纵：配平 / 方向舵 / 扰流板 / 着陆灯 ---------- */
+    const auxTap = (id, fn) => {
+      const b = document.getElementById(id);
+      b?.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.cb.onTouch?.();
+        fn();
+      });
+    };
+    const setTrim = (delta) => {
+      this.state.trim = Math.max(-0.10, Math.min(0.10, (this.state.trim || 0) + delta));
+      this.cb.onTrim?.(this.state.trim);
+    };
+    auxTap('btn-trim-up', () => setTrim(0.02));
+    auxTap('btn-trim-dn', () => setTrim(-0.02));
+    auxTap('btn-spoiler', () => {
+      if (this.state.onGround) return; // 地面禁止放扰流板
+      this.state.spoiler = !this.state.spoiler;
+      this.cb.onSpoiler?.(this.state.spoiler);
+    });
+    auxTap('btn-light', () => {
+      this.state.landingLight = !this.state.landingLight;
+      this.cb.onLight?.(this.state.landingLight);
+    });
+
+    const rudL = document.getElementById('btn-rud-l');
+    const rudR = document.getElementById('btn-rud-r');
+    const syncRud = () => {
+      const vals = [...this.rudPointers.values()];
+      this.state.yawInput = vals.length ? vals[vals.length - 1] : 0;
+      rudL?.classList.toggle('active', this.state.yawInput < 0);
+      rudR?.classList.toggle('active', this.state.yawInput > 0);
+      this.cb.onRudder?.(this.state.yawInput);
+    };
+    for (const [btn, val] of [[rudL, -1], [rudR, 1]]) {
+      btn?.addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        e.stopPropagation();
+        this.cb.onTouch?.();
+        this.rudPointers.set(e.pointerId, val);
+        syncRud();
+      });
+    }
+    const endRud = (e) => {
+      if (!this.rudPointers.has(e.pointerId)) return;
+      this.rudPointers.delete(e.pointerId);
+      syncRud();
+    };
+    for (const btn of [rudL, rudR]) {
+      btn?.addEventListener('pointerup', endRud);
+      btn?.addEventListener('pointercancel', endRud);
+      btn?.addEventListener('lostpointercapture', endRud);
+    }
+  }
+
+  /** 暂停/重置时清空所有按住的输入，避免卡键 */
+  clearHeldInputs() {
+    this.yokePointer = null;
+    this.throttlePointer = null;
+    this.rudPointers.clear();
+    this.state.rollInput = 0;
+    this.state.pitchInput = 0;
+    this.state.yawInput = 0;
+    this.knob.style.transform = 'translate(0px, 0px)';
+    document.getElementById('btn-rud-l')?.classList.remove('active');
+    document.getElementById('btn-rud-r')?.classList.remove('active');
   }
 
   applyMode(mode) {
@@ -209,5 +283,13 @@ export class Cockpit {
     const assistBtn = document.getElementById('btn-assist');
     document.getElementById('assist-val').textContent = s.autoAssist ? 'ON' : 'OFF';
     assistBtn.classList.toggle('active', s.autoAssist);
+
+    document.getElementById('btn-spoiler')?.classList.toggle('warn', !!s.spoiler);
+    document.getElementById('btn-light')?.classList.toggle('active', !!s.landingLight);
+    const trimEl = document.getElementById('trim-val');
+    if (trimEl) {
+      const t = Math.round((s.trim || 0) * 100);
+      trimEl.textContent = `TRIM ${t > 0 ? '+' : ''}${t}`;
+    }
   }
 }

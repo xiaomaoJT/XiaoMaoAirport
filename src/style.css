@@ -29,9 +29,14 @@ html, body {
   color: var(--text);
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   user-select: none; -webkit-user-select: none;
-  touch-action: none; overscroll-behavior: none;
+  overscroll-behavior: none;
 }
-#app, #app canvas { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+/* 只在 3D 画布上禁用浏览器手势；根元素若设 touch-action:none，
+   iOS/iPadOS Safari 会连菜单的原生滚动一起吞掉 */
+#app, #app canvas {
+  position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+  touch-action: none;
+}
 .screen-grid {
   position: fixed; inset: 0; z-index: 1; pointer-events: none;
   background-image:
@@ -62,6 +67,8 @@ button { cursor: pointer; border: none; outline: none; }
 .overlay {
   position: fixed; inset: 0; z-index: 40;
   display: flex; align-items: center; justify-content: center;
+  overflow-y: auto; -webkit-overflow-scrolling: touch;
+  touch-action: pan-y; overscroll-behavior: contain;
   padding: calc(20px + var(--safe-t)) calc(20px + var(--safe-r)) calc(20px + var(--safe-b)) calc(20px + var(--safe-l));
   background: rgba(3, 12, 24, 0.62);
   backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
@@ -77,10 +84,15 @@ button { cursor: pointer; border: none; outline: none; }
 .progress-fill { height: 100%; width: 0%; background: var(--cyan); box-shadow: 0 0 12px var(--cyan); transition: width 0.2s; }
 .loading-text { margin-top: 10px; font-size: 12px; font-family: var(--mono); color: var(--cyan); letter-spacing: 1px; }
 
-/* Menu */
-.menu { overflow-y: auto; touch-action: pan-y; }
+/* Menu：单一滚动容器（外层 .menu），避免移动端双层嵌套滚动被吞 */
+.menu {
+  align-items: flex-start;
+  overflow-y: auto; -webkit-overflow-scrolling: touch;
+  touch-action: pan-y; overscroll-behavior: contain;
+}
 .menu-panel {
-  width: min(980px, 100%); max-height: 100%; overflow-y: auto; touch-action: pan-y;
+  width: min(980px, 100%); margin: auto 0;
+  touch-action: pan-y;
   background: var(--panel-strong);
   border: 1px solid var(--line);
   border-radius: 16px;
@@ -104,7 +116,7 @@ button { cursor: pointer; border: none; outline: none; }
 .menu-section h2 { font-size: 14px; margin: 0 0 10px; color: var(--text); font-weight: 600; letter-spacing: 0.5px; }
 .menu-section h2 span { font-family: var(--mono); font-size: 10px; color: var(--cyan); letter-spacing: 1.4px; margin-left: 8px; font-weight: 400; }
 .menu-section-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; }
-.card-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; touch-action: pan-x; }
+.card-row { display: flex; gap: 10px; overflow-x: auto; padding-bottom: 4px; touch-action: pan-x pan-y; -webkit-overflow-scrolling: touch; }
 .pick-card {
   flex: 0 0 auto; min-width: 160px; padding: 12px 14px;
   border-radius: 10px; background: var(--panel-soft);
@@ -278,7 +290,27 @@ button { cursor: pointer; border: none; outline: none; }
   display: flex; align-items: flex-end; justify-content: space-between; gap: 16px;
 }
 .cockpit-left, .cockpit-center, .cockpit-right { display: flex; align-items: flex-end; }
+.cockpit-left { flex-direction: column; align-items: flex-start; gap: 10px; }
 .panel-caption { font-family: var(--mono); font-size: 10px; letter-spacing: 1.4px; color: var(--cyan); margin-bottom: 8px; text-align: center; }
+
+/* 扩展操纵面板：配平 / 方向舵 / 扰流板 / 着陆灯，支持多指并发 */
+.aux-panel {
+  padding: 8px 10px 6px; border-radius: 10px;
+  background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow);
+  touch-action: none;
+}
+.aux-panel .panel-caption { margin-bottom: 6px; font-size: 9px; }
+.aux-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+.aux-btn {
+  min-width: 62px; min-height: 36px; padding: 4px 6px;
+  border-radius: 6px; border: 1px solid var(--line);
+  background: rgba(56, 214, 255, 0.06); color: var(--text);
+  font-family: var(--mono); font-size: 10px; letter-spacing: 0.3px;
+  touch-action: none;
+}
+.aux-btn.active { border-color: var(--green); color: var(--green); background: rgba(59, 232, 160, 0.14); }
+.aux-btn.warn { border-color: var(--amber); color: var(--amber); background: rgba(255, 181, 77, 0.14); }
+.aux-status { font-family: var(--mono); font-size: 9px; color: var(--muted); text-align: center; margin-top: 5px; }
 
 .yoke {
   position: relative; width: 148px; height: 148px; border-radius: 50%;
@@ -361,6 +393,7 @@ button { cursor: pointer; border: none; outline: none; }
   .instruments .inst:nth-child(3) { display: none; }
   .yoke { width: 120px; height: 120px; }
   .sw-btn { min-width: 82px; min-height: 78px; }
+  .aux-btn { min-width: 52px; min-height: 32px; font-size: 9px; }
   .throttle-track, .throttle-scale { height: 108px; }
 }
 /* ============================================================
@@ -787,7 +820,7 @@ button { cursor: pointer; border: none; outline: none; }
 
 /* ---------- 涂装选择 ---------- */
 .livery-row {
-  display: flex; align-items: center; gap: 8px;
+  display: flex; align-items: center; flex-wrap: wrap; gap: 6px 8px;
   margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--line);
 }
 .livery-label {
@@ -855,4 +888,138 @@ button { cursor: pointer; border: none; outline: none; }
 
 @media (max-width: 720px) {
   .badge-grid { grid-template-columns: 1fr; }
+}
+
+/* 触屏设备统一由 .menu 单层滚动，避免机型列表内层滚动吞掉页面滑动 */
+@media (pointer: coarse) {
+  .plane-grid { max-height: none; overflow-y: visible; }
+}
+
+/* ---------- 手机竖屏：提示旋转横屏，暂停一切渲染 ---------- */
+.rotate-overlay {
+  z-index: 90; display: none;
+  flex-direction: column; align-items: center; justify-content: center;
+  background: radial-gradient(circle at 50% 42%, #0d2a45 0%, #071320 75%);
+  text-align: center; padding: 28px;
+}
+.rotate-card { max-width: 320px; }
+.rotate-icon { font-size: 64px; margin-bottom: 18px; animation: rotate-hint 2.2s ease-in-out infinite; }
+.rotate-card h2 { font-size: 24px; margin: 0 0 10px; color: var(--cyan); letter-spacing: 2px; }
+.rotate-card p { font-size: 14px; line-height: 1.7; color: var(--muted); margin: 0; }
+@keyframes rotate-hint {
+  0%, 100% { transform: rotate(0deg); }
+  45% { transform: rotate(-90deg); }
+  65% { transform: rotate(-90deg); }
+}
+@media (orientation: portrait) and (max-width: 600px) {
+  .rotate-overlay { display: flex !important; }
+}
+
+/* ---------- 手机横屏：压缩上下高度，保留完整视野 ---------- */
+@media (max-height: 500px) and (orientation: landscape) {
+  #aux-panel { padding: 4px 6px; }
+  .aux-panel .panel-caption { display: none; }
+  .aux-grid { gap: 4px; }
+  .aux-btn { min-width: 46px; min-height: 28px; font-size: 8.5px; }
+  .yoke { width: 96px; height: 96px; }
+  .yoke-label { font-size: 8px; bottom: -16px; }
+  .sw-btn { min-width: 72px; min-height: 56px; padding: 4px; }
+  .sw-title { font-size: 9px; }
+  .sw-val { font-size: 13px; }
+  .throttle-track, .throttle-scale { height: 82px; }
+  .throttle-track { width: 32px; }
+  .throttle-handle { width: 44px; left: -6px; }
+  .throttle .panel-caption { margin-bottom: 4px; }
+  .hud-top-center { top: calc(6px + var(--safe-t)); }
+  .atc-bubble { font-size: 12px; min-height: 36px; }
+  .phase-banner { top: calc(52px + var(--safe-t)); }
+  .hud-env { top: calc(96px + var(--safe-t)); gap: 5px; }
+  .env-chip { padding: 5px 8px; font-size: 10px; }
+}
+
+/* ---------- 飞行成绩卡 / 日志 / 回放 ---------- */
+.result-summary {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+  margin: 12px 0 4px; font-family: var(--mono); font-size: 11px; color: var(--muted);
+}
+.result-summary span {
+  padding: 4px 9px; border-radius: 4px;
+  background: rgba(56,214,255,0.08); border: 1px solid rgba(56,214,255,0.2);
+}
+.result-extras {
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
+  margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line);
+}
+.mini-btn {
+  padding: 6px 11px; border-radius: 6px; cursor: pointer;
+  border: 1px solid var(--line); background: rgba(255,255,255,0.04);
+  color: var(--muted); font-size: 11px; letter-spacing: 0.4px;
+  transition: border-color 0.2s, color 0.2s, background 0.2s;
+}
+.mini-btn:hover, .mini-btn.active {
+  border-color: var(--cyan); color: var(--text); background: rgba(56,214,255,0.12);
+}
+.replay-bar {
+  position: fixed; left: 50%; bottom: calc(14px + var(--safe-b));
+  transform: translateX(-50%); z-index: 45;
+  display: flex; align-items: center; gap: 8px;
+  padding: 8px 14px; border-radius: 10px;
+  background: rgba(7,19,32,0.92); border: 1px solid rgba(56,214,255,0.4);
+  box-shadow: 0 8px 30px rgba(0,0,0,0.45); backdrop-filter: blur(8px);
+  max-width: calc(100vw - 24px);
+}
+.replay-bar.hidden { display: none; }
+.replay-tag {
+  font-family: var(--mono); font-size: 10px; letter-spacing: 1px;
+  color: var(--cyan); white-space: nowrap;
+}
+.replay-track {
+  width: 150px; height: 5px; border-radius: 999px;
+  background: rgba(255,255,255,0.12); overflow: hidden; flex: 1; min-width: 60px;
+}
+.replay-fill { height: 100%; width: 0%; background: linear-gradient(90deg, var(--cyan), #ffb54d); }
+.replay-time { font-family: var(--mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
+@media (max-height: 500px) and (orientation: landscape) {
+  .replay-bar { bottom: calc(4px + var(--safe-b)); padding: 5px 10px; }
+  .replay-track { width: 90px; }
+  .result-extras { margin-top: 8px; padding-top: 8px; }
+}
+
+/* ---------- 进阶仪表：燃油 / 超速告警 / 自动驾驶 / ILS ---------- */
+.adv-panel {
+  width: 178px; padding: 7px 9px; border-radius: 8px;
+  background: rgba(7, 19, 32, 0.78); border: 1px solid var(--line);
+  backdrop-filter: blur(6px); font-family: var(--mono);
+}
+.adv-panel.hidden { display: none; }
+.adv-row { display: flex; align-items: center; gap: 6px; font-size: 9px; color: var(--muted); }
+.adv-label { letter-spacing: 1px; }
+.fuel-bar { flex: 1; height: 5px; border-radius: 999px; background: rgba(255,255,255,0.12); overflow: hidden; }
+.fuel-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #38e0c8, #6ef0a8); }
+.fuel-fill.low { background: var(--red); }
+.adv-num { min-width: 30px; text-align: right; color: var(--text); }
+.adv-warn { min-height: 12px; margin-top: 3px; font-size: 9px; color: var(--red); letter-spacing: 0.5px; }
+.adv-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px; margin-top: 3px; }
+.adv-grid .aux-btn { min-width: 0; padding: 3px 0; font-size: 9px; min-height: 26px; }
+.adv-grid .aux-btn.active { border-color: var(--cyan); color: var(--cyan); background: rgba(56,214,255,0.16); }
+.ils-panel { margin-top: 6px; padding-top: 5px; border-top: 1px solid var(--line); }
+.ils-panel.hidden { display: none; }
+.ils-title { font-size: 9px; color: var(--cyan); letter-spacing: 0.6px; margin-bottom: 4px; }
+.ils-row { display: flex; align-items: center; gap: 5px; font-size: 8px; color: var(--muted); margin: 3px 0; }
+.ils-scale {
+  position: relative; flex: 1; height: 8px; border-radius: 4px;
+  background: rgba(255,255,255,0.08); border: 1px solid rgba(56,214,255,0.28);
+}
+.ils-scale::after {
+  content: ''; position: absolute; left: 50%; top: -2px; bottom: -2px;
+  width: 1px; background: rgba(255,255,255,0.5);
+}
+.ils-needle {
+  position: absolute; left: 50%; top: -2px; width: 4px; height: 10px;
+  border-radius: 2px; background: var(--amber); transform: translateX(-50%);
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .adv-panel { width: 168px; padding: 4px 7px; }
+  .adv-grid .aux-btn { min-height: 22px; font-size: 8px; }
+  .ils-row { margin: 2px 0; }
 }

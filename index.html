@@ -14,6 +14,14 @@
   <div id="app"></div>
   <div class="screen-grid" aria-hidden="true"></div>
 
+  <div id="rotate-overlay" class="overlay rotate-overlay">
+    <div class="rotate-card">
+      <div class="rotate-icon" aria-hidden="true">📱</div>
+      <h2>请横屏游玩</h2>
+      <p>把手机横过来，享受宽阔蓝天与完整驾驶舱<br />Rotate your device to landscape</p>
+    </div>
+  </div>
+
   <div id="loading" class="overlay loading">
     <div class="loading-card">
       <div class="loading-emblem" aria-hidden="true">
@@ -104,6 +112,9 @@
       <button id="minimap-toggle" class="env-chip" aria-label="小地图">
         <span class="env-icon">🗺</span><span id="minimap-chip-name">地图</span>
       </button>
+      <button id="adv-toggle" class="env-chip" aria-label="进阶仪表">
+        <span class="env-icon">🛰</span><span>进阶</span>
+      </button>
     </div>
 
     <div id="minimap-panel" class="minimap-panel hidden">
@@ -116,6 +127,38 @@
 
     <div id="cockpit" class="cockpit">
       <div class="cockpit-left">
+        <div id="aux-panel" class="aux-panel">
+          <div class="panel-caption">AUX CONTROL · 扩展操纵</div>
+          <div class="aux-grid">
+            <button id="btn-trim-up" class="aux-btn" aria-label="抬头配平">TRIM ▲</button>
+            <button id="btn-trim-dn" class="aux-btn" aria-label="低头配平">TRIM ▼</button>
+            <button id="btn-rud-l" class="aux-btn" aria-label="方向舵左">RUD ◀</button>
+            <button id="btn-rud-r" class="aux-btn" aria-label="方向舵右">RUD ▶</button>
+            <button id="btn-spoiler" class="aux-btn" aria-label="扰流板">SPOILER</button>
+            <button id="btn-light" class="aux-btn" aria-label="着陆灯">LIGHT</button>
+          </div>
+          <div id="trim-val" class="aux-status">TRIM 0</div>
+        </div>
+        <div id="adv-panel" class="adv-panel hidden">
+          <div class="adv-row">
+            <span class="adv-label">FUEL</span>
+            <div class="fuel-bar"><div id="fuel-fill" class="fuel-fill"></div></div>
+            <span id="fuel-val" class="adv-num">100%</span>
+          </div>
+          <div id="adv-warn" class="adv-warn"></div>
+          <div class="adv-grid">
+            <button id="ap-master" class="aux-btn">AP</button>
+            <button id="ap-hdg" class="aux-btn">HDG</button>
+            <button id="ap-alt" class="aux-btn">ALT</button>
+            <button id="ap-spd" class="aux-btn">SPD</button>
+          </div>
+          <div id="ap-targets" class="aux-status">AP OFF</div>
+          <div id="ils-panel" class="ils-panel hidden">
+            <div class="ils-title">ILS · 盲降引导 <span id="ils-dist">—</span></div>
+            <div class="ils-row"><span>LOC</span><div class="ils-scale"><i id="ils-loc" class="ils-needle"></i></div><span>航向道</span></div>
+            <div class="ils-row"><span>G/S</span><div class="ils-scale"><i id="ils-gs" class="ils-needle"></i></div><span>下滑道</span></div>
+          </div>
+        </div>
         <div id="yoke" class="yoke" aria-label="飞行操纵盘">
           <div class="yoke-ring">
             <svg viewBox="0 0 120 120" width="100%" height="100%" aria-hidden="true">
@@ -229,6 +272,11 @@
           <div id="view-list" class="pill-row"></div>
           <p class="env-hint">飞行中滑动屏幕可自由旋转视角 · 双指缩放 · 双击回正</p>
         </div>
+        <div class="env-block">
+          <h2>画质 <span>QUALITY</span></h2>
+          <div id="quality-list" class="pill-row"></div>
+          <p class="env-hint">卡顿时选「流畅」；地形精度在切换地图或刷新后生效</p>
+        </div>
       </div>
 
       <div class="menu-section menu-section-row">
@@ -255,11 +303,26 @@
       <h2 id="result-title">飞行完成！</h2>
       <div id="result-stars" class="result-stars"></div>
       <p id="result-detail" class="result-detail"></p>
+      <div id="result-summary" class="result-summary"></div>
       <div class="result-actions">
         <button id="retry-btn" class="secondary-btn">再飞一次</button>
         <button id="next-btn" class="primary-btn">回机库</button>
       </div>
+      <div class="result-extras">
+        <button id="result-replay" class="mini-btn">▶ 飞行回放</button>
+        <button id="result-card" class="mini-btn">🏅 导出成绩卡</button>
+        <button id="result-log" class="mini-btn">📄 导出飞行日志</button>
+      </div>
     </div>
+  </div>
+
+  <div id="replay-bar" class="replay-bar hidden">
+    <span class="replay-tag">REPLAY · 飞行回放</span>
+    <button id="replay-toggle" class="mini-btn">⏸ 暂停</button>
+    <button id="replay-speed" class="mini-btn">1×</button>
+    <div class="replay-track"><div id="replay-fill" class="replay-fill"></div></div>
+    <span id="replay-time" class="replay-time">00:00</span>
+    <button id="replay-exit" class="mini-btn">✕ 退出</button>
   </div>
 
   <div id="parent-modal" class="overlay modal hidden">
@@ -315,6 +378,10 @@
       <div class="modal-actions">
         <button id="crash-retry" class="primary-btn">再飞一次</button>
         <button id="crash-home" class="secondary-btn">返回机库</button>
+      </div>
+      <div class="result-extras">
+        <button id="crash-replay" class="mini-btn">▶ 飞行回放</button>
+        <button id="crash-card" class="mini-btn">🏅 导出成绩卡</button>
       </div>
     </div>
   </div>

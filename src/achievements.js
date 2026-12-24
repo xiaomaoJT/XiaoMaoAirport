@@ -13,7 +13,8 @@ export const BADGES = [
   { id: 'night',    icon: '🌙', name: '夜航小英雄', desc: '在夜晚或清晨起飞一次',         test: s => s.nightFlights >= 1 },
   { id: 'high',     icon: '🚀', name: '冲上云霄',   desc: '飞到 3000 米以上高空',         test: s => s.maxAlt >= 3000 },
   { id: 'collector',icon: '🏷️', name: '机型收藏家', desc: '体验 5 种不同飞机',            test: s => s.planes.length >= 5 },
-  { id: 'safe',     icon: '🏆', name: '安全小机长', desc: '零坠毁且平稳落地 3 次',         test: s => s.crashes === 0 && s.safeLandings >= 3 }
+  { id: 'safe',     icon: '🏆', name: '安全小机长', desc: '零坠毁且平稳落地 3 次',         test: s => s.crashes === 0 && s.safeLandings >= 3 },
+  { id: 'landmark', icon: '🧭', name: '地标收藏家', desc: '打卡 8 处开放世界神秘地标',      test: s => s.landmarks.length >= 8 }
 ];
 
 export function createStats() {
@@ -28,7 +29,8 @@ export function createStats() {
     nightFlights: 0,
     airports: [],
     weathers: [],
-    planes: []
+    planes: [],
+    landmarks: []
   };
 }
 

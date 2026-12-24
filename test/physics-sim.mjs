@@ -2,7 +2,7 @@
  * 飞行物理离线仿真：不依赖浏览器渲染，直接验证物理模型正确性
  * 运行：node test/physics-sim.mjs
  */
-import { createFlightState, stepFlight, aeroFor } from '../src/physics.js';
+import { createFlightState, stepFlight, aeroFor, getHeadingDeg } from '../src/physics.js';
 import { PLANES, MODES } from '../src/config.js';
 
 function simulate(plane, mode, seconds, controls) {
@@ -108,16 +108,20 @@ console.log('============================================');
 }
 
 /* --- 测试 5：所有机型基本健全性 --- */
-console.log('\n【测试5】全机型 45 秒起飞健全性检查（L1 手动满油门）');
+console.log('\n【测试5】全机型 60 秒起飞健全性检查（关闭自动：手动油门+襟翼+拉杆）');
 for (const p of PLANES) {
-  const r = simulate(p, L1, 45, (s) => {
+  const r = simulate(p, L1, 60, (s) => {
     s.throttle = 1;
+    if (s.onGround && s.flaps < 0.34) s.flaps = 0.34;
+    if (s.onGround && s.speed > p.vRotate * 1.04) s.pitchInput = 0.72;
+    else if (!s.onGround) s.pitchInput = 0.50;
+    else s.pitchInput = 0;
     s.__phase = s.onGround ? 'ready' : (s.pos.y < 300 ? 'climb' : 'cruise');
   });
   const ok = !r.landed && r.final.pos.y > 80;
   console.log(
     `  ${ok ? '✓' : '✗'} ${p.name.padEnd(14)} ` +
-    `45s后 高度=${r.final.pos.y.toFixed(0).padStart(5)}m ` +
+    `60s后 高度=${r.final.pos.y.toFixed(0).padStart(5)}m ` +
     `速度=${(r.final.speed * 1.94384).toFixed(0).padStart(4)}kt ` +
     `vs=${r.final.verticalSpeed.toFixed(1).padStart(5)}m/s ` +
     `stall=${r.final.stall ? 'YES' : 'no'}` +
@@ -141,4 +145,63 @@ for (const p of PLANES) {
   const reversed = s3.speed;
   console.log('\n【测试6】1秒减速对比（起始 60m/s）：',
     `自然滑行 ${coast.toFixed(1)}m/s | 刹车 ${braked.toFixed(1)}m/s | 反推 ${reversed.toFixed(1)}m/s`);
+}
+
+/* --- 测试 7：关闭自动后零隐式自动行为 --- */
+{
+  const s = createFlightState(A320, { x: 0, y: 0, z: 1200 });
+  s.throttle = 1;
+  for (let i = 0; i < 120 * 40; i++) stepFlight(s, L1, 1 / 120, { phase: 'climb' });
+  const noAuto = {
+    flaps: s.flaps,
+    onGround: s.onGround,
+    pitch: +s.pitch.toFixed(3),
+    throttle: s.throttle
+  };
+  // 打开辅助时，同样的满油门应能自动抬轮与放襟翼
+  const a = createFlightState(A320, { x: 0, y: 0, z: 1200 });
+  a.throttle = 1;
+  a.autoAssist = true;
+  for (let i = 0; i < 120 * 40; i++) stepFlight(a, L1, 1 / 120, { phase: 'climb' });
+  const withAuto = {
+    flaps: a.flaps,
+    onGround: a.onGround,
+    pitch: +a.pitch.toFixed(3)
+  };
+  const ok = noAuto.flaps === 0 && noAuto.onGround && noAuto.pitch < 0.02 &&
+             withAuto.flaps >= 0.34 && !withAuto.onGround;
+  console.log('\n【测试7】自动辅助开关隔离：', ok ? '✓ 通过' : '✗ 失败',
+    '\n  关闭自动(40s满油门):', JSON.stringify(noAuto),
+    '\n  开启自动(40s满油门):', JSON.stringify(withAuto));
+  if (!ok) process.exitCode = 1;
+}
+
+/* --- 测试 8：拟真进阶（自动驾驶 HDG/ALT/SPD、燃油、超速、ILS） --- */
+{
+  const s = createFlightState(A320, { x: 0, y: 600, z: 1200 });
+  s.onGround = false;
+  s.speed = 120;
+  s.throttle = 0.6;
+  s.flightPathAngle = 0;
+  s.vel.set(0, 0, -120);
+  s.autopilot = { on: true, hdg: true, alt: true, spd: true, targetHdg: 90, targetAlt: 900, targetSpd: 130 };
+  for (let i = 0; i < 120 * 70; i++) {
+    const r = stepFlight(s, L3, 1 / 120);
+    if (r.crash) break;
+  }
+  const hdg = (getHeadingDeg(s.yaw) + 360) % 360;
+  const apOk = Math.abs(hdg - 90) < 12 && Math.abs(s.pos.y - 900) < 60 &&
+               Math.abs(s.speed - 130) < 10 && s.fuel < 1;
+  console.log('\n【测试8】自动驾驶 + 燃油：', apOk ? '✓ 通过' : '✗ 失败',
+    `\n  HDG=${hdg.toFixed(0)}°(目标90°) ALT=${s.pos.y.toFixed(0)}m(目标900m) ` +
+    `SPD=${s.speed.toFixed(0)}m/s(目标130m/s) FUEL=${(s.fuel * 100).toFixed(1)}%`);
+
+  const g = createFlightState(A320, { x: 120, y: 300, z: 5000 });
+  g.onGround = false; g.speed = 90; g.throttle = 0.3;
+  g.ilsTarget = { x: 0, z: 2000, heading: 0, elevation: 0 };
+  stepFlight(g, L3, 1 / 120);
+  const ilsOk = g.ils?.active && g.ils.loc > 0 && g.ils.gs > 0;
+  console.log('【测试8b】ILS 航向道/下滑道偏差：', ilsOk ? '✓ 通过' : '✗ 失败',
+    '\n ', JSON.stringify(g.ils));
+  if (!apOk || !ilsOk) process.exitCode = 1;
 }

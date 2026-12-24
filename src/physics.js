@@ -34,6 +34,19 @@ export function createFlightState(config, startPos = { x: 0, y: 0, z: 1120 }) {
     flaps: 0,
     gear: 1,
     brakes: false,
+    trim: 0,             // 俯仰配平 -0.10 ~ +0.10
+    spoiler: false,      // 扰流板
+    landingLight: false, // 着陆灯
+    autoAssist: false,
+    // 拟真进阶（L3 / 家长模式可选，全部默认关闭，不影响全手动承诺）
+    fuel: 1,                              // 剩余燃油 0~1
+    vmo: (config.vCruise || 250) * 1.38,  // 最大允许空速 m/s
+    overspeed: false,
+    autopilot: {
+      on: false, hdg: false, alt: false, spd: false,
+      targetHdg: 0, targetAlt: 600, targetSpd: 110
+    },
+    ils: null,                            // 仪表着陆偏差 { active, loc, gs, dist }
     onGround: true,
     stall: false,
     stallMargin: 1,      // >1 有余量，<1 接近失速
@@ -41,7 +54,6 @@ export function createFlightState(config, startPos = { x: 0, y: 0, z: 1120 }) {
     pitchInput: 0,
     rollInput: 0,
     yawInput: 0,
-    autoAssist: false,
     manualThrottle: true,
     reverse: false,
     /**
@@ -67,6 +79,31 @@ function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
 function approach(cur, target, maxStep) {
   const d = target - cur;
   return cur + clamp(d, -maxStep, maxStep);
+}
+
+/**
+ * 多点采样飞机外形覆盖范围内的最高地面高度。
+ * 单采样中心点会让翼尖/机头在陡坡上插入山体，造成"撞山穿模"。
+ */
+function sampleGroundEnvelope(state) {
+  const gh = state.groundHeight;
+  if (!gh) return 0;
+  const sp = state.config?.wingspan || 40;
+  const ln = state.config?.length || 45;
+  const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw);
+  const pts = [
+    [0, 0], [0, -ln * 0.44], [0, ln * 0.44],
+    [-sp * 0.46, 0], [sp * 0.46, 0],
+    [-sp * 0.32, -ln * 0.28], [sp * 0.32, -ln * 0.28]
+  ];
+  let max = -Infinity;
+  for (const [lx, lz] of pts) {
+    const wx = state.pos.x + lx * cy + lz * sy;
+    const wz = state.pos.z - lx * sy + lz * cy;
+    const h = gh(wx, wz);
+    if (h > max) max = h;
+  }
+  return max;
 }
 
 /** ISA 大气密度（简化） */
@@ -100,9 +137,12 @@ export function stepFlight(state, mode, dt, guide = null) {
   const a = aeroFor(c);
   const l1 = mode.id === 'L1';
   const rho = airDensity(state.pos.y);
+  const yawBefore = state.yaw;
+  // 统一自动辅助总开关：关闭后油门、襟翼、抬轮、爬升、进近与失速保护全部交还玩家
+  const assist = state.autoAssist === true && mode.id !== 'L3' && !state.autopilot?.on;
 
-  /* ---------- 1. 自动油门（L1） ---------- */
-  if (mode.autoThrottle && !state.manualThrottle) {
+  /* ---------- 1. 自动油门（仅开启辅助时） ---------- */
+  if (assist && mode.autoThrottle && !state.manualThrottle) {
     let targetSpeed;
     if (state.onGround) targetSpeed = c.vRotate * 1.10;
     else if (guide?.phase === 'climb') targetSpeed = c.vCruise * 0.80;
@@ -117,10 +157,32 @@ export function stepFlight(state, mode, dt, guide = null) {
   /* ---------- 1b. 起飞襟翼自动配置 ---------- */
   // 真实客机起飞必须放襟翼增升，否则抬轮速度要提高 30% 以上。
   // L1/L2 由系统自动放到 1 档，L3 由玩家自己放。
-  if (state.onGround && !state.takeoffFlapSet) {
-    if (mode.id !== 'L3' && state.flaps < 0.34) {
+  if (assist && state.onGround && !state.takeoffFlapSet) {
+    if (state.flaps < 0.34) {
       state.flaps = 0.34;
       state.takeoffFlapSet = true;
+    }
+  }
+
+  /* ---------- 1c. 可选自动驾驶（HDG / ALT / SPD，默认全关） ---------- */
+  const ap = state.autopilot;
+  if (ap?.on && !state.onGround) {
+    if (ap.hdg) {
+      // 航向角与 yaw 符号相反：HDG 90°（东）对应 yaw = -π/2
+      const target = (-ap.targetHdg * Math.PI / 180 + Math.PI * 4) % (Math.PI * 2);
+      let dyaw = target - state.yaw;
+      while (dyaw > Math.PI) dyaw -= Math.PI * 2;
+      while (dyaw < -Math.PI) dyaw += Math.PI * 2;
+      state.rollInput = clamp(-dyaw * 2.2, -0.70, 0.70);
+    }
+    if (ap.alt) {
+      const wantVS = clamp((ap.targetAlt - state.pos.y) * 0.11, -8, 8);
+      const vsErr = wantVS - state.verticalSpeed;
+      state.pitchInput = clamp(vsErr * 0.10, -0.8, 0.8);
+    }
+    if (ap.spd) {
+      const spdErr = ap.targetSpd - state.speed;
+      state.throttle = clamp(state.throttle + spdErr * 0.004, 0, 1);
     }
   }
 
@@ -139,16 +201,16 @@ export function stepFlight(state, mode, dt, guide = null) {
 
   // L1 自动抬轮：滑跑达到抬轮速度后自动柔和抬头（仅在玩家没有主动压杆时）
   // 直接作用于 targetPitch，不写回 state.pitchInput，避免被下一帧误判为玩家输入
-  if (l1 && state.onGround && !playerPitch) {
+  if (assist && l1 && state.onGround && !playerPitch) {
     const autoPitch = clamp((state.speed - c.vRotate * 0.78) / (c.vRotate * 0.32), 0, 1) * 0.70;
     targetPitch = Math.max(targetPitch, autoPitch * pitchLim[1]);
   }
 
-  // 气动配平稳定性（静态稳定性）
+  // 气动配平稳定性（静态稳定性，非自动辅助）
   // 真实飞机有纵向静稳定性：机头会自然趋向「航迹角 + 配平迎角」。
-  // 没有这一项，纯手动输入会像乒乓球一样振荡。
+  // 玩家可用 TRIM 按钮调整配平迎角，松杆时飞机保持该姿态。
   if (!state.onGround) {
-    const trimAlpha = 0.075;   // 配平迎角（约 4.3°）
+    const trimAlpha = 0.075 + (state.trim || 0);
     const trimPitch = state.flightPathAngle + trimAlpha;
     // 玩家输入越少，越靠向配平姿态
     const trimWeight = 1 - Math.min(1, Math.abs(state.pitchInput) * 2.2);
@@ -158,7 +220,7 @@ export function stepFlight(state, mode, dt, guide = null) {
   // L1 自动稳定：用「目标爬升率闭环」控制姿态，孩子不需要精细操纵
   // 原理：先算出维持目标爬升率所需的迎角，再反推机头俯仰角
   // 玩家一旦推杆/拉杆，立即交还控制权，实现上下左右自由飞行
-  if (l1 && !state.onGround && !playerPitch) {
+  if (assist && l1 && !state.onGround && !playerPitch) {
     if (guide?.phase === 'approach') {
       // 进近：柔和压杆跟随下滑道
       const altErr = guide.target ? guide.target.y - state.pos.y : 0;
@@ -181,7 +243,7 @@ export function stepFlight(state, mode, dt, guide = null) {
   }
 
   // L1 进近辅助：柔和对准跑道与下滑道（玩家主动操纵时让位）
-  if (l1 && state.autoAssist && !playerPitch && !playerRoll && guide?.target &&
+  if (assist && l1 && state.autoAssist && !playerPitch && !playerRoll && guide?.target &&
       (guide.phase === 'approach' || guide.phase === 'landing')) {
     const t = guide.target;
     const dx = t.x - state.pos.x;
@@ -211,7 +273,7 @@ export function stepFlight(state, mode, dt, guide = null) {
 
   // 离地后迎角建立：真实飞机离地后需要维持足够迎角才能保持升力。
   // 若迎角过小，飞机升力不足会立刻掉回地面。
-  if (state.justLifted !== undefined && state.justLifted < 1.2 && !state.onGround && !playerPitch) {
+  if (assist && state.justLifted !== undefined && state.justLifted < 1.2 && !state.onGround && !playerPitch) {
     const minAlpha = 0.085;   // 约 4.9°，保证升力接近重量
     if (state.alpha < minAlpha) {
       // 通过抬高机头（而非压低）来提高迎角
@@ -221,15 +283,21 @@ export function stepFlight(state, mode, dt, guide = null) {
   state.roll = approach(state.roll, clamp(targetRoll, rollLim[0], rollLim[1]), rollRate * dt);
 
   // 失速保护：自动压机头 + 补油
-  if (mode.stallProtection && state.stall && !state.onGround) {
+  if (assist && mode.stallProtection && state.stall && !state.onGround) {
     state.pitch = approach(state.pitch, -0.05, 1.4 * dt);
   }
 
   /* ---------- 3. 速度与航迹角积分 ---------- */
   if (!state.onGround && state.reverse) state.reverse = false;
-  const thrust = state.throttle * a.maxThrust;
-  // 襟翼与起落架带来的额外阻力
-  const flapDrag = state.flaps * 0.045 * a.maxThrust;
+  // 燃油消耗：温和设定（满油门约 40 分钟），耗尽只保留滑翔推力，不会直接坠毁
+  if (state.fuel > 0) {
+    state.fuel = Math.max(0, state.fuel - (0.00015 + state.throttle * 0.00027) * dt);
+  }
+  state.overspeed = state.speed > (state.vmo || 400);
+  const thrust = state.throttle * a.maxThrust * (state.fuel > 0 ? 1 : 0.30);
+  // 襟翼、起落架与扰流板带来的额外阻力
+  const spoiler = !!state.spoiler && !state.onGround;
+  const flapDrag = state.flaps * 0.045 * a.maxThrust + (spoiler ? 0.085 * a.maxThrust : 0);
   const gearDrag = state.gear * 0.028 * a.maxThrust;
 
   if (state.onGround) {
@@ -245,8 +313,8 @@ export function stepFlight(state, mode, dt, guide = null) {
     state.verticalSpeed = 0;
     state.flightPathAngle = 0;
 
-    // 地面转向：前轮转向，驾驶杆左右直接控制（低速也保留基础转向权限）
-    const steerInput = state.yawInput || state.rollInput || 0;
+    // 地面转向：方向舵按钮优先，叠加驾驶杆左右输入（低速也保留基础转向权限）
+    const steerInput = clamp((state.yawInput || 0) + state.rollInput, -1, 1);
     const steerAuthority = 0.28 + 0.72 * clamp(state.speed / 25, 0, 1);
     const steerRate = 0.55 * steerAuthority;
     state.yaw -= steerInput * steerRate * dt;
@@ -296,11 +364,13 @@ export function stepFlight(state, mode, dt, guide = null) {
     state.alpha = alpha;
 
     const cl = clFor(alpha, state.flaps, a);
-    const cd = a.cd0 + a.inducedK * cl * cl + state.flaps * 0.05 + state.gear * 0.022;
+    const cd = a.cd0 + a.inducedK * cl * cl + state.flaps * 0.05 + state.gear * 0.022 + (spoiler ? 0.06 : 0);
 
     const q = 0.5 * rho * state.speed * state.speed * a.wingArea;
-    const lift = q * cl;
-    const drag = q * cd;
+    const lift = q * cl * (spoiler ? 0.62 : 1);
+    // 超速时附加阻力，给出真实的速度上限反馈
+    const overDrag = state.overspeed ? q * Math.min(0.08, (state.speed - state.vmo) * 0.0015) : 0;
+    const drag = q * cd + overDrag;
 
     // 失速判定：升力不足
     const stallSpeed = c.vStall * (1 - 0.32 * state.flaps);
@@ -340,7 +410,8 @@ export function stepFlight(state, mode, dt, guide = null) {
     const turnRate = state.speed > 15
       ? (G * Math.tan(clamp(state.roll, -1.2, 1.2))) / Math.max(state.speed, 20)
       : 0;
-    state.yaw += (turnRate + (mode.autoCoordTurn ? 0 : state.yawInput * 0.22)) * dt;
+    // 方向舵符号与地面一致：yawInput = -1 左偏（yaw 增大）
+    state.yaw += (turnRate - (state.yawInput || 0) * 0.28) * dt;
 
     // 更新速度矢量
     const horiz = state.speed * Math.cos(state.flightPathAngle);
@@ -367,32 +438,7 @@ export function stepFlight(state, mode, dt, guide = null) {
     state.pos.z += state.wind.z * dt * k;
   }
 
-  /**
- * 多点采样飞机外形覆盖范围内的最高地面高度。
- * 单采样中心点会让翼尖/机头在陡坡上插入山体，造成"撞山穿模"。
- */
-function sampleGroundEnvelope(state) {
-  const gh = state.groundHeight;
-  if (!gh) return 0;
-  const sp = state.config?.wingspan || 40;
-  const ln = state.config?.length || 45;
-  const cy = Math.cos(state.yaw), sy = Math.sin(state.yaw);
-  const pts = [
-    [0, 0], [0, -ln * 0.44], [0, ln * 0.44],
-    [-sp * 0.46, 0], [sp * 0.46, 0],
-    [-sp * 0.32, -ln * 0.28], [sp * 0.32, -ln * 0.28]
-  ];
-  let max = -Infinity;
-  for (const [lx, lz] of pts) {
-    const wx = state.pos.x + lx * cy + lz * sy;
-    const wz = state.pos.z - lx * sy + lz * cy;
-    const h = gh(wx, wz);
-    if (h > max) max = h;
-  }
-  return max;
-}
-
-/* ---------- 5. 接地判定 ---------- */
+  /* ---------- 5. 接地判定 ---------- */
   // 关键：取飞机外形覆盖范围内的最高地面高度，而非只测中心点或海平面 0
   const groundY = sampleGroundEnvelope(state);
   state.groundY = groundY;
@@ -410,7 +456,8 @@ function sampleGroundEnvelope(state) {
       return { landed: true, hard: true, impactVS: state.verticalSpeed, crash: true };
     }
     const vs = state.verticalSpeed;
-    const yawRate = state.yaw - (state.yaw - 0); // 上一帧偏航差
+    const yawRate = (state.yaw - yawBefore) / Math.max(dt, 0.001);
+    state.spoiler = false; // 接地自动收回扰流板
     const hard = vs < -4.5 || state.gear < 0.5 || Math.abs(state.roll) > 0.30 ||
                  state.stall || Math.abs(state.flightPathAngle) > 0.22;
     state.onGround = true;
@@ -442,6 +489,27 @@ function sampleGroundEnvelope(state) {
   } else if (!state.onGround) {
     state.agl = state.pos.y;
     state.terrainWarn = false;
+  }
+
+  /* ---------- 7. ILS 仪表着陆偏差（可选显示） ---------- */
+  const it = state.ilsTarget;
+  if (it) {
+    const h = it.heading || 0;
+    const sh = Math.sin(h), ch = Math.cos(h);
+    const dx = state.pos.x - it.x, dz = state.pos.z - it.z;
+    // 沿跑道进近方向的距离（着陆入口后方为正）
+    const along = dx * sh + dz * ch;
+    const lateral = dx * ch - dz * sh;
+    const active = along > 0 && along < 12000 && Math.abs(lateral) < 2600 &&
+                   state.pos.y - (it.elevation || 0) < 1600;
+    state.ils = active ? {
+      active: true,
+      dist: Math.round(along),
+      loc: clamp(lateral / Math.max(50, along * 0.055), -1, 1),
+      gs: clamp((state.pos.y - ((it.elevation || 0) + Math.max(0, along - 260) * 0.0524)) / 55, -1, 1)
+    } : null;
+  } else {
+    state.ils = null;
   }
 
   return { landed: false, hard: false };

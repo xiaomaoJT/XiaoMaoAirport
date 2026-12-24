@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { applyLiveryToRoot } from './aircraft.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
-import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
+import { createGLTFLoader } from './gltf-loader.js';
+import { QUALITY_PRESET } from './device.js';
 
 /**
  * 机库 360° 全景预览
@@ -14,7 +15,7 @@ import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
  *  - 真实 IBL 环境反射 + 转台灯光 + 接触阴影
  */
 
-const loader = new GLTFLoader();
+const loader = createGLTFLoader();
 const cache = new Map();
 
 async function loadGLB(url) {
@@ -57,7 +58,7 @@ export class Hangar {
     this.renderer = new THREE.WebGLRenderer({
       canvas, antialias: true, alpha: true, powerPreference: 'high-performance'
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUALITY_PRESET.maxDpr));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.05;
@@ -125,9 +126,6 @@ export class Hangar {
     grid.material.opacity = 0.35;
     this.scene.add(grid);
 
-    // IBL
-    this.loadEnv();
-
     // 交互状态
     this.theta = Math.PI * 0.5;   // 水平角
     this.phi = 0.30;             // 仰角
@@ -143,17 +141,22 @@ export class Hangar {
 
     this.bind();
     this.resize();
+    this.envReady = this.loadEnv();
   }
 
   loadEnv() {
     const rgbe = new HDRLoader();
-    rgbe.load('./textures/kloofendal_48d_partly_cloudy_puresky_2k.hdr', (hdr) => {
-      hdr.mapping = THREE.EquirectangularReflectionMapping;
-      const pmrem = new THREE.PMREMGenerator(this.renderer);
-      const rt = pmrem.fromEquirectangular(hdr);
-      this.scene.environment = rt.texture;
-      this.scene.environmentIntensity = 0.9;
-      pmrem.dispose();
+    return new Promise(resolve => {
+      rgbe.load('./textures/kloofendal_48d_partly_cloudy_puresky_2k.hdr', (hdr) => {
+        hdr.mapping = THREE.EquirectangularReflectionMapping;
+        const pmrem = new THREE.PMREMGenerator(this.renderer);
+        const rt = pmrem.fromEquirectangular(hdr);
+        this._envTexture = rt.texture;
+        this.scene.environment = rt.texture;
+        this.scene.environmentIntensity = 0.9;
+        pmrem.dispose();
+        resolve();
+      }, undefined, () => resolve());
     });
   }
 
@@ -221,7 +224,34 @@ export class Hangar {
     }, { passive: true });
   }
 
+  /** 进入飞行时释放机库 WebGL 上下文，避免 iOS Safari 双上下文内存爆掉 */
+  suspend() {
+    if (!this.renderer) return;
+    try {
+      this.renderer.dispose();
+      this.renderer.forceContextLoss();
+    } catch (_) {}
+    this.renderer = null;
+  }
+
+  /** 返回机库时重建上下文（模型与场景对象保留） */
+  resume() {
+    if (this.renderer) return;
+    this.renderer = new THREE.WebGLRenderer({
+      canvas: this.canvas, antialias: true, alpha: true, powerPreference: 'high-performance'
+    });
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, QUALITY_PRESET.maxDpr));
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFShadowMap;
+    if (this._envTexture) this.scene.environment = this._envTexture;
+    this.resize();
+  }
+
   resize() {
+    if (!this.renderer) return;
     const r = this.canvas.getBoundingClientRect();
     const w = Math.max(1, Math.round(r.width));
     const h = Math.max(1, Math.round(r.height));
@@ -244,9 +274,12 @@ export class Hangar {
       this.planeHolder.add(normalizedRoot);
       this.planeHolder.updateMatrixWorld(true);
 
-      // 圆盘与镜头距离随翼展自适应：翼展约占圆盘直径 80%，各机型视觉比例一致
+      // 圆盘与镜头距离同时考虑翼展与机长，避免协和号等细长机型被裁切
+      const box2 = new THREE.Box3().setFromObject(this.planeHolder);
+      const s2 = box2.getSize(new THREE.Vector3());
       const span = planeConfig?.wingspan || 36;
-      this.discR = Math.max(11, span * 0.62);
+      const footprint = Math.max(s2.x, s2.z, span);
+      this.discR = Math.max(11, Math.max(span * 0.62, footprint * 0.52));
       const k = this.discR / this.baseDiscR;
       this.disc.scale.set(k, 1, k);
       this.ring.scale.set(k, k, 1);
@@ -255,9 +288,8 @@ export class Hangar {
       this.key.shadow.camera.top = this.discR + 3;
       this.key.shadow.camera.bottom = -(this.discR + 3);
       this.key.shadow.camera.updateProjectionMatrix();
-      this.baseDist = Math.max(22, this.discR * 2.8);
-      const box2 = new THREE.Box3().setFromObject(this.planeHolder);
-      const s2 = box2.getSize(new THREE.Vector3());
+      const aspect = Math.max(0.55, this.camera.aspect || 0.75);
+      this.baseDist = Math.max(22, footprint * 1.85 / aspect);
       this.targetY = s2.y * 0.45;
     }
     this.theta = Math.PI * 0.5;
@@ -296,21 +328,30 @@ export class Hangar {
     if (this.planeHolder) applyLiveryToRoot(this.planeHolder, id);
   }
 
-  /** 把任意来源的模型归一化成一致的展示姿态 */
+  /** 把任意来源的模型归一化成一致的展示姿态（与飞行场景共用 noseYaw） */
   normalizeForHangar(root, planeConfig) {
-    const box = new THREE.Box3().setFromObject(root);
-    const size = box.getSize(new THREE.Vector3());
-    // 统一按翼展缩放到米制
-    const targetSpan = planeConfig?.wingspan || 36;
-    const horiz = Math.max(size.x, size.z);
-    const scale = targetSpan / Math.max(horiz, 1e-3);
+    let box = new THREE.Box3().setFromObject(root);
+    let size = box.getSize(new THREE.Vector3());
+    // Z-up 模型先转正，与 aircraft.js 一致
+    if (size.z < size.x * 0.6 && size.z < size.y * 0.6) {
+      root.rotation.x = -Math.PI / 2;
+      root.updateMatrixWorld(true);
+      box = new THREE.Box3().setFromObject(root);
+    }
 
-    // 判断机头朝向（用两端的横向跨度对比，窄的一端是机头）
+    // 优先使用机型配置中已逐一校准的 noseYaw，保证机库与飞行朝向一致
     const noseAtMinZ = detectNose(root, box);
+    const normYaw = planeConfig?.noseYaw ?? (noseAtMinZ ? 0 : Math.PI);
     const wrapper = new THREE.Group();
     wrapper.add(root);
-    wrapper.scale.setScalar(scale);
-    wrapper.rotation.y = noseAtMinZ ? 0 : Math.PI;
+    wrapper.rotation.y = normYaw;
+    wrapper.updateMatrixWorld(true);
+
+    // 先转向再按旋转后的 X 跨度换算翼展，避免把机身长度当翼展
+    const oriented = new THREE.Box3().setFromObject(wrapper);
+    const orientedSize = oriented.getSize(new THREE.Vector3());
+    const targetSpan = planeConfig?.wingspan || 36;
+    wrapper.scale.setScalar(targetSpan / Math.max(orientedSize.x, 1e-3));
     wrapper.updateMatrixWorld(true);
 
     // 材质优化：客机蒙皮质感
@@ -338,7 +379,7 @@ export class Hangar {
   }
 
   update(dt) {
-    if (!this.active) return;
+    if (!this.active || !this.renderer) return;
 
     if (!this.dragging) {
       this.idleTime += dt;

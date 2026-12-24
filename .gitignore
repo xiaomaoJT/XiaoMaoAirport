@@ -4,6 +4,9 @@ node_modules/
 # 构建产物（按需：发布时再提交）
 dist/
 
+# 本地归档的未使用原始素材（不进入仓库，仅保留在作者的本地磁盘）
+assets-archive/
+
 # 系统文件
 .DS_Store
 *.log
