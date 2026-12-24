@@ -1,0 +1,247 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#071320" />
+  <title>XiaoMao Airport · 大飞机飞行训练系统</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 3 43 12 43 32 24 45 5 32 5 12Z' fill='%23071320' stroke='%2338d6ff' stroke-width='2.5'/%3E%3Cpath d='M10 27 24 17 38 27' fill='none' stroke='%2338d6ff' stroke-width='2.5' stroke-linecap='round'/%3E%3Cpath d='M15 32 24 25 33 32' fill='none' stroke='%23ffb54d' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./src/style.css" />
+</head>
+<body>
+  <div id="app"></div>
+  <div class="screen-grid" aria-hidden="true"></div>
+
+  <div id="loading" class="overlay loading">
+    <div class="loading-card">
+      <div class="brand-mark large" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="64" height="64"><path d="M24 3 43 12 43 32 24 45 5 32 5 12Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 27 24 17 38 27" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/><path d="M15 32 24 25 33 32" fill="none" stroke="#ffb54d" stroke-width="2.1" stroke-linecap="round"/><circle cx="24" cy="13" r="2" fill="#ffb54d"/></svg>
+      </div>
+      <div class="brand-word">XIAOMAO <span>AIRPORT</span></div>
+      <div class="brand-sub">大飞机飞行训练系统 · FLIGHT TRAINING SYSTEM</div>
+      <div class="loading-status">正在初始化机场与机队…</div>
+      <div class="progress-track"><div id="loading-bar" class="progress-fill"></div></div>
+      <div id="loading-text" class="loading-text">0%</div>
+    </div>
+  </div>
+
+  <div id="hud" class="hud hidden">
+    <div class="hud-top-left">
+      <div class="brand-chip">
+        <span class="brand-mark mini" aria-hidden="true">
+          <svg viewBox="0 0 48 48" width="22" height="22"><path d="M24 3 43 12 43 32 24 45 5 32 5 12Z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M10 27 24 17 38 27" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M15 32 24 25 33 32" fill="none" stroke="#ffb54d" stroke-width="2.8" stroke-linecap="round"/></svg>
+        </span>
+        <span class="brand-chip-text">XIAOMAO AIRPORT</span>
+      </div>
+      <div class="chip chip-info">
+        <span id="hud-mode" class="mode-badge">L1 小小副驾</span>
+        <span id="hud-plane" class="plane-name">A320 客机</span>
+      </div>
+      <button id="gear-btn" class="chip chip-icon" aria-label="家长设置" title="长按进入家长设置">
+        <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M19.4 13a7.8 7.8 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L14.8 3H9.2l-.5 2a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4L4.6 11a7.8 7.8 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.5 2h5.6l.5-2a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4-2-1.6ZM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Z"/></svg>
+      </button>
+    </div>
+
+    <div class="hud-top-center">
+      <div id="guide-bubble" class="guide-bubble">
+        <span class="atc-tag">ATC<span class="atc-dot"></span></span>
+        <span id="guide-text">塔台就位，准备起飞</span>
+      </div>
+    </div>
+
+    <div class="hud-top-right">
+      <div class="attitude" aria-label="姿态仪">
+        <div id="attitude-roll" class="attitude-roll">
+          <div id="attitude-horizon" class="attitude-horizon"><div class="attitude-sky"></div><div class="attitude-ground"></div></div>
+          <div class="attitude-bar"></div>
+        </div>
+        <div class="attitude-aircraft"><span></span><i></i><span></span></div>
+        <div class="attitude-label">ATT</div>
+      </div>
+      <div class="instruments">
+        <div class="inst"><span class="inst-label">SPD 节</span><span id="inst-speed" class="inst-val">000</span></div>
+        <div class="inst"><span class="inst-label">ALT 米</span><span id="inst-alt" class="inst-val">0000</span></div>
+        <div class="inst"><span class="inst-label">HDG</span><span id="inst-hdg" class="inst-val">000°</span></div>
+        <div class="inst inst-n1"><span class="inst-label">N1 %</span><span id="inst-n1" class="inst-val">00</span></div>
+        <div class="inst inst-vsi"><span class="inst-label">V/S</span><span id="inst-vs" class="inst-val">+0</span></div>
+      </div>
+      <div id="stall-warn" class="stall-warn hidden">STALL · 失速</div>
+      <button id="mute-btn" class="chip chip-icon" aria-label="静音">
+        <svg viewBox="0 0 24 24" width="19" height="19"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4ZM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6Z"/></svg>
+      </button>
+      <button id="home-btn" class="chip chip-icon" aria-label="返回机库">
+        <svg viewBox="0 0 24 24" width="19" height="19"><path fill="currentColor" d="M12 3 2 12h3v9h6v-6h2v6h6v-9h3L12 3Z"/></svg>
+      </button>
+    </div>
+
+    <div id="alert-banner" class="alert-banner hidden"></div>
+    <div id="phase-banner" class="phase-banner">STANDBY · 准备起飞</div>
+
+    <div id="cockpit" class="cockpit">
+      <div class="cockpit-left">
+        <div id="yoke" class="yoke" aria-label="飞行操纵盘">
+          <div class="yoke-ring">
+            <svg viewBox="0 0 120 120" width="100%" height="100%" aria-hidden="true">
+              <circle cx="60" cy="60" r="48" fill="none" stroke="currentColor" stroke-width="2" opacity="0.5"/>
+              <circle cx="60" cy="60" r="34" fill="none" stroke="currentColor" stroke-width="1" stroke-dasharray="4 6" opacity="0.35"/>
+              <path d="M22 60 H98 M60 22 V98" stroke="currentColor" stroke-width="2" opacity="0.35"/>
+            </svg>
+          </div>
+          <div id="yoke-knob" class="yoke-knob"></div>
+          <span class="yoke-label">SIDESTICK · 拖动操纵</span>
+        </div>
+      </div>
+
+      <div class="cockpit-center">
+        <div class="panel-caption">FLIGHT CONTROL · 飞行控制</div>
+        <div class="switches">
+          <button id="btn-flaps" class="sw-btn" data-l1="1">
+            <span class="sw-led"></span>
+            <span class="sw-title">FLAPS 襟翼</span>
+            <span id="flaps-val" class="sw-val">UP</span>
+          </button>
+          <button id="btn-gear" class="sw-btn" data-l1="1">
+            <span class="sw-led"></span>
+            <span class="sw-title">GEAR 起落架</span>
+            <span id="gear-val" class="sw-val">DOWN</span>
+          </button>
+          <button id="btn-brake" class="sw-btn" data-l1="1">
+            <span class="sw-led"></span>
+            <span class="sw-title">BRAKE 刹车</span>
+            <span id="brake-val" class="sw-val">OFF</span>
+          </button>
+          <button id="btn-assist" class="sw-btn sw-assist" data-l1="1">
+            <span class="sw-led"></span>
+            <span class="sw-title">AUTO 辅助</span>
+            <span id="assist-val" class="sw-val">ON</span>
+          </button>
+        </div>
+      </div>
+
+      <div class="cockpit-right">
+        <div id="throttle" class="throttle" aria-label="推力杆">
+          <div class="panel-caption">THRUST · N1</div>
+          <div class="throttle-body">
+            <div class="throttle-track">
+              <div id="throttle-fill" class="throttle-fill"></div>
+              <div id="throttle-handle" class="throttle-handle"></div>
+            </div>
+            <div class="throttle-scale"><span>100</span><span>50</span><span>IDLE</span></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="menu" class="overlay menu">
+    <div class="menu-panel">
+      <div class="menu-head">
+        <div class="menu-brand">
+          <span class="brand-mark" aria-hidden="true">
+            <svg viewBox="0 0 48 48" width="42" height="42"><path d="M24 3 43 12 43 32 24 45 5 32 5 12Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 27 24 17 38 27" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/><path d="M15 32 24 25 33 32" fill="none" stroke="#ffb54d" stroke-width="2.1" stroke-linecap="round"/><circle cx="24" cy="13" r="2" fill="#ffb54d"/></svg>
+          </span>
+          <div>
+            <div class="brand-word small">XIAOMAO <span>AIRPORT</span></div>
+            <h1>大飞机飞行训练系统</h1>
+          </div>
+        </div>
+        <div class="build-tag">LOCAL BUILD · 本地测试</div>
+      </div>
+      <div class="menu-section menu-hangar">
+        <div class="hangar-stage">
+          <canvas id="hangar-canvas" class="hangar-canvas"></canvas>
+          <div class="hangar-hint">拖动旋转 360° · 双指缩放</div>
+          <div class="hangar-specs">
+            <div><span>翼展</span><b id="spec-span">—</b></div>
+            <div><span>机长</span><b id="spec-len">—</b></div>
+            <div><span>巡航</span><b id="spec-cruise">—</b></div>
+            <div><span>起飞速度</span><b id="spec-vr">—</b></div>
+          </div>
+        </div>
+        <div class="hangar-side">
+          <h2>选择机型 <span>AIRCRAFT FLEET</span></h2>
+          <div id="plane-list" class="card-row plane-grid"></div>
+        </div>
+      </div>
+      <div class="menu-section">
+        <h2>训练任务 <span>MISSION PROFILE</span></h2>
+        <div id="mission-list" class="card-row"></div>
+      </div>
+      <div class="menu-section menu-section-row">
+        <div>
+          <h2>操作档位 <span>ASSIST LEVEL</span></h2>
+          <div id="mode-list" class="mode-row"></div>
+        </div>
+        <div class="stars-box">
+          <span class="stars-label">FLIGHT HOURS · 星星</span>
+          <span id="menu-stars" class="stars-num">0</span>
+        </div>
+      </div>
+      <button id="start-btn" class="primary-btn">开始飞行 <span>START FLIGHT</span></button>
+      <p class="menu-foot">XiaoMao Airport · 仅本地个人测试 · 长按齿轮进入家长设置</p>
+    </div>
+  </div>
+
+  <div id="result" class="overlay result hidden">
+    <div class="result-card">
+      <div class="brand-mark small-center" aria-hidden="true">
+        <svg viewBox="0 0 48 48" width="36" height="36"><path d="M24 3 43 12 43 32 24 45 5 32 5 12Z" fill="none" stroke="currentColor" stroke-width="2.2"/><path d="M10 27 24 17 38 27" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/><path d="M15 32 24 25 33 32" fill="none" stroke="#ffb54d" stroke-width="2.2" stroke-linecap="round"/></svg>
+      </div>
+      <h2 id="result-title">飞行完成！</h2>
+      <div id="result-stars" class="result-stars"></div>
+      <p id="result-detail" class="result-detail"></p>
+      <div class="result-actions">
+        <button id="retry-btn" class="secondary-btn">再飞一次</button>
+        <button id="next-btn" class="primary-btn">回机库</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="parent-modal" class="overlay modal hidden">
+    <div class="modal-card">
+      <div class="modal-kicker">XIAOMAO AIRPORT · PARENT CONSOLE</div>
+      <h2>家长设置</h2>
+      <p id="parent-question" class="parent-question">请回答：7 + 5 = ？</p>
+      <input id="parent-answer" class="parent-input" type="number" inputmode="numeric" placeholder="输入答案" />
+      <div id="parent-controls" class="parent-controls hidden">
+        <label class="setting-row">操作档位
+          <select id="setting-mode">
+            <option value="L1">L1 小小副驾（自动辅助）</option>
+            <option value="L2">L2 实习机长（手动油门起降）</option>
+            <option value="L3">L3 真实机长（完整仪表）</option>
+          </select>
+        </label>
+        <label class="setting-row">休息提醒间隔
+          <select id="setting-rest">
+            <option value="10">10 分钟</option>
+            <option value="15">15 分钟</option>
+            <option value="20">20 分钟</option>
+            <option value="0">关闭</option>
+          </select>
+        </label>
+        <label class="setting-row">语音音量
+          <input id="setting-volume" type="range" min="0" max="1" step="0.1" value="0.8" />
+        </label>
+        <button id="parent-reset" class="link-btn">重置进度与星星</button>
+      </div>
+      <div class="modal-actions">
+        <button id="parent-cancel" class="secondary-btn">关闭</button>
+        <button id="parent-ok" class="primary-btn">确认</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="rest-modal" class="overlay modal hidden">
+    <div class="modal-card rest-card">
+      <div class="modal-kicker">FLIGHT REST · 休息提醒</div>
+      <h2>小飞机也要休息啦</h2>
+      <p>已经连续飞行了一段时间，让眼睛休息一下，看看窗外的蓝天吧。</p>
+      <button id="rest-ok" class="primary-btn">好的，休息一下</button>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>

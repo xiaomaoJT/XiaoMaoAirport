@@ -1,0 +1,174 @@
+import { getHeadingDeg } from './physics.js';
+
+const FLAP_STEPS = [0, 0.33, 0.66, 1];
+const FLAP_LABELS = ['UP', '1', '2', 'FULL'];
+
+export class Cockpit {
+  constructor(state, callbacks) {
+    this.state = state;
+    this.cb = callbacks;
+    this.yoke = document.getElementById('yoke');
+    this.knob = document.getElementById('yoke-knob');
+    this.throttle = document.getElementById('throttle');
+    this.fill = document.getElementById('throttle-fill');
+    this.handle = document.getElementById('throttle-handle');
+    this.yokePointer = null;
+    this.throttlePointer = null;
+    this.bind();
+  }
+
+  bind() {
+    const rectOf = el => el.getBoundingClientRect();
+
+    const onYoke = (e) => {
+      const r = rectOf(this.yoke);
+      const cx = r.left + r.width / 2;
+      const cy = r.top + r.height / 2;
+      const max = r.width * 0.33;
+      let dx = (e.clientX - cx) / max;
+      let dy = (e.clientY - cy) / max;
+      const d = Math.hypot(dx, dy);
+      if (d > 1) { dx /= d; dy /= d; }
+      this.state.rollInput = dx;
+      this.state.pitchInput = -dy; // 向上拖 = 拉杆抬头
+      this.knob.style.transform = `translate(${dx * max}px, ${dy * max}px)`;
+    };
+
+    this.yoke.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.yokePointer = e.pointerId;
+      this.yoke.setPointerCapture(e.pointerId);
+      onYoke(e);
+      this.cb.onTouch?.();
+    });
+    this.yoke.addEventListener('pointermove', (e) => {
+      if (e.pointerId === this.yokePointer) { e.preventDefault(); onYoke(e); }
+    });
+    const endYoke = (e) => {
+      if (e.pointerId !== this.yokePointer) return;
+      this.yokePointer = null;
+      this.state.rollInput = 0;
+      this.state.pitchInput = 0;
+      this.knob.style.transform = 'translate(0px, 0px)';
+    };
+    this.yoke.addEventListener('pointerup', endYoke);
+    this.yoke.addEventListener('pointercancel', endYoke);
+
+    const onThrottle = (e) => {
+      if (this.state.mode.autoThrottle) return;
+      const r = rectOf(this.throttle.querySelector('.throttle-track'));
+      const v = 1 - (e.clientY - r.top) / r.height;
+      this.state.throttle = Math.max(0, Math.min(1, v));
+      this.renderThrottle();
+    };
+    this.throttle.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.throttlePointer = e.pointerId;
+      this.throttle.setPointerCapture(e.pointerId);
+      onThrottle(e);
+      this.cb.onTouch?.();
+    });
+    this.throttle.addEventListener('pointermove', (e) => {
+      if (e.pointerId === this.throttlePointer) { e.preventDefault(); onThrottle(e); }
+    });
+    const endThrottle = (e) => { if (e.pointerId === this.throttlePointer) this.throttlePointer = null; };
+    this.throttle.addEventListener('pointerup', endThrottle);
+    this.throttle.addEventListener('pointercancel', endThrottle);
+
+    const flapsBtn = document.getElementById('btn-flaps');
+    const gearBtn = document.getElementById('btn-gear');
+    const brakeBtn = document.getElementById('btn-brake');
+    const assistBtn = document.getElementById('btn-assist');
+
+    flapsBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.cb.onTouch?.();
+      let idx = FLAP_STEPS.findIndex(v => Math.abs(v - this.state.flaps) < 0.1);
+      idx = (idx + 1) % FLAP_STEPS.length;
+      this.state.flaps = FLAP_STEPS[idx];
+      this.cb.onFlaps?.(this.state.flaps);
+    });
+
+    gearBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.cb.onTouch?.();
+      this.state.gear = this.state.gear > 0.5 ? 0 : 1;
+      this.cb.onGear?.(this.state.gear);
+    });
+
+    brakeBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.cb.onTouch?.();
+      this.state.brakes = true;
+    });
+    const releaseBrake = () => { this.state.brakes = false; };
+    brakeBtn.addEventListener('pointerup', releaseBrake);
+    brakeBtn.addEventListener('pointercancel', releaseBrake);
+    brakeBtn.addEventListener('pointerleave', releaseBrake);
+
+    assistBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      this.cb.onTouch?.();
+      this.state.autoAssist = !this.state.autoAssist;
+      this.cb.onAssist?.(this.state.autoAssist);
+    });
+  }
+
+  applyMode(mode) {
+    const l1 = mode.id === 'L1';
+    document.getElementById('btn-brake').classList.toggle('hidden', l1);
+    document.getElementById('btn-assist').classList.toggle('hidden', !l1);
+    document.getElementById('hud-mode').textContent = mode.name;
+    this.throttle.style.opacity = l1 ? '0.72' : '1';
+  }
+
+  renderThrottle() {
+    const pct = Math.round(this.state.throttle * 100);
+    this.fill.style.height = `${pct}%`;
+    this.handle.style.bottom = `${pct}%`;
+    const n1 = document.getElementById('inst-n1');
+    if (n1) n1.textContent = String(pct).padStart(2, '0');
+  }
+
+  update() {
+    const s = this.state;
+    this.renderThrottle();
+    document.getElementById('inst-speed').textContent = String(Math.round(s.speed * 1.94384)).padStart(3, '0');
+    document.getElementById('inst-alt').textContent = String(Math.round(Math.max(0, s.pos.y))).padStart(4, '0');
+    document.getElementById('inst-hdg').textContent = String(getHeadingDeg(s.yaw)).padStart(3, '0') + '°';
+
+    const vs = s.verticalSpeed || 0;
+    const vsEl = document.getElementById('inst-vs');
+    if (vsEl) {
+      vsEl.textContent = (vs >= 0 ? '+' : '') + Math.round(vs);
+      vsEl.style.color = vs > 0.6 ? '#6ef0a8' : vs < -4 ? '#ff8b6f' : '';
+    }
+
+    // 失速警告灯
+    const stallEl = document.getElementById('stall-warn');
+    if (stallEl) stallEl.classList.toggle('hidden', !s.stall || s.onGround);
+
+    // 姿态仪：真实地平线随俯仰/滚转变化
+    const rollEl = document.getElementById('attitude-roll');
+    const horizonEl = document.getElementById('attitude-horizon');
+    if (rollEl) rollEl.style.setProperty('--roll', `${(-s.roll * 180 / Math.PI).toFixed(1)}deg`);
+    if (horizonEl) horizonEl.style.setProperty('--pitch', `${(s.pitch * 160).toFixed(1)}px`);
+
+    const flapIdx = FLAP_STEPS.findIndex(v => Math.abs(v - s.flaps) < 0.1);
+    const flapsBtn = document.getElementById('btn-flaps');
+    document.getElementById('flaps-val').textContent = FLAP_LABELS[flapIdx] || 'UP';
+    flapsBtn.classList.toggle('active', s.flaps > 0.05);
+
+    const gearBtn = document.getElementById('btn-gear');
+    document.getElementById('gear-val').textContent = s.gear > 0.5 ? 'DOWN' : 'UP';
+    gearBtn.classList.toggle('active', s.gear > 0.5);
+
+    const brakeBtn = document.getElementById('btn-brake');
+    document.getElementById('brake-val').textContent = s.brakes ? 'ON' : 'OFF';
+    brakeBtn.classList.toggle('warn', s.brakes);
+
+    const assistBtn = document.getElementById('btn-assist');
+    document.getElementById('assist-val').textContent = s.autoAssist ? 'ON' : 'OFF';
+    assistBtn.classList.toggle('active', s.autoAssist);
+  }
+}
