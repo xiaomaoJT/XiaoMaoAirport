@@ -86,6 +86,9 @@
     </div>
 
     <div class="hud-env">
+      <button id="pause-btn" class="env-chip" aria-label="暂停">
+        <span class="env-icon">⏸</span><span>暂停</span>
+      </button>
       <button id="view-cycle" class="env-chip" aria-label="切换视角">
         <span id="view-chip-icon">▶</span><span id="view-chip-name">追尾</span>
       </button>
@@ -200,6 +203,7 @@
         <div class="hangar-side">
           <h2>选择机型 <span>AIRCRAFT FLEET</span></h2>
           <div id="plane-list" class="card-row plane-grid"></div>
+          <div id="livery-row" class="livery-row"></div>
         </div>
       </div>
       <div class="menu-section">
@@ -235,6 +239,7 @@
         <div class="stars-box">
           <span class="stars-label">FLIGHT HOURS · 星星</span>
           <span id="menu-stars" class="stars-num">0</span>
+          <button id="badge-btn" class="badge-btn">🏅 成就徽章 <span id="badge-count">0/10</span></button>
         </div>
       </div>
       <button id="start-btn" class="primary-btn">开始飞行 <span>START FLIGHT</span></button>
@@ -310,6 +315,30 @@
       <div class="modal-actions">
         <button id="crash-retry" class="primary-btn">再飞一次</button>
         <button id="crash-home" class="secondary-btn">返回机库</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="pause-modal" class="overlay modal hidden">
+    <div class="modal-card rest-card">
+      <div class="modal-kicker">PAUSED · 飞行暂停</div>
+      <h2>小飞机停下来休息啦</h2>
+      <p id="pause-info">正在 XiaoMao 领空巡航</p>
+      <div class="modal-actions">
+        <button id="pause-resume" class="primary-btn">继续飞行</button>
+        <button id="pause-restart" class="secondary-btn">重新开始</button>
+        <button id="pause-home" class="secondary-btn">返回机库</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="badge-modal" class="overlay modal hidden">
+    <div class="modal-card badge-card">
+      <div class="modal-kicker">ACHIEVEMENTS · 小机长成就墙</div>
+      <h2>飞行徽章 <span id="badge-modal-count" class="badge-count">0 / 10</span></h2>
+      <div id="badge-grid" class="badge-grid"></div>
+      <div class="modal-actions">
+        <button id="badge-close" class="primary-btn">继续准备</button>
       </div>
     </div>
   </div>

@@ -170,6 +170,58 @@ export async function createAircraft(planeConfig) {
   return { root: result.group, parts, wheelNodes, config: planeConfig };
 }
 
+
+/* ---------- 涂装方案 ---------- */
+export const LIVERIES = [
+  { id: 'factory', name: '原厂涂装', color: '#e8eef5', h: null, s: null, l: 1.0 },
+  { id: 'xiaomao', name: '小宇仔蓝', color: '#3aa8ff', h: 0.57, s: 0.72, l: 0.62 },
+  { id: 'sunset',  name: '朝阳橙',   color: '#ff9440', h: 0.065, s: 0.85, l: 0.64 },
+  { id: 'aurora',  name: '极光青',   color: '#38e0c8', h: 0.47, s: 0.70, l: 0.60 }
+];
+
+/** 收集模型可换色的蒙皮材质（跳过玻璃、轮胎、深色部件） */
+function collectSkinMaterials(root) {
+  const list = [];
+  root.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    mats.forEach((m, i) => {
+      // 注意：MeshStandardMaterial 默认 emissiveIntensity=1（即使没有自发光），不能用它过滤
+      if (!m.color || m.transparent) return;
+      if (!m.userData.__baseColor) m.userData.__baseColor = m.color.clone();
+      const hsl = {};
+      m.userData.__baseColor.getHSL(hsl);
+      // 只给浅色、低饱和的机身蒙皮上色，保留舷窗、起落架、发动机细节
+      if (hsl.l < 0.42 || hsl.s > 0.55) return;
+      if (!list.includes(m)) list.push(m);
+    });
+  });
+  return list;
+}
+
+/** 对任意 3D 模型根节点应用涂装（机库预览与飞行场景共用） */
+export function applyLiveryToRoot(root, id) {
+  if (!root) return;
+  const lv = LIVERIES.find(x => x.id === id) || LIVERIES[0];
+  const mats = collectSkinMaterials(root);
+  for (const m of mats) {
+    const base = m.userData.__baseColor;
+    if (lv.h === null) {
+      m.color.copy(base);
+    } else {
+      const hsl = {};
+      base.getHSL(hsl);
+      m.color.setHSL(lv.h, Math.max(hsl.s, lv.s), lv.l);
+    }
+    m.needsUpdate = true;
+  }
+}
+
+/** 对飞行中的飞机模型应用涂装 */
+export function applyLivery(aircraft, id) {
+  applyLiveryToRoot(aircraft?.root, id);
+}
+
 export function updateAircraftVisuals(aircraft, state, time) {
   const { parts, wheelNodes } = aircraft;
 

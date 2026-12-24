@@ -4,7 +4,8 @@ import { MAPS, getMap } from './maps.js';
 import { World, worldTerrainHeight, WEATHER_PRESETS } from './world.js';
 import { CameraDirector, CAMERA_VIEWS } from './camera.js';
 import { Minimap } from './minimap.js';
-import { createAircraft, updateAircraftVisuals } from './aircraft.js';
+import { createAircraft, updateAircraftVisuals, LIVERIES, applyLivery } from './aircraft.js';
+import { BADGES, createStats, normalizeStats, checkAchievements } from './achievements.js';
 import { createFlightState, stepFlight, getHeadingDeg, toKnots } from './physics.js';
 import { Cockpit } from './cockpit.js';
 import { VoiceGuide } from './voice.js';
@@ -48,8 +49,12 @@ const store = Object.assign({
   weather: 'clear',       // 当前天气
   hour: 10,               // 当前时刻（0~24）
   view: 'chase',          // 当前视角
-  achievements: []        // 已解锁成就
+  livery: 'factory',      // 当前涂装
+  achievements: [],       // 已解锁成就
+  stats: createStats()    // 飞行统计（成就依据）
 }, loadSave());
+store.stats = normalizeStats(store.stats);
+if (!Array.isArray(store.achievements)) store.achievements = [];
 voice.volume = store.volume;
 
 let flight = null;
@@ -62,6 +67,7 @@ let accumulator = 0;
 let lastTime = performance.now();
 let camOverride = null;   // 自由相机调试机位
 let crashed = false;      // 撞击/坠毁后暂停物理，等待爆炸与重试
+let pauseReason = null;   // 'manual' | 'rest'
 const explosion = new Explosion(scene);
 
 const el = (id) => document.getElementById(id);
@@ -177,7 +183,87 @@ function renderMenu() {
   renderWeatherList();
   renderTimeList();
   renderViewList();
+  renderLiveryRow();
+  updateBadgeCount();
 }
+
+/* ---------- 涂装选择 ---------- */
+function renderLiveryRow() {
+  const box = el('livery-row');
+  if (!box) return;
+  box.innerHTML = '<span class="livery-label">涂装 LIVERY</span>';
+  for (const lv of LIVERIES) {
+    const b = document.createElement('button');
+    b.className = 'livery-btn' + (store.livery === lv.id ? ' active' : '');
+    b.innerHTML = `<span class="swatch" style="background:${lv.color}"></span>${lv.name}`;
+    b.onclick = () => {
+      store.livery = lv.id;
+      save(store);
+      hangar.setLivery(lv.id);
+      if (aircraft) applyLivery(aircraft, lv.id);
+      renderLiveryRow();
+      voice.say(`已换上${lv.name}`, { force: true });
+    };
+    box.appendChild(b);
+  }
+}
+
+/* ---------- 成就徽章 ---------- */
+function updateBadgeCount() {
+  const txt = `${store.achievements.length}/${BADGES.length}`;
+  const a = el('badge-count'), b = el('badge-modal-count');
+  if (a) a.textContent = txt;
+  if (b) b.textContent = txt;
+}
+
+function renderBadgeWall() {
+  const box = el('badge-grid');
+  box.innerHTML = '';
+  for (const badge of BADGES) {
+    const got = store.achievements.includes(badge.id);
+    const item = document.createElement('div');
+    item.className = 'badge-item' + (got ? ' unlocked' : '');
+    item.innerHTML = `<span class="b-icon">${badge.icon}</span><div><div class="b-name">${badge.name}</div><div class="b-desc">${badge.desc}</div></div>`;
+    box.appendChild(item);
+  }
+  updateBadgeCount();
+}
+
+function toastBadge(badge) {
+  const old = document.querySelector('.badge-toast');
+  if (old) old.remove();
+  const t = document.createElement('div');
+  t.className = 'badge-toast';
+  t.innerHTML = `<span class="b-icon">${badge.icon}</span><span>解锁新徽章：<b>${badge.name}</b> · ${badge.desc}</span>`;
+  document.body.appendChild(t);
+  setTimeout(() => t.remove(), 3600);
+  voice.say(`恭喜获得${badge.name}徽章！`, { force: true });
+}
+
+/** 检查并广播新解锁的成就 */
+function awardAchievements() {
+  const fresh = checkAchievements(store.stats, store.achievements);
+  if (!fresh.length) return;
+  save(store);
+  updateBadgeCount();
+  fresh.forEach((b, i) => setTimeout(() => toastBadge(b), i * 1400));
+}
+
+function recordVisit() {
+  if (!flight || !world) return;
+  let changed = false;
+  for (const ap of world.map.airports) {
+    if (Math.hypot(flight.pos.x - ap.x, flight.pos.z - ap.z) < 2600) {
+      const key = `${world.map.id}:${ap.name}`;
+      if (!store.stats.airports.includes(key)) {
+        store.stats.airports.push(key);
+        changed = true;
+      }
+    }
+  }
+  if (changed) { save(store); awardAchievements(); }
+}
+
 
 /* ---------- 地图选择 ---------- */
 function renderMapList() {
@@ -298,8 +384,10 @@ async function selectMap(id) {
 /* ---------- 切换天气 ---------- */
 function selectWeather(id) {
   store.weather = id;
+  if (!store.stats.weathers.includes(id)) store.stats.weathers.push(id);
   save(store);
   renderWeatherList();
+  awardAchievements();
   world?.setWeather(id);
   const w = WEATHER_PRESETS[id];
   voice.say(`天气变成${w.name}啦`, { force: true });
@@ -339,7 +427,16 @@ function startMission() {
 
   voice.unlock();
   voice.stop();
+  show('pause-modal', false);
+  pauseReason = null;
   world.clearMarkers();
+  // 成就统计：起飞次数、机型、天气、夜航
+  store.stats.flights += 1;
+  if (!store.stats.planes.includes(store.plane)) store.stats.planes.push(store.plane);
+  if (!store.stats.weathers.includes(store.weather)) store.stats.weathers.push(store.weather);
+  if (store.hour >= 19 || store.hour < 6) store.stats.nightFlights += 1;
+  save(store);
+  awardAchievements();
 
   el('hud-plane').textContent = planeConfig.name;
   // 起点：跑道起飞端，机头朝跑道方向
@@ -446,6 +543,7 @@ function startMission() {
   show('loading', true);
   createAircraft(planeConfig).then((ac) => {
     aircraft = ac;
+    applyLivery(ac, store.livery);
     scene.add(ac.root);
     ac.root.position.copy(flight.pos);
     ac.root.rotation.order = 'YXZ';
@@ -658,11 +756,16 @@ function onLanded(result) {
   ms.phase = 'rollout';
   ms.touchdownTime = flightElapsed;
   ms.touchdownVS = result.impactVS ?? 0;
+  store.stats.landings += 1;
+  if (!result.hard) store.stats.safeLandings += 1;
   const vs = ms.touchdownVS;
   let stars = 3;
   if (result.hard) stars = 1;
   else if (vs < -3.5) stars = 2;
   ms.earnedStars = stars;
+  if (stars === 3) store.stats.perfect += 1;
+  save(store);
+  awardAchievements();
   const detail = result.hard
     ? '落地有点颠，多练一次就会更稳啦！'
     : stars === 3 ? '完美的平稳接地，你真是厉害的小机长！'
@@ -675,6 +778,8 @@ function onLanded(result) {
 function triggerCrash() {
   if (crashed) return;
   crashed = true;
+  store.stats.crashes += 1;
+  save(store);
   const span = flight?.config?.wingspan || 36;
   explosion.trigger(flight.pos, span / 36);
   if (aircraft) aircraft.root.visible = false;
@@ -723,6 +828,8 @@ function backToMenu() {
   voice.stop();
   show('crash-modal', false);
   show('crash-flash', false);
+  show('pause-modal', false);
+  pauseReason = null;
   show('hud', false);
   show('result', false);
   show('menu', true);
@@ -839,6 +946,53 @@ el('minimap-toggle').onclick = () => {
   refreshEnvChips();
 };
 
+/* ---------- 暂停菜单与成就墙 ---------- */
+function pauseGame(reason = 'manual') {
+  if (phase !== 'flying' || crashed) return;
+  phase = 'paused';
+  pauseReason = reason;
+  voice.stop();
+  if (reason === 'manual') {
+    const ap = world.map.airports[0];
+    el('pause-info').textContent =
+      `${world.map.name} · ${WEATHER_PRESETS[store.weather]?.name || ''} · ${hourLabel(store.hour)} · 海拔 ${Math.round(flight.pos.y)} m · 速度 ${Math.round(flight.speed * 3.6)} km/h`;
+    show('pause-modal', true);
+  }
+}
+
+function resumeGame() {
+  if (phase !== 'paused') return;
+  phase = 'flying';
+  pauseReason = null;
+  lastTime = performance.now();
+  accumulator = 0;
+  show('pause-modal', false);
+  show('rest-modal', false);
+}
+
+el('pause-btn').onclick = () => pauseGame('manual');
+el('pause-resume').onclick = () => resumeGame();
+el('pause-restart').onclick = () => {
+  show('pause-modal', false);
+  phase = 'flying';
+  pauseReason = null;
+  startMission();
+};
+el('pause-home').onclick = () => {
+  show('pause-modal', false);
+  phase = 'flying';
+  pauseReason = null;
+  backToMenu();
+};
+el('badge-btn').onclick = () => { renderBadgeWall(); show('badge-modal', true); };
+el('badge-close').onclick = () => show('badge-modal', false);
+window.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (!el('badge-modal').classList.contains('hidden')) { show('badge-modal', false); return; }
+  if (phase === 'flying') pauseGame('manual');
+  else if (phase === 'paused') resumeGame();
+});
+
 /* ---------- 滑动屏幕旋转视角 ----------
  * 飞行中在画面空白处滑动 = 转动观察视角（绕飞机环视 / 座舱转头 / 塔台扫视），
  * 双指捏合 = 拉近拉远，双击 = 视角复位。
@@ -901,7 +1055,7 @@ el('home-btn').onclick = backToMenu;
 el('start-btn').onclick = startMission;
 el('retry-btn').onclick = startMission;
 el('next-btn').onclick = backToMenu;
-el('rest-ok').onclick = () => { show('rest-modal', false); flightElapsed = 0; };
+el('rest-ok').onclick = () => { flightElapsed = 0; resumeGame(); };
 el('crash-retry').onclick = () => { show('crash-modal', false); startMission(); };
 el('crash-home').onclick = backToMenu;
 
@@ -970,7 +1124,7 @@ function tick(now) {
   if (phase === 'flying' && flight) {
     flightElapsed += dt;
     if (store.restMinutes > 0 && flightElapsed > store.restMinutes * 60) {
-      phase = 'paused';
+      pauseGame('rest');
       voice.say('小飞机飞了好久啦，休息一下眼睛吧', { force: true });
       show('rest-modal', true);
     }
@@ -985,6 +1139,14 @@ function tick(now) {
       accumulator -= step;
     }
     if (!crashed) {
+      if (!flight.onGround) {
+        store.stats.distanceKm += flight.speed * dt / 1000;
+        if (flight.pos.y > store.stats.maxAlt) store.stats.maxAlt = flight.pos.y;
+      }
+      if (Math.floor(flightElapsed * 2) !== Math.floor((flightElapsed - dt) * 2)) {
+        recordVisit();
+        awardAchievements();
+      }
       updateMission(dt);
       if (aircraft) {
         aircraft.root.position.copy(flight.pos);
@@ -1000,6 +1162,8 @@ function tick(now) {
       minimapTick = (minimapTick + 1) % 3;
       if (minimapTick === 0) minimap.draw(flight, missionState?.rings || []);
     }
+  } else if (phase === 'paused' && flight) {
+    // 暂停：冻结物理、计时、天气粒子与相机，只保留画面渲染
   } else if (aircraft) {
     updateCamera(dt);
     world.update(dt, aircraft.root.position);
@@ -1050,6 +1214,7 @@ async function init() {
   await nextFrame();
   hangar.active = true;
   hangar.resize();
+  hangar.setLivery(store.livery);
   await hangar.showModel(p.model, p);
   setLoading(100, '准备就绪，欢迎小机长！');
   await nextFrame();

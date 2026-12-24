@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyLiveryToRoot } from './aircraft.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 
@@ -275,10 +276,24 @@ export class Hangar {
       const raw = await loadGLB(url);
       // 归一化到真实米制：按翼展缩放，机头朝 -Z，底面贴转台
       const normalized = this.normalizeForHangar(raw, planeConfig);
-      this.setPlane(planeConfig, normalized);
+      if (this.livery) {
+        // setPlane 内部会设置 this.planeHolder
+        const prev = this.livery;
+        this.livery = null;
+        this.setPlane(planeConfig, normalized);
+        this.setLivery(prev);
+      } else {
+        this.setPlane(planeConfig, normalized);
+      }
     } catch (e) {
       console.error('机库预览加载失败', e);
     }
+  }
+
+  /** 机库预览换涂装 */
+  setLivery(id) {
+    this.livery = id;
+    if (this.planeHolder) applyLiveryToRoot(this.planeHolder, id);
   }
 
   /** 把任意来源的模型归一化成一致的展示姿态 */
