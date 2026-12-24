@@ -30,6 +30,7 @@ html, body {
   font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   user-select: none; -webkit-user-select: none;
   overscroll-behavior: none;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;
 }
 /* 只在 3D 画布上禁用浏览器手势；根元素若设 touch-action:none，
    iOS/iPadOS Safari 会连菜单的原生滚动一起吞掉 */
@@ -90,8 +91,12 @@ button { cursor: pointer; border: none; outline: none; }
   overflow-y: auto; -webkit-overflow-scrolling: touch;
   touch-action: pan-y; overscroll-behavior: contain;
 }
+/* 主界面按 1220px 设计稿排版，再按视口宽度等比例缩放（--menu-scale 由 JS 计算），
+   平板 / 手机横屏不会再出现卡片换行挤压或重叠 */
 .menu-panel {
-  width: min(980px, 100%); margin: auto 0;
+  width: 1220px; max-width: none; margin: auto 0;
+  zoom: var(--menu-scale, 1);
+  flex: 0 0 auto;
   touch-action: pan-y;
   background: var(--panel-strong);
   border: 1px solid var(--line);
@@ -132,12 +137,17 @@ button { cursor: pointer; border: none; outline: none; }
 .pick-card .tag { font-family: var(--mono); font-size: 10px; color: var(--cyan); display: inline-block; margin-top: 8px; background: var(--cyan-soft); border: 1px solid var(--line); border-radius: 4px; padding: 2px 7px; letter-spacing: 0.5px; }
 .mode-row { display: flex; gap: 8px; flex-wrap: wrap; }
 
-/* 机库 360° 全景预览 */
-.menu-hangar { display: flex; gap: 18px; align-items: stretch; }
-.hangar-side { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; }
+/* 机库 360° 全景预览：左侧展示区占主轴，右侧机型列表固定宽度内部滚动 */
+.menu-hangar { display: flex; gap: 22px; align-items: stretch; height: 512px; }
+.hangar-side {
+  flex: 0 0 356px; max-width: 356px; min-width: 0; min-height: 0; height: 100%;
+  display: flex; flex-direction: column;
+}
+.hangar-side h2 { flex: 0 0 auto; }
+.hangar-side .livery-row { flex: 0 0 auto; }
 .hangar-stage {
-  position: relative; flex: 0 0 auto;
-  width: min(430px, 40%); min-height: 340px;
+  position: relative; flex: 1 1 0;
+  width: auto; min-width: 0; height: 100%;
   border-radius: 14px; overflow: hidden;
   border: 1px solid var(--line);
   background: radial-gradient(ellipse at 50% 30%, #0d2233 0%, #050c14 70%);
@@ -167,12 +177,15 @@ button { cursor: pointer; border: none; outline: none; }
   font-family: var(--mono); font-size: 13.5px; color: var(--cyan);
   font-variant-numeric: tabular-nums; text-shadow: 0 0 10px rgba(56, 214, 255, 0.3);
 }
-/* 机型列表：13 架需可滚动，滚动条样式显性化方便孩子找到更多机型 */
+/* 机型列表：固定高度内滚动，底部渐隐提示还有更多机型 */
 .plane-grid {
-  flex-wrap: wrap; overflow-y: auto; max-height: 380px;
-  align-content: flex-start; padding-right: 6px;
+  flex: 1 1 auto; min-height: 0; max-height: none; overflow-y: auto;
+  flex-wrap: wrap;
+  align-content: flex-start; padding-right: 8px; padding-bottom: 88px;
   scrollbar-width: thin; scrollbar-color: rgba(56, 214, 255, 0.45) transparent;
   -webkit-overflow-scrolling: touch;
+  -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 72px), transparent calc(100% - 20px));
+  mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 72px), transparent calc(100% - 20px));
 }
 .plane-grid::-webkit-scrollbar { width: 6px; }
 .plane-grid::-webkit-scrollbar-track { background: rgba(255, 255, 255, 0.05); border-radius: 3px; }
@@ -192,12 +205,6 @@ button { cursor: pointer; border: none; outline: none; }
 }
 @keyframes stallPulse { from { opacity: 0.55; } to { opacity: 1; } }
 .inst-vsi .inst-val { color: var(--green, #6ef0a8); }
-
-@media (max-width: 900px) {
-  .menu-hangar { flex-direction: column; }
-  .hangar-stage { width: 100%; min-height: 260px; }
-  .plane-grid { max-height: none; }
-}
 .mode-btn {
   padding: 10px 16px; min-height: 44px; border-radius: 8px;
   background: var(--panel-soft); color: var(--text);
@@ -890,10 +897,7 @@ button { cursor: pointer; border: none; outline: none; }
   .badge-grid { grid-template-columns: 1fr; }
 }
 
-/* 触屏设备统一由 .menu 单层滚动，避免机型列表内层滚动吞掉页面滑动 */
-@media (pointer: coarse) {
-  .plane-grid { max-height: none; overflow-y: visible; }
-}
+/* 触屏下同样保留机型列表内部滚动，外层 .menu 仍可上下滑动 */
 
 /* ---------- 手机竖屏：提示旋转横屏，暂停一切渲染 ---------- */
 .rotate-overlay {

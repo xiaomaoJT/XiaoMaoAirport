@@ -193,8 +193,8 @@ export class Hangar {
 
     c.addEventListener('wheel', (e) => {
       e.preventDefault();
-      const minD = this.discR * 1.45, maxD = this.discR * 5.5;
-      this.dist = Math.max(minD, Math.min(maxD, this.dist + e.deltaY * 0.06));
+      const z = (this.zoom || 1) * (1 + e.deltaY * 0.0012);
+      this.zoom = Math.max(0.55, Math.min(2.2, z));
     }, { passive: false });
 
     // 双指缩放
@@ -212,8 +212,8 @@ export class Hangar {
         const [a, b] = [...touches.values()];
         const d = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
         if (this.pinchStart) {
-          const minD = this.discR * 1.45, maxD = this.discR * 5.5;
-          this.dist = Math.max(minD, Math.min(maxD, this.dist * (this.pinchStart / Math.max(1, d))));
+          const z = (this.zoom || 1) * (this.pinchStart / Math.max(1, d));
+          this.zoom = Math.max(0.55, Math.min(2.2, z));
         }
         this.pinchStart = d;
       }
@@ -237,6 +237,14 @@ export class Hangar {
   /** 返回机库时重建上下文（模型与场景对象保留） */
   resume() {
     if (this.renderer) return;
+    // forceContextLoss 之后的画布无法再取回 WebGL 上下文，换一块全新画布再绑定事件
+    const old = this.canvas;
+    if (old && old.parentNode) {
+      const fresh = old.cloneNode(false);
+      old.parentNode.replaceChild(fresh, old);
+      this.canvas = fresh;
+      this.bind();
+    }
     this.renderer = new THREE.WebGLRenderer({
       canvas: this.canvas, antialias: true, alpha: true, powerPreference: 'high-performance'
     });
@@ -258,6 +266,8 @@ export class Hangar {
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();
+    // 展示区尺寸变化后重新取景，避免放大/窗口变化时裁切机头机尾
+    if (this.fit) this.framePlane();
   }
 
   /**
@@ -288,16 +298,90 @@ export class Hangar {
       this.key.shadow.camera.top = this.discR + 3;
       this.key.shadow.camera.bottom = -(this.discR + 3);
       this.key.shadow.camera.updateProjectionMatrix();
-      const aspect = Math.max(0.55, this.camera.aspect || 0.75);
-      this.baseDist = Math.max(22, footprint * 1.85 / aspect);
-      this.targetY = s2.y * 0.45;
+
+      // 取景：采样真实外形顶点，逐帧按当前角度计算最小安全距离，保证任意角度整机不被裁切
+      const halfH = s2.y * 0.5;
+      // 视线中心略低于机身中心，给底部规格条让出位置
+      this.targetY = halfH * 0.86;
+      this.samples = this.collectSamples();
+      this.fit = { halfH, span: Math.max(s2.x, s2.z) };
     }
     this.theta = Math.PI * 0.5;
     this.phi = 0.22;
+    this.zoom = 1;
     this.discR = this.discR || this.baseDiscR;
-    this.dist = this.baseDist || 58;
+    this.baseDist = null;
+    this.framePlane();
     this.idleTime = 0;
     this.autoRotate = true;
+  }
+
+  /** 采样模型顶点（相对视线中心的局部坐标），用于精确计算取景距离 */
+  collectSamples() {
+    const pts = [];
+    const v = new THREE.Vector3();
+    const meshes = [];
+    this.planeHolder.traverse((o) => {
+      if (o.isMesh && o.geometry?.attributes?.position) meshes.push(o);
+    });
+    if (!meshes.length) return pts;
+    this.planeHolder.updateMatrixWorld(true);
+    const per = Math.max(80, Math.floor(1200 / meshes.length));
+    for (const m of meshes) {
+      const pos = m.geometry.attributes.position;
+      const stride = Math.max(1, Math.floor(pos.count / per));
+      for (let i = 0; i < pos.count; i += stride) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+        pts.push(v.x, v.y - this.targetY, v.z);
+      }
+    }
+    return pts;
+  }
+
+  /** 计算当前角度下让整机完整入画所需的最小相机距离 */
+  computeFitDist() {
+    const s = this.samples;
+    if (!s || !s.length) return 58;
+    const rect = this.canvas.getBoundingClientRect();
+    const cw = Math.max(1, rect.width || 1);
+    const ch = Math.max(1, rect.height || 1);
+    const aspect = cw / ch;
+    const vFov = THREE.MathUtils.degToRad(this.camera.fov);
+    // 底部规格条遮挡区域不计入有效视野
+    const specPad = Math.min(86, ch * 0.24);
+    const eff = Math.max(0.5, (ch - specPad) / ch);
+    const tanV = Math.tan(vFov / 2) * eff;
+    const tanH = Math.tan(vFov / 2) * aspect;
+    const k = 0.9; // 安全边距，避免贴边
+    const phi = this.phi || 0.22;
+    const theta = this.theta || 0;
+    const cp = Math.cos(phi), sp = Math.sin(phi);
+    const st = Math.sin(theta), ct = Math.cos(theta);
+    // 相机方向（由目标指向相机）
+    const dx = cp * st, dy = sp, dz = cp * ct;
+    // 相机右向量与上向量
+    const rx = ct, rz = -st;
+    const ux = -sp * st, uy = cp, uz = -sp * ct;
+    let req = 0;
+    const limH = tanH * k, limV = tanV * k;
+    for (let i = 0; i < s.length; i += 3) {
+      const px = s[i], py = s[i + 1], pz = s[i + 2];
+      const along = px * dx + py * dy + pz * dz;
+      const lat = Math.abs(px * rx + pz * rz);
+      const vert = Math.abs(px * ux + py * uy + pz * uz);
+      const dH = along + lat / limH;
+      const dV = along + vert / limV;
+      if (dH > req) req = dH;
+      if (dV > req) req = dV;
+    }
+    return Math.max(12, req);
+  }
+
+  /** 立即把相机距离对齐到当前取景（切换机型 / 尺寸变化时调用） */
+  framePlane() {
+    const d = this.computeFitDist();
+    this.baseDist = d;
+    this.dist = d * (this.zoom || 1);
   }
 
   /**
@@ -387,7 +471,11 @@ export class Hangar {
     }
     if (this.autoRotate) this.theta += dt * 0.32;
 
-    // 相机
+    // 相机：随旋转角度实时求最小安全距离并平滑跟随，任意角度都能完整看到整机
+    const target = this.computeFitDist();
+    if (!this.baseDist) this.baseDist = target;
+    else this.baseDist += (target - this.baseDist) * Math.min(1, dt * 7);
+    this.dist = this.baseDist * (this.zoom || 1);
     const r = this.dist;
     const x = Math.cos(this.phi) * Math.sin(this.theta) * r;
     const y = Math.sin(this.phi) * r + this.targetY;

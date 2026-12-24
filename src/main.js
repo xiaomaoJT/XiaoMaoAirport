@@ -1400,7 +1400,22 @@ function checkOrientation() {
   return p;
 }
 
+/** 主界面按 1220px 设计稿等比例缩放，适配平板与手机横屏，避免卡片挤压重叠 */
+function updateMenuScale() {
+  const vw = window.innerWidth;
+  const s = Math.min(1, Math.max(0.42, (vw - 16) / 1220));
+  document.documentElement.style.setProperty('--menu-scale', s.toFixed(4));
+}
+
+// 横竖屏切换后视口尺寸可能延迟更新，补两次重算保证缩放与机库取景正确
+window.addEventListener('orientationchange', () => {
+  const refresh = () => { updateMenuScale(); hangar.resize(); };
+  setTimeout(refresh, 60);
+  setTimeout(refresh, 320);
+});
+
 window.addEventListener('resize', () => {
+  updateMenuScale();
   checkOrientation();
   camera.aspect = window.innerWidth / window.innerHeight;
   camera.updateProjectionMatrix();
@@ -1601,6 +1616,7 @@ async function init() {
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
   }
+  updateMenuScale();
   const qKey = applyQualityTier(store.quality);
   adaptiveRes.max = QUALITY_PRESET.maxDpr;
   adaptiveRes.current = Math.min(window.devicePixelRatio || 1, adaptiveRes.max);
