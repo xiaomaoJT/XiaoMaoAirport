@@ -30,6 +30,7 @@ export class GroundMode {
     this.driven = null;
     this.driveOrig = null;
     this.vehicleCfg = null;
+    this.selfTarget = null;
     this.speed = 0;
     this.move = { dx: 0, dy: 0 };
     this.yaw = 0;      // 人物朝向（模型机头 -Z）
@@ -57,6 +58,7 @@ export class GroundMode {
     this.puffs = [];                                  // 尾烟
     this.tracers = [];                                // 弹道曳光
     this.vehicleMissiles = [];                        // 车载制导导弹
+    this.lastAim = null;                              // 炮塔最近一次瞄准结果（供 HUD 锁定提示）
     this._initFx();
     this.character = this.buildCharacter();
     this.character.visible = false;
@@ -157,6 +159,9 @@ export class GroundMode {
     this.move = { dx: 0, dy: 0 };
     this.driven = null;
     this.driveOrig = null;
+    this.vehicleCfg = null;
+    this.selfTarget = null;
+    this.lastAim = null;
     // 重置人物战斗状态
     this.hp = this.maxHp;
     this.invuln = 1.5;
@@ -223,6 +228,9 @@ export class GroundMode {
     this.move = { dx: 0, dy: 0 };
     this.driven = obj;
     this.vehicleCfg = obj.userData.vehicleConfig || null;
+    // 机坪车辆在自由世界目标池里也登记了静态目标，必须记录自身引用避免自锁
+    this.selfTarget = this.world.life?.entities?.find(e => e.holder === obj)?.ref || null;
+    this.lastAim = null;
     this.driveOrig = {
       parent: obj.parent,
       pos: obj.position.clone(),
@@ -252,6 +260,7 @@ export class GroundMode {
     this.prompt = '';
     this.canAct = false;
     this.nearest = null;
+    this.lastAim = null;
     this.airborne = false; this.vy = 0; this.jumpY = 0;
     this._clearCombatFx();
   }
@@ -420,11 +429,16 @@ export class GroundMode {
 
   /* ================= 车载武器：防空导弹车 / 双管机枪车 ================= */
 
-  /** 车载武器目标池：地面目标 + 空中敌机（防空车可打飞机） */
+  /** 当前驾驶的车辆在自由世界目标池里也有登记，必须排除，避免自锁/自伤 */
+  _isSelfTarget(t) {
+    return !!(this.driven && (t === this.driven || t === this.selfTarget));
+  }
+
+  /** 车载武器目标池：地面目标 + 空中敌机（防空车可打飞机），排除自身车辆 */
   _weaponTargetPool() {
     const out = [], seen = new Set();
     const add = (t) => {
-      if (!t || t.alive === false || seen.has(t.id)) return;
+      if (!t || t.alive === false || this._isSelfTarget(t) || seen.has(t.id)) return;
       seen.add(t.id);
       out.push(t);
     };
@@ -439,8 +453,8 @@ export class GroundMode {
     const turret = car?.userData?.turret;
     if (!car || !turret) return null;
     const origin = new THREE.Vector3();
-    car.getWorldPosition(origin);
-    origin.y += 5.8;
+    car.updateWorldMatrix(true, true);
+    turret.getWorldPosition(origin);
     const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
     let best = null, bestScore = Infinity;
     for (const t of this._weaponTargetPool()) {
@@ -452,7 +466,9 @@ export class GroundMode {
       const d = Math.hypot(dh, dy);
       if (d > maxRange || dh < 1) continue;
       const dot = (dx * fx + dz * fz) / dh;
-      const score = d * (1.45 - dot * 0.55) + Math.max(0, dy) * 0.15;
+      // 防空车优先截击空中敌机，避免被脚下近处地面物一直抢锁定
+      const isAir = t.faction === 'enemy' && t.kind === 'enemy-plane';
+      const score = d * (1.45 - dot * 0.55) + Math.max(0, dy) * 0.15 - (isAir ? 320 : 0);
       if (score < bestScore) { bestScore = score; best = t; }
     }
     let worldYaw = this.yaw, pitch = 0.12;
@@ -480,6 +496,7 @@ export class GroundMode {
     const range = cfg.range || (kind === 'missile' ? 950 : 420);
     const aim = this._aimVehicleTurret(range, true);
     if (!aim) return null;
+    this.lastAim = aim;
     this.cd.vehicleWeapon = cfg.weaponCd || (kind === 'missile' ? 1.15 : 0.18);
     const fx = -Math.sin(aim.worldYaw), fz = -Math.cos(aim.worldYaw);
 
@@ -496,7 +513,8 @@ export class GroundMode {
       spr.scale.setScalar(2.4); spr.position.z = 1.4; g.add(spr);
       g.position.copy(aim.muzzle);
       const dir = new THREE.Vector3(fx * Math.cos(aim.pitch), Math.sin(aim.pitch), fz * Math.cos(aim.pitch)).normalize();
-      g.lookAt(aim.muzzle.clone().add(dir));
+      // 导弹模型机头朝 -Z，lookAt 让 +Z 指向速度反方向，机头才朝飞行方向
+      g.lookAt(aim.muzzle.clone().sub(dir));
       this.scene.add(g);
       this.vehicleMissiles.push({
         mesh: g, sprite: spr, pos: aim.muzzle.clone(), vel: dir.multiplyScalar(135),
@@ -557,7 +575,7 @@ export class GroundMode {
       }
       m.pos.addScaledVector(m.vel, dt);
       m.mesh.position.copy(m.pos);
-      m.mesh.lookAt(m.pos.clone().add(m.vel));
+      m.mesh.lookAt(m.pos.clone().sub(m.vel));
       if (m.trail > 0.06) { m.trail = 0; this._spawnPuff(m.pos); }
       const ground = gh(m.pos.x, m.pos.z);
       let hitTarget = null;
@@ -634,7 +652,7 @@ export class GroundMode {
   _targetPool() {
     const out = [], seen = new Set();
     const add = (t) => {
-      if (!t || t.alive === false || seen.has(t.id)) return;
+      if (!t || t.alive === false || this._isSelfTarget(t) || seen.has(t.id)) return;
       seen.add(t.id);
       out.push(t);
     };
@@ -655,6 +673,7 @@ export class GroundMode {
       const tp = t.position;
       if (!tp) continue;
       const r = t.radius || 1;
+      if (this._isSelfTarget(t)) continue;
       // 大型飞机/地标按机身尺度放宽范围，避免站在机翼外投掷「打空」
       const reach = radius + (this._isAircraftTarget(t) || t.kind === 'landmark' ? r * 0.85 : r * 0.55);
       const dh = Math.hypot(tp.x - pos.x, tp.z - pos.z);
@@ -835,6 +854,20 @@ export class GroundMode {
     const radius = source === 'missile' ? 14 : 9.5;
     const hits = this._aoeTargets(pos, radius, 1, source, (t) =>
       (directTarget === t) ? (directDamage ?? (this._isAircraftTarget(t) ? 3 : 1)) : 1);
+    const hitIds = new Set(hits.map(h => h.target.id));
+    // 空中敌军（敌机）不在地面目标池内，车载导弹直击/近炸同样走统一三阶段扣血
+    if (source === 'missile') {
+      for (const t of this.world.enemy?.getTargets?.() || []) {
+        if (!t?.position || hitIds.has(t.id)) continue;
+        const d = new THREE.Vector3(t.position.x, t.position.y, t.position.z).distanceTo(pos);
+        if (d > radius + (t.radius || 2) + 4) continue;
+        const dmg = directTarget === t ? (directDamage ?? 3) : 1;
+        const res = applyTargetDamage(t, dmg, pos, source);
+        if (!res || res.skipped) continue;
+        hits.push({ name: t.name, target: t, destroyed: res.destroyed, stage: res.stage, hp: res.hp });
+        hitIds.add(t.id);
+      }
+    }
     for (const h of hits) this.onEvent?.(h.destroyed ? 'kill' : 'hit', { name: h.name, stage: h.stage, source });
     // 爆炸闪光 + 冲击环
     const group = new THREE.Group();
@@ -883,7 +916,7 @@ export class GroundMode {
       let direct = null;
       for (const t of this._targetPool()) {
         const tp = t.position;
-        if (!tp) continue;
+        if (!tp || this._isSelfTarget(t)) continue;
         const r = t.radius || 1;
         const dh = Math.hypot(tp.x - pr.pos.x, tp.z - pr.pos.z);
         const top = this._isAircraftTarget(t) ? 11 : 2.6;
@@ -999,6 +1032,8 @@ export class GroundMode {
   enterVehicle(obj) {
     this.driven = obj;
     this.vehicleCfg = obj.userData.vehicleConfig || null;
+    // 机坪车辆在自由世界目标池里也登记了静态目标，记录自身引用以便攻击时排除
+    this.selfTarget = this.world.life?.entities?.find(e => e.holder === obj)?.ref || null;
     this.mode = 'vehicle';
     this.speed = 0;
     this.driveOrig = {
@@ -1040,6 +1075,8 @@ export class GroundMode {
     this.driven = null;
     this.driveOrig = null;
     this.vehicleCfg = null;
+    this.selfTarget = null;
+    this.lastAim = null;
     this.mode = 'walk';
     this.speed = 0;
     this.updatePrompt();
@@ -1114,7 +1151,7 @@ export class GroundMode {
       p.y = gh(p.x, p.z) + 0.05;
       this.driven.rotation.y = this.yaw;
       // 防空车炮塔持续追踪射程内目标，开火前已对准方向
-      if (cfg.weapon) this._aimVehicleTurret(cfg.range || 600);
+      this.lastAim = cfg.weapon ? this._aimVehicleTurret(cfg.range || 600) : null;
       // 相机缓慢跟到车身后方，转弯时不会把车甩出画面
       this.camYaw = wrapPi(this.camYaw + wrapPi(this.yaw - this.camYaw) * Math.min(1, dt * 2.4));
       const dist = 13 + Math.abs(this.speed) * 0.22;

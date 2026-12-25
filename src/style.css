@@ -260,6 +260,10 @@ a, [role="button"] { touch-action: manipulation; }
 /* HUD */
 .hud { position: fixed; inset: 0; z-index: 10; pointer-events: none; }
 .hud button, .hud .cockpit { pointer-events: auto; }
+/* 所有 HUD 按钮禁用浏览器手势接管：保证左下摇杆/油门按住时，右上角按钮仍可同时点按 */
+.hud button, .ground-hud button, .chute-hud button {
+  touch-action: none; -webkit-tap-highlight-color: transparent;
+}
 .hud-top-left { position: absolute; top: calc(12px + var(--safe-t)); left: calc(12px + var(--safe-l)); display: flex; gap: 8px; align-items: center; }
 /* ATC 气泡独占第二行居中，避免与左右两组顶栏仪表抢同一行 */
 .hud-top-center { position: absolute; top: var(--hud-row2); left: 50%; transform: translateX(-50%); width: min(420px, 38vw); }
@@ -840,6 +844,7 @@ body.in-ground #ground-toggle { display: none; }
 .rev-btn.warn .sw-led { background: var(--red); box-shadow: 0 0 8px var(--red); }
 .rev-btn .sw-val { margin-left: auto; color: var(--muted); }
 .rev-btn.warn .sw-val { color: var(--red); }
+.rev-btn:disabled { opacity: 0.4; cursor: not-allowed; }
 .throttle.reverse .throttle-track { border-color: var(--red); background: rgba(255, 90, 90, 0.12); }
 .throttle.reverse .throttle-handle { border-color: var(--red); box-shadow: 0 0 10px rgba(255, 90, 90, 0.45); }
 
@@ -1166,14 +1171,47 @@ body.in-ground #ground-toggle { display: none; }
   border: 1px solid var(--line); background: var(--cyan-soft); color: var(--cyan);
 }
 .ground-action:disabled { opacity: 0.4; }
-.ground-weapon {
-  padding: 7px 14px; border-radius: 7px; font-size: 12px; font-weight: 700;
-  border: 1px solid rgba(255, 181, 77, 0.65); color: #fff3da;
-  background: linear-gradient(135deg, rgba(255, 138, 30, 0.85), rgba(226, 66, 40, 0.9));
-  box-shadow: 0 0 14px rgba(255, 138, 30, 0.35);
+.gyro-chip { border-color: rgba(59, 232, 160, 0.55); color: #7effc4; background: rgba(59, 232, 160, 0.12); }
+.gyro-chip.off { border-color: rgba(56, 214, 255, 0.4); color: var(--cyan); background: rgba(56, 214, 255, 0.1); }
+.control-mode-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+.control-mode-grid .pick-card { min-width: 0; padding: 9px 11px; }
+.control-mode-grid .pick-card .title { font-size: 13.5px; }
+.control-mode-grid .pick-card .sub { font-size: 10px; }
+.ctrl-mode.active { border-color: var(--cyan); background: var(--cyan-soft); box-shadow: 0 0 16px rgba(56, 214, 255, 0.18); }
+/* 车载武器面板：右侧纵向拇指列（锁定状态 → 开火 → 下车），与步行操作列同侧 */
+.vehicle-fire-pad {
+  position: absolute; right: calc(16px + var(--safe-r)); bottom: calc(22px + var(--safe-b));
+  display: flex; flex-direction: column; align-items: stretch; gap: 8px;
+  width: 126px; pointer-events: auto; z-index: 4;
 }
-.ground-weapon.cd { opacity: 0.5; filter: grayscale(0.4); }
+.vw-status {
+  padding: 5px 8px; border-radius: 8px; font-size: 10.5px; font-weight: 600;
+  color: #ffe3b8; background: rgba(10, 22, 34, 0.82); text-align: center;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  border: 1px solid rgba(255, 181, 77, 0.38); box-shadow: var(--shadow);
+}
+.vw-status.locked {
+  color: #fff; border-color: rgba(255, 97, 115, 0.85);
+  background: linear-gradient(135deg, rgba(190, 48, 38, 0.9), rgba(130, 26, 26, 0.9));
+}
+.ground-weapon {
+  position: relative; min-height: 86px; padding: 10px 8px; border-radius: 14px;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
+  border: 1.5px solid rgba(255, 214, 150, 0.85); color: #fff8ea;
+  background: linear-gradient(155deg, #ffb347, #f26a23 55%, #c8321c);
+  box-shadow: 0 10px 30px rgba(240, 90, 30, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.28);
+  touch-action: none; user-select: none; overflow: hidden;
+}
+.vw-ico { font-size: 28px; line-height: 1; filter: drop-shadow(0 2px 4px rgba(0, 0, 0, 0.35)); }
+.vw-label { font-size: 13px; font-weight: 800; letter-spacing: 0.4px; }
+.vw-hint { font-size: 9.5px; opacity: 0.84; }
+.vw-cd {
+  position: absolute; left: 0; bottom: 0; width: 0; height: 4px;
+  background: rgba(255, 255, 255, 0.8); transition: width 0.06s linear;
+}
+.ground-weapon.cd { filter: saturate(0.55) brightness(0.8); }
 .ground-weapon:active { transform: scale(0.96); }
+.vw-exit { min-width: 0; justify-content: center; font-size: 12.5px; }
 .ground-exit { background: rgba(255, 97, 115, 0.12); color: var(--red); border-color: rgba(255, 97, 115, 0.4); }
 /* 万向操纵杆：任意角度连续控制人物行走与车辆驾驶 */
 .ground-stick {
@@ -1485,7 +1523,10 @@ body[data-menu-tab]:not([data-menu-tab="planes"]) #livery-row { display: none; }
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
   pointer-events: none;
+  transition: opacity 0.16s ease, visibility 0.16s ease;
 }
+/* 左下「扩展操纵」展开时向上撑高，战况卡片让位淡出，杜绝重叠 */
+body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !important; transition: none; }
 .ep-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
 .ep-level { font-size: 11.5px; font-weight: 700; color: #ff9aa5; white-space: nowrap; }
 .ep-ratio-wrap { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
@@ -1674,10 +1715,17 @@ body[data-menu-tab]:not([data-menu-tab="planes"]) #livery-row { display: none; }
   .threat-bar { font-size: 10.5px; padding: 4px 10px; }
   .ground-banner { gap: 6px; padding: 5px 8px; }
   .ground-banner .ground-prompt { display: none; }
-  #ground-mode-label, .ground-action, .ground-exit, .ground-weapon { font-size: 10.5px; padding: 4px 7px; }
+  #ground-mode-label, .ground-action, .ground-exit { font-size: 10.5px; padding: 4px 7px; }
   .ground-vitals { top: calc(52px + var(--safe-t)); padding: 3px 9px; font-size: 10px; }
   .gv-bar { width: 76px; height: 6px; }
   .ground-actions { flex-direction: row; flex-wrap: wrap-reverse; justify-content: flex-end; gap: 5px; max-width: 44vw; bottom: calc(12px + var(--safe-b)); }
+  .vehicle-fire-pad { right: calc(12px + var(--safe-r)); bottom: calc(10px + var(--safe-b)); gap: 4px; width: 108px; }
+  .vw-status { font-size: 9px; padding: 3px 6px; }
+  .ground-weapon { min-height: 60px; padding: 5px 4px; border-radius: 10px; }
+  .vw-ico { font-size: 20px; }
+  .vw-label { font-size: 10.5px; }
+  .vw-hint { font-size: 8px; }
+  .vw-exit { min-height: 34px; padding: 4px 6px; font-size: 10.5px; }
   .g-act { min-width: 0; min-height: 40px; padding: 6px 10px; font-size: 11.5px; gap: 5px; }
   .g-act-ico { font-size: 15px; }
   .ground-hud .threat-bar { top: calc(78px + var(--safe-t)); }

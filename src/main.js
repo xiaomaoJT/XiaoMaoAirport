@@ -18,6 +18,7 @@ import { MissileSystem, LOCK_RANGE, LOCK_COS, GUN_RANGE, GUN_COS } from './missi
 import { NavController, listRunways, getRunwayInfo } from './nav.js';
 import { GroundMode } from './ground.js';
 import { ParachuteMode } from './parachute.js';
+import { GyroController } from './gyro.js';
 import { QUALITY_PRESET, QUALITY_TIERS, applyQualityTier, IS_PHONE } from './device.js';
 import { applyTargetDamage } from './damage.js';
 import { createFlightLog, sampleFlight, markEvent, logSummary, exportLogCSV, exportReportPNG, downloadText } from './flightlog.js';
@@ -75,6 +76,7 @@ const store = Object.assign({
   livery: 'factory',      // 当前涂装
   startMode: 'plane',     // 'plane' | 'vehicle'：首页直接选汽车时从驾驶座开局
   vehicle: VEHICLES[0].id,
+  controlMode: 'stick',   // 'stick' | 'gyro'：地面驾驶操控方式
   enemyEnabled: false,    // 敌军演习开关：开启后有敌机/敌兵进攻，并配僚机护航
   enemyLevel: 'normal',   // 敌军难度：easy / normal / hard
   achievements: [],       // 已解锁成就
@@ -124,6 +126,30 @@ let lastHitFlashAt = 0;
 let selectedRunway = { airport: 'xm', index: 0 };
 
 const el = (id) => document.getElementById(id);
+const gyro = new GyroController();
+let manualMoveUntil = 0; // 手动摇杆/键盘优先，避免陀螺仪与手指抢控制权
+
+/**
+ * 多点触控安全的按钮绑定：用 pointerdown 直接响应，避免 iOS Safari 在另一指按住摇杆时
+ * 抑制第二指的 click；同时保留键盘/辅助技术的 click 通路并防重复触发。
+ */
+function bindTap(id, fn) {
+  const b = el(id);
+  if (!b) return;
+  let lastPointerAt = 0;
+  b.onclick = null;
+  b.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    lastPointerAt = performance.now();
+    voice.unlock();
+    fn(e);
+  });
+  b.addEventListener('click', (e) => {
+    if (performance.now() - lastPointerAt < 450) { e.preventDefault(); return; }
+    fn(e);
+  });
+}
+
 const show = (id, visible) => {
   const node = el(id);
   if (id === 'loading') {
@@ -334,6 +360,7 @@ function renderMenu() {
   showAdvancedHUD(store.advHud);
   updateBadgeCount();
   updateLaunchSummary();
+  refreshControlModeUI();
 }
 
 /** 起飞栏显示当前飞行配置摘要，避免进入游戏前还要逐个 Tab 核对 */
@@ -957,6 +984,9 @@ function startMission(spawn = null, planeId = null) {
   show('menu', false);
   show('result', false);
   show('hud', true);
+  // 地面探索/跳伞会隐藏底部操作面板，重新开局必须恢复，避免「进入游戏没有操作按钮」
+  show('cockpit', true);
+  document.body.classList.remove('in-ground', 'in-chute');
   hangar.active = false;
   hangar.suspend();
   // 相机直接放到对应机位，避免开局从远处飞入
@@ -1358,6 +1388,9 @@ function backToMenu() {
   show('pause-modal', false);
   pauseReason = null;
   show('hud', false);
+  show('cockpit', true);
+  setAuxOpen(false, false);
+  document.body.classList.remove('in-ground', 'in-chute');
   show('result', false);
   show('menu', true);
   updateMenuScale();
@@ -1599,23 +1632,23 @@ function hourLabel(h) {
   return '夜晚';
 }
 
-el('view-cycle').onclick = () => {
+bindTap('view-cycle', () => {
   sfx.cue('ui');
   const i = CAMERA_VIEWS.findIndex(x => x.id === store.view);
   const next = CAMERA_VIEWS[(i + 1) % CAMERA_VIEWS.length];
   selectView(next.id);
-};
-el('view-reset').onclick = () => camDir.resetLook();
-el('weather-cycle').onclick = () => {
+});
+bindTap('view-reset', () => camDir.resetLook());
+bindTap('weather-cycle', () => {
   const i = WEATHER_ORDER.indexOf(store.weather);
   selectWeather(WEATHER_ORDER[(i + 1) % WEATHER_ORDER.length]);
-};
-el('hour-cycle').onclick = () => {
+});
+bindTap('hour-cycle', () => {
   sfx.cue('ui');
   const i = HOUR_ORDER.indexOf(store.hour);
   selectHour(HOUR_ORDER[(i + 1) % HOUR_ORDER.length]);
-};
-el('minimap-toggle').onclick = () => {
+});
+bindTap('minimap-toggle', () => {
   sfx.cue('ui');
   if (!minimap) return;
   minimap.toggleZoom();
@@ -1623,7 +1656,7 @@ el('minimap-toggle').onclick = () => {
   panel.classList.toggle('hidden');
   refreshEnvChips();
   keepEnvDrawerOpen();
-};
+});
 
 /* ---------- 不常用工具自动收纳：点击展开，闲置后自动收起 ---------- */
 let envDrawerTimer = null;
@@ -1646,10 +1679,12 @@ function setAuxOpen(open, autoClose = true) {
   host?.classList.toggle('expanded', open);
   btn?.classList.toggle('active', open);
   btn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+  // 拓展面板展开会向上撑高左下栏，战况卡片暂让位淡出，避免两者重叠
+  document.body.classList.toggle('aux-open', open);
   clearTimeout(auxDrawerTimer);
   if (open && autoClose) auxDrawerTimer = setTimeout(() => setAuxOpen(false, false), 7000);
 }
-el('env-more')?.addEventListener('click', () => {
+bindTap('env-more', () => {
   const host = el('hud-env');
   if (host?.classList.contains('expanded')) closeEnvDrawer();
   else {
@@ -1660,7 +1695,7 @@ el('env-more')?.addEventListener('click', () => {
   }
 });
 el('hud-env')?.addEventListener('pointerdown', keepEnvDrawerOpen, true);
-el('aux-toggle')?.addEventListener('click', () => {
+bindTap('aux-toggle', () => {
   setAuxOpen(!el('aux-panel')?.classList.contains('expanded'));
 });
 el('aux-panel')?.addEventListener('pointerdown', () => {
@@ -1695,7 +1730,7 @@ function resumeGame() {
   if (!crashed) sfx.start();
 }
 
-el('pause-btn').onclick = () => pauseGame('manual');
+bindTap('pause-btn', () => pauseGame('manual'));
 el('pause-resume').onclick = () => resumeGame();
 el('pause-restart').onclick = () => {
   show('pause-modal', false);
@@ -1772,13 +1807,13 @@ window.addEventListener('keydown', (e) => {
   cv.addEventListener('lostpointercapture', endPointer);
 }
 
-el('mute-btn').onclick = () => {
+bindTap('mute-btn', () => {
   voice.muted = !voice.muted;
   el('mute-btn').style.opacity = voice.muted ? '0.5' : '1';
   if (voice.muted) voice.stop();
   sfx.setMuted(voice.muted);
-};
-el('home-btn').onclick = backToMenu;
+});
+bindTap('home-btn', backToMenu);
 el('start-btn').onclick = () => startMission();
 el('retry-btn').onclick = () => startMission();
 el('next-btn').onclick = backToMenu;
@@ -1802,7 +1837,7 @@ el('replay-speed').onclick = () => {
   replay.speed = replay.speed === 1 ? 2 : replay.speed === 2 ? 4 : 1;
   el('replay-speed').textContent = `${replay.speed}×`;
 };
-el('adv-toggle').onclick = () => showAdvancedHUD(!store.advHud);
+bindTap('adv-toggle', () => showAdvancedHUD(!store.advHud));
 el('ap-master').onclick = () => toggleAP('master');
 el('ap-hdg').onclick = () => toggleAP('hdg');
 el('ap-alt').onclick = () => toggleAP('alt');
@@ -1890,7 +1925,7 @@ function updateBoostMissileHUD() {
   }
   const m = el('btn-missile'), mv = el('missile-val'), gun = el('btn-gun');
   if (missiles && m) {
-    const isFighter = flight?.config?.role === 'fighter';
+    const isFighter = flight?.config?.role === 'fighter' && phase === 'flying' && !flight?.ejected;
     m.classList.toggle('hidden', !isFighter);
     gun?.classList.toggle('hidden', !isFighter);
     const tc = el('target-count');
@@ -2230,7 +2265,7 @@ function updateEnemyHUD() {
   // 干扰弹按钮状态（随冷却实时刷新）
   const fb = el('btn-flare');
   if (fb) {
-    const show = phase === 'flying' && !!flight && !ground?.active;
+    const show = phase === 'flying' && !!flight && !ground?.active && !crashed && !chute && !flight.ejected;
     fb.classList.toggle('hidden', !show);
     if (show) {
       el('flare-val').textContent = st.flareCooldown > 0 ? 'CD' : '∞';
@@ -2437,13 +2472,13 @@ el('nav-flatland').onclick = () => {
   if (spot) runQuickLand(spot);
 };
 
-el('nav-toggle').onclick = () => {
+bindTap('nav-toggle', () => {
   if (phase !== 'flying' || ground?.active) return;
   populateNavSelectors();
   show('nav-modal', true);
-};
-el('nav-close').onclick = () => show('nav-modal', false);
-el('nav-cancel').onclick = () => runNavAction('off');
+});
+bindTap('nav-close', () => show('nav-modal', false));
+bindTap('nav-cancel', () => runNavAction('off'));
 el('nav-cruise').onclick = () => { runNavAction('cruise'); show('nav-modal', false); };
 el('nav-land').onclick = () => { runNavAction('land'); show('nav-modal', false); };
 el('nav-turn').onclick = () => { runNavAction('turn'); show('nav-modal', false); };
@@ -2588,8 +2623,8 @@ function toggleGroundMode() {
   sfx.silence();
   voice.say('小机长下飞机啦，去看看停机坪吧', { force: true });
 }
-el('ground-toggle').onclick = toggleGroundMode;
-el('ground-exit').onclick = () => toggleGroundMode();
+bindTap('ground-toggle', toggleGroundMode);
+bindTap('ground-exit', () => toggleGroundMode());
 
 /* ---------- 飞行中途跳伞：伞降操控 + 无人飞机自动降落 ---------- */
 function startParachute() {
@@ -2685,16 +2720,44 @@ el('btn-parachute').addEventListener('pointerdown', (e) => {
   if (phase !== 'flying' || !flight || crashed || chute) return;
   show('eject-modal', true);
 });
-el('eject-cancel').onclick = () => show('eject-modal', false);
-el('eject-confirm').onclick = () => startParachute();
-el('btn-canopy').onclick = () => { if (chute) chute.toggleCanopy(); };
-el('chute-home').onclick = () => backToMenu();
-el('ground-action').onclick = () => {
+/** 全 HUD 按钮状态自洽：按阶段 / 离地 / 跳伞统一显示与禁用，杜绝「点了没反应」 */
+function updateHudButtons() {
+  const flying = phase === 'flying' && !!flight && !crashed && !chute;
+  const onGround = flying && !!flight.onGround;
+  const agl = flight ? flight.pos.y - world.groundHeight(flight.pos.x, flight.pos.z) : 0;
+  const show = (id, visible) => el(id)?.classList.toggle('hidden', !visible);
+
+  // 环境快捷条：暂停 / 视角 / 进阶仪表 / 导航只在飞行驾驶阶段有意义
+  show('pause-btn', flying);
+  show('view-cycle', flying);
+  show('view-reset', flying);
+  show('adv-toggle', flying);
+  show('nav-toggle', flying);
+  // 下飞机仅地面可用；跳伞仅离地且达到安全高度才出现
+  show('ground-toggle', flying && onGround && !flight.ejected);
+  show('btn-parachute', flying && !onGround && !flight.ejected && agl >= 45);
+
+  // 驾驶舱：一键降落仅空中可用，反推仅地面可用
+  show('quick-land', flying && !onGround && !flight.ejected);
+  const rev = el('btn-rev');
+  if (rev) rev.disabled = !onGround;
+}
+bindTap('eject-cancel', () => show('eject-modal', false));
+bindTap('eject-confirm', () => startParachute());
+bindTap('btn-canopy', () => { if (chute) chute.toggleCanopy(); });
+bindTap('chute-home', () => backToMenu());
+bindTap('ground-action', () => {
   if (!ground?.active) return;
   const msg = ground.action();
   if (msg) { showAlert(msg, 1200); voice.subtitle(msg); }
   updateGroundHUD();
-};
+});
+bindTap('vw-exit', () => {
+  if (!ground?.active || ground.mode !== 'vehicle') return;
+  const msg = ground.action();
+  if (msg) { showAlert(msg, 1200); voice.subtitle(msg); }
+  updateGroundHUD();
+});
 /* 人物动作：跳跃 / 打击 / 开枪 / 燃烧瓶 / 手榴弹 */
 function groundAction(kind) {
   if (!ground?.active) return null;
@@ -2755,6 +2818,9 @@ function groundAction(kind) {
   }
 }
 // 桌面键盘快捷操作：飞行 F=干扰弹；地面 空格=跳 / Q=打击 / F=开枪 / G=手榴弹 / V=燃烧瓶
+// 驾驶防空车时 E / F / 空格开火，机枪车支持按住连发
+let vehicleFireHold = null;
+const stopVehicleFire = () => { if (vehicleFireHold) { clearInterval(vehicleFireHold); vehicleFireHold = null; } };
 window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const k = e.key.toLowerCase();
@@ -2762,6 +2828,13 @@ window.addEventListener('keydown', (e) => {
   if (phase === 'ground' && ground?.active && ground.mode === 'vehicle') {
     if (ground.vehicleCfg?.weapon && (k === 'e' || k === 'f' || k === ' ')) {
       e.preventDefault(); groundAction('vehicleWeapon');
+      if (ground.vehicleCfg.weapon === 'gun') {
+        stopVehicleFire();
+        vehicleFireHold = setInterval(() => {
+          if (phase !== 'ground' || ground?.mode !== 'vehicle') { stopVehicleFire(); return; }
+          groundAction('vehicleWeapon');
+        }, 200);
+      }
     }
   } else if (phase === 'ground' && ground?.active && ground.mode === 'walk') {
     if (k === ' ') { e.preventDefault(); groundAction('jump'); }
@@ -2771,6 +2844,10 @@ window.addEventListener('keydown', (e) => {
     else if (k === 'v' || k === 'b') groundAction('molotov');
   }
 });
+window.addEventListener('keyup', (e) => {
+  if (['e', 'f', ' '].includes(e.key.toLowerCase()) || e.code === 'Space') stopVehicleFire();
+});
+window.addEventListener('blur', stopVehicleFire);
 /* 万向操纵杆：按住拖动或 WASD / 方向键，任意角度连续控制人物行走与车辆行驶 */
 {
   const stick = el('ground-stick');
@@ -2779,6 +2856,7 @@ window.addEventListener('keydown', (e) => {
   const keys = new Set();
   const MOVE_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
   const setStick = (dx, dy) => {
+    if (Math.abs(dx) + Math.abs(dy) > 0.04) manualMoveUntil = performance.now() + 450;
     const maxR = stick.getBoundingClientRect().width * 0.34;
     knob.style.transform = `translate(${dx * maxR}px, ${-dy * maxR}px)`;
     ground?.setMove(dx, dy);
@@ -2859,19 +2937,71 @@ window.addEventListener('keydown', (e) => {
   };
   window.__groundKeyState = () => ({ keys: [...keys], move: ground?.move, knob: knob.style.transform });
 }
+/* ---------- 首页驾驶操控模式：万向杆 / 手机陀螺仪 ---------- */
+function refreshControlModeUI() {
+  const stick = el('ctrl-stick'), gbtn = el('ctrl-gyro'), status = el('ctrl-gyro-status');
+  const isGyro = store.controlMode === 'gyro' && gyro.active;
+  stick?.classList.toggle('active', !isGyro);
+  stick?.setAttribute('aria-pressed', String(!isGyro));
+  gbtn?.classList.toggle('active', isGyro);
+  gbtn?.setAttribute('aria-pressed', String(isGyro));
+  if (status) {
+    status.textContent = isGyro || gyro.status === 'denied' || gyro.status === 'unsupported'
+      ? gyro.message
+      : '选择「手机陀螺仪」会请求动作与方向权限；若设备不支持将自动保持万向杆。';
+  }
+  const toggle = el('gyro-toggle');
+  if (toggle) {
+    toggle.classList.toggle('hidden', !(phase === 'ground' && gyro.supported));
+    toggle.textContent = isGyro ? '📱 陀螺仪 · 切回万向杆' : '🕹 万向杆 · 开陀螺仪';
+    toggle.classList.toggle('off', !isGyro);
+  }
+}
+function setControlMode(mode) {
+  if (mode === 'gyro') {
+    // 必须在用户手势中同步调用 requestPermission()，故不在 Promise 之后再请求
+    const p = gyro.enable();
+    p.then((ok) => {
+      store.controlMode = ok ? 'gyro' : 'stick';
+      save(store);
+      if (ok && phase === 'ground') gyro.calibrate();
+      refreshControlModeUI();
+      showAlert(gyro.message, 2200);
+      voice.subtitle(gyro.message);
+    });
+  } else {
+    gyro.disable();
+    store.controlMode = 'stick';
+    save(store);
+    refreshControlModeUI();
+    showAlert('🕹 已切换为万向杆操控', 1400);
+  }
+}
+bindTap('ctrl-stick', () => setControlMode('stick'));
+bindTap('ctrl-gyro', () => setControlMode('gyro'));
+bindTap('gyro-toggle', () => setControlMode(gyro.active ? 'stick' : 'gyro'));
+
 function updateGroundHUD() {
   if (!ground?.active) return;
+  refreshControlModeUI();
   el('ground-mode-label').textContent = ground.mode === 'vehicle' ? '🚗 车辆驾驶' : '🚶 地面探索';
   el('ground-prompt').textContent = ground.prompt;
   const btn = el('ground-action');
   btn.disabled = !ground.canAct;
   btn.textContent = ground.mode === 'vehicle' ? '🚶 下车' : '上车 / 登机';
   const wbtn = el('btn-vehicle-weapon');
+  const wpad = el('vehicle-fire-pad');
   const wcfg = ground.mode === 'vehicle' ? ground.vehicleCfg : null;
+  const hasWeapon = !!wcfg?.weapon;
+  wpad?.classList.toggle('hidden', !hasWeapon);
   if (wbtn) {
-    wbtn.classList.toggle('hidden', !wcfg?.weapon);
-    if (wcfg?.weapon) {
-      wbtn.textContent = wcfg.weapon === 'missile' ? '🚀 发射导弹' : '🔫 机枪扫射';
+    wbtn.classList.toggle('hidden', !hasWeapon);
+    if (hasWeapon) {
+      const missile = wcfg.weapon === 'missile';
+      const ico = el('vw-ico'), label = el('vw-label'), hint = el('vw-hint');
+      if (ico) ico.textContent = missile ? '🚀' : '🔫';
+      if (label) label.textContent = missile ? '发射导弹' : '机枪扫射';
+      if (hint) hint.textContent = missile ? 'E / 点射' : 'E / 长按';
     }
   }
   // 人物体力条与动作按钮（步行时显示，乘车时隐藏）
@@ -2888,7 +3018,17 @@ function updateGroundHUD() {
     el('btn-shoot')?.classList.toggle('cd', st.cd.shoot > 0);
     el('btn-molotov')?.classList.toggle('cd', st.cd.molotov > 0);
     el('btn-grenade')?.classList.toggle('cd', st.cd.grenade > 0);
-    wbtn?.classList.toggle('cd', (st.cd.vehicleWeapon || 0) > 0);
+    const cd = st.cd.vehicleWeapon || 0;
+    const cdMax = wcfg?.weaponCd || (wcfg?.weapon === 'missile' ? 1.15 : 0.18);
+    wbtn?.classList.toggle('cd', cd > 0);
+    const cdBar = el('vw-cd');
+    if (cdBar) cdBar.style.width = hasWeapon && cd > 0 ? `${Math.round(cd / cdMax * 100)}%` : '0%';
+    const status = el('vw-status');
+    if (status && hasWeapon) {
+      const lock = ground.lastAim?.target;
+      status.textContent = lock ? `🎯 已锁定 ${lock.name}` : `${wcfg.weaponName || '武器'}待命 · 射程 ${wcfg.range || 600}m`;
+      status.classList.toggle('locked', !!lock);
+    }
   }
 }
 
@@ -3048,6 +3188,12 @@ function tick(now) {
   lastTime = now;
   document.body.classList.toggle('in-ground', phase === 'ground');
   document.body.classList.toggle('in-chute', phase === 'parachute');
+  // 陀螺仪驾驶：手指/键盘输入优先，无手动输入时由设备倾斜接管万向杆
+  if (gyro.active && performance.now() > manualMoveUntil && (phase === 'ground' || phase === 'parachute')) {
+    const gi = gyro.getInput();
+    ground?.setMove(gi.dx, gi.dy);
+    chute?.setSteer(gi.dx, gi.dy);
+  }
 
   if (phase === 'flying' && flight) {
     flightElapsed += dt;
@@ -3207,6 +3353,7 @@ function tick(now) {
     world.update(dt, camera.position);
   }
 
+  updateHudButtons();
   if (hangar.active) hangar.update(dt);
   // 爆炸粒子与相机震动
   const shake = explosion.update(dt);
@@ -3230,6 +3377,8 @@ const nextFrame = () => new Promise(r => {
 });
 
 async function init() {
+  // 陀螺仪存档恢复：Android/桌面可直接启用；iOS 需用户点击首页按钮授权
+  if (store.controlMode === 'gyro' && gyro.supported && !gyro.needsPermission) gyro.enable();
   // 资源离线缓存：首次加载后写入 Cache Storage，刷新页面无需重下模型与贴图
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
@@ -3465,6 +3614,32 @@ window.__trafficDebug = () => ({
   }))
 });
 // 调试：自由世界动态生命与统一目标池
+window.__gyroDebug = () => gyro.debugInfo();
+window.__gyroSim = (beta = 0, gamma = 0) => {
+  const e = new Event('deviceorientation');
+  Object.defineProperty(e, 'beta', { value: beta });
+  Object.defineProperty(e, 'gamma', { value: gamma });
+  window.dispatchEvent(e);
+  return gyro.debugInfo();
+};
+window.__previewTurretDebug = () => {
+  const root = hangar?.planeHolder;
+  if (!root) return null;
+  const box = new THREE.Box3().setFromObject(root);
+  let turret = null;
+  root.traverse(o => { if (o.userData?.turret) turret = o.userData.turret; });
+  const tb = turret ? new THREE.Box3().setFromObject(turret) : null;
+  return {
+    kind: hangar.previewKind,
+    rootBox: { min: box.min.toArray().map(v => +v.toFixed(2)), max: box.max.toArray().map(v => +v.toFixed(2)) },
+    turretBox: tb ? {
+      min: tb.min.toArray().map(v => +v.toFixed(2)),
+      max: tb.max.toArray().map(v => +v.toFixed(2)),
+      center: tb.getCenter(new THREE.Vector3()).toArray().map(v => +v.toFixed(2))
+    } : null,
+    turretInsideRoot: !!(tb && box.containsBox(tb))
+  };
+};
 window.__lifeDebug = () => ({
   counts: world?.life?.counts || {},
   total: world?.life?.entities?.length || 0,
@@ -3592,17 +3767,27 @@ window.__groundWeapon = () => {
   const r = groundAction('vehicleWeapon');
   return { fired: !!r, msg: r?.msg || null, sfx: r?.sfx || null, ...window.__groundDebug() };
 };
-window.__vehicleWeaponDebug = () => ({
-  mode: ground?.mode,
-  vehicleId: ground?.vehicleCfg?.id || null,
-  weapon: ground?.vehicleCfg?.weapon || null,
-  cd: ground?.cd?.vehicleWeapon || 0,
-  missiles: ground?.vehicleMissiles?.length || 0,
-  turretYaw: ground?.driven?.userData?.turret?.rotation.y || 0,
-  aim: ground?.driven ? ground._aimVehicleTurret(ground.vehicleCfg?.range || 600)?.target?.name || null : null,
-  hudVisible: !document.querySelector('#btn-vehicle-weapon')?.classList.contains('hidden'),
-  hudLabel: document.querySelector('#btn-vehicle-weapon')?.textContent || ''
-});
+window.__vehicleWeaponDebug = () => {
+  const btn = document.querySelector('#btn-vehicle-weapon');
+  const pad = document.querySelector('#vehicle-fire-pad');
+  const rect = btn?.getBoundingClientRect();
+  const m = ground?.vehicleMissiles?.[0];
+  return {
+    mode: ground?.mode,
+    vehicleId: ground?.vehicleCfg?.id || null,
+    weapon: ground?.vehicleCfg?.weapon || null,
+    cd: ground?.cd?.vehicleWeapon || 0,
+    missiles: ground?.vehicleMissiles?.length || 0,
+    missileHeading: m ? { vel: m.vel.toArray().map(v => +v.toFixed(1)), nose: m.mesh.getWorldDirection(new THREE.Vector3()).negate().toArray().map(v => +v.toFixed(1)) } : null,
+    turretYaw: ground?.driven?.userData?.turret?.rotation.y || 0,
+    aim: ground?.lastAim?.target?.name || null,
+    hudVisible: !!btn && !btn.classList.contains('hidden'),
+    hudLabel: document.querySelector('#vw-label')?.textContent || btn?.textContent || '',
+    padVisible: !!pad && !pad.classList.contains('hidden'),
+    padBox: rect ? { x: Math.round(rect.x), y: Math.round(rect.y), w: Math.round(rect.width), h: Math.round(rect.height), right: Math.round(window.innerWidth - rect.right), bottom: Math.round(window.innerHeight - rect.bottom) } : null,
+    status: document.querySelector('#vw-status')?.textContent || ''
+  };
+};
 window.__vehiclePositions = () => Object.entries(world?.startVehicles || {}).map(([id, o]) => ({
   id, pos: o.position.toArray().map(Math.round), children: o.children.length, turret: !!o.userData.turret
 }));

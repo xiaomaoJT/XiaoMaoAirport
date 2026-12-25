@@ -75,13 +75,22 @@ export function buildVehicleTurret(kind, y = 5.4, z = 1.2) {
 /** 把武器塔挂到已归一化 GLB 底盘上，并记录炮口局部坐标 */
 export function attachVehicleTurret(car, v) {
   if (!v?.weapon) return null;
+  // 防御：normalizeProp 返回的是带缩放/平移的 wrapper，炮塔不能挂在它内部，
+  // 否则炮塔坐标会被二次缩放并漂离车体；自动套一层未缩放的宿主容器
+  let host = car;
+  if (Math.abs(car.scale.x - 1) > 1e-3 || Math.abs(car.scale.y - 1) > 1e-3 || Math.abs(car.scale.z - 1) > 1e-3) {
+    host = new THREE.Group();
+    host.name = `${v.id}-turret-host`;
+    car.parent?.add(host);
+    host.add(car);
+  }
   // 抬到归一化 GLB 车顶之上（导弹车货箱高 5.23m / 机枪车 5.0m），
   // 导弹发射架放在货箱后缘，跟拍镜头从后方也能一眼看到四联发射筒
   const y = v.weapon === 'missile' ? 6.1 : 5.65;
   const z = v.weapon === 'missile' ? 2.7 : 0.2;
   const turret = buildVehicleTurret(v.weapon, y, z);
-  car.add(turret);
-  car.userData.turret = turret;
-  car.userData.muzzleLocal = turret.userData.muzzleLocal.clone().add(new THREE.Vector3(0, y, z));
+  host.add(turret);
+  host.userData.turret = turret;
+  host.userData.muzzleLocal = turret.userData.muzzleLocal.clone().add(new THREE.Vector3(0, y, z));
   return turret;
 }

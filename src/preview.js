@@ -443,15 +443,20 @@ export async function buildPreview(kind, data = {}) {
   if (kind === 'vehicles') {
     const v = VEHICLES.find(x => x.id === data.vehicleId) || VEHICLES[0];
     const g = new THREE.Group();
+    // 归一化后的 GLB 自带缩放与平移，炮塔必须挂在外层未缩放的 holder 上，
+    // 才能与车体共享同一套世界坐标（与游戏内 world.js 的挂载方式完全一致）
+    const holder = new THREE.Group();
     try {
       const car = await normalizeProp(v.model, 9.5, v.yawOffset);
-      g.add(car);
-      attachVehicleTurret(car, v);
+      holder.add(car);
     } catch (_) {
-      const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.4, 5.6), std(v.color));
-      body.position.y = 1.1; g.add(body);
-      attachVehicleTurret(g, v);
+      const body = new THREE.Mesh(new THREE.BoxGeometry(2.9, 4.2, 8.8), std(v.color));
+      body.position.y = 2.1; holder.add(body);
+      const cabin = new THREE.Mesh(new THREE.BoxGeometry(2.5, 1.3, 2.4), std(v.cabin));
+      cabin.position.set(0, 4.75, -2.4); holder.add(cabin);
     }
+    attachVehicleTurret(holder, v);
+    g.add(holder);
     // 车轮下的机坪标线
     const pad = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), std('#3b4650', { roughness: 0.95 }));
     pad.rotation.x = -Math.PI / 2; pad.position.y = 0.03; g.add(pad);

@@ -323,7 +323,7 @@
       <span id="ground-mode-label">🚶 地面探索</span>
       <span id="ground-prompt" class="ground-prompt">走向车辆或停放飞机</span>
       <button id="ground-action" class="ground-action" disabled>上车 / 登机</button>
-      <button id="btn-vehicle-weapon" class="ground-weapon hidden" aria-label="车载武器开火">🚀 发射导弹</button>
+      <button id="gyro-toggle" class="env-chip gyro-chip hidden" aria-label="切换陀螺仪/万向杆">📱 陀螺仪</button>
       <button id="ground-exit" class="ground-exit">✕ 返回飞行</button>
     </div>
     <div class="ground-vitals">
@@ -338,6 +338,17 @@
       <button id="btn-shoot" class="g-act" aria-label="开枪"><span class="g-act-ico">🔫</span><span>开枪</span></button>
       <button id="btn-molotov" class="g-act" aria-label="投掷燃烧瓶"><span class="g-act-ico">🔥</span><span>燃烧瓶</span></button>
       <button id="btn-grenade" class="g-act" aria-label="投掷手榴弹"><span class="g-act-ico">💣</span><span>手榴弹</span></button>
+    </div>
+    <!-- 车载武器开火面板：右下角拇指区，与左下角万向摇杆分工 -->
+    <div id="vehicle-fire-pad" class="vehicle-fire-pad hidden">
+      <div id="vw-status" class="vw-status">炮塔待命</div>
+      <button id="btn-vehicle-weapon" class="ground-weapon hidden" aria-label="车载武器开火">
+        <span id="vw-ico" class="vw-ico">🚀</span>
+        <span id="vw-label" class="vw-label">发射导弹</span>
+        <span class="vw-hint">E / 长按</span>
+        <span id="vw-cd" class="vw-cd"></span>
+      </button>
+      <button id="vw-exit" class="g-act vw-exit" aria-label="下车">🚶 下车</button>
     </div>
     <div id="ground-stick" class="ground-stick" aria-label="万向操纵杆">
       <div class="ground-stick-ring"></div>
@@ -422,9 +433,23 @@
 
           <div class="menu-tab-pane" data-tab="vehicles">
             <div class="menu-section">
+              <h2>驾驶操控模式 <span>CONTROL MODE · 移动端可选陀螺仪</span></h2>
+              <div class="control-mode-grid">
+                <button id="ctrl-stick" class="pick-card ctrl-mode active" aria-pressed="true">
+                  <span class="title">🕹 万向杆</span>
+                  <span class="sub">手指拖动左下方圆盘，支持多点触控</span>
+                </button>
+                <button id="ctrl-gyro" class="pick-card ctrl-mode" aria-pressed="false">
+                  <span class="title">📱 手机陀螺仪</span>
+                  <span class="sub">倾斜手机前进 / 倒车 / 转向</span>
+                </button>
+              </div>
+              <p id="ctrl-gyro-status" class="env-hint">选择「手机陀螺仪」会请求动作与方向权限；若设备不支持将自动保持万向杆。</p>
+            </div>
+            <div class="menu-section">
               <h2>选择汽车 <span>GROUND VEHICLES · 直接坐在驾驶座开局</span></h2>
               <div id="vehicle-list" class="card-row vehicle-grid"></div>
-              <p class="env-hint">选择汽车并开始后，会直接坐进驾驶座；用万向摇杆前进转向，随时可下车走向停放飞机并登机起飞。</p>
+              <p class="env-hint">选择汽车并开始后，会直接坐进驾驶座；用万向摇杆或手机陀螺仪前进转向，随时可下车走向停放飞机并登机起飞。</p>
             </div>
           </div>
 
