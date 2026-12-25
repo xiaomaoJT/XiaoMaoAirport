@@ -30,6 +30,9 @@
 | `public/models/F35.glb` | F-35 闪电 II | 同上 | Zuujis | **CC0 1.0** | 原 `models/f35/f35.glb`，同上 |
 | `public/models/FA18.glb` | F/A-18 大黄蜂 | 同上 | Zuujis | **CC0 1.0** | 原 `models/fa18/fa18.glb`，同上 |
 | `public/models/Typhoon.glb` | 台风战斗机 | 同上 | Zuujis | **CC0 1.0** | 原 `models/typhoon/typhoon.glb`，同上 |
+| `public/models/An225.glb` | **An-225 梦想号**（六发双垂尾） | https://github.com/Flightradar24/fr24-3d-models/blob/master/models/an225.gltf | Flightradar24 / FlightGear 社区 | **GPL v2** | 原 glTF 1.0 转 glTF 2.0 + Meshopt / WebP（512px）压缩，约 128 KB；署名与许可说明见下文 |
+
+**An-225 模型署名与许可**：`models/an225.gltf` 来自 Flightradar24 3D models 仓库（https://github.com/Flightradar24/fr24-3d-models），依据该仓库 README 以 **GNU GPL v2** 授权；本项目对其做了 glTF 1.0 → 2.0 格式转换与 Meshopt/WebP 压缩（未改动几何与涂装）。GPL v2 全文：https://www.gnu.org/licenses/old-licenses/gpl-2.0.html 。该模型作为独立美术资产随项目分发，保留原许可与署名。
 
 amvlab 许可全文见 `public/models/AMVLAB-LICENSE.txt`。
 Zuujis CC0 仓库声明为 CC0 1.0 Universal（public domain dedication），免署名、可修改、可商用；本项目仅做格式压缩与尺寸归一化，未改变几何与配色。
@@ -80,9 +83,9 @@ Mint 模型均为 CC0 1.0 Universal（public domain dedication），可商用、
 | `public/models/stadium.glb` | 城市体育场 | Football Stadium |
 | `public/models/bridge.glb` | 悬索桥（备用池） | Red Suspension Bridge |
 
-### 1.2c 敌军防空车辆（Mint CC0 1.0）
+### 1.2c 防空导弹车 / 双管机枪车（Mint CC0 1.0）
 
-来源：https://mint.gg/free-3d-models 与 https://github.com/mintdotgg/free-3d-models（`catalog.json`），全部 **CC0 1.0 Universal**；本项目仅做 Meshopt + WebP（512px 上限）压缩与尺寸归一化，并在底盘上叠加程序化 4 联装导弹发射架 / 双管机枪炮塔。
+来源：https://mint.gg/free-3d-models 与 https://github.com/mintdotgg/free-3d-models（`catalog.json`），全部 **CC0 1.0 Universal**；本项目仅做 Meshopt + WebP（512px 上限）压缩与尺寸归一化，并在底盘上叠加程序化 4 联装导弹发射架 / 双管机枪炮塔。两款底盘既用于敌军防空车辆，也加入首页「汽车」库并支持驾驶与车载武器开火。
 
 | 文件 | 用途 | 原始模型 | 来源 URL |
 |---|---|---|---|

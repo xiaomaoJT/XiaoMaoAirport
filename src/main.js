@@ -2510,7 +2510,8 @@ function ensureGround() {
         else if (data.stage === 2) sfx.cue('fire');
         voice.subtitle(data.stage === 2 ? `${data.name} 着火啦` : `${data.name} 冒烟了`);
       } else if (type === 'kill') {
-        const w = data.source === 'grenade' ? '手榴弹' : data.source === 'molotov' ? '燃烧瓶' : '攻击';
+        const w = data.source === 'grenade' ? '手榴弹' : data.source === 'molotov' ? '燃烧瓶'
+          : data.source === 'missile' ? '导弹' : data.source === 'vehicle-gun' ? '车载机枪' : '攻击';
         showAlert(`🎯 ${w}击毁 ${data.name}！`, 1500);
         voice.subtitle(`${w}击毁 ${data.name}`);
       }
@@ -2696,7 +2697,10 @@ el('ground-action').onclick = () => {
 };
 /* 人物动作：跳跃 / 打击 / 开枪 / 燃烧瓶 / 手榴弹 */
 function groundAction(kind) {
-  if (!ground?.active || ground.mode !== 'walk') return null;
+  if (!ground?.active) return null;
+  if (kind === 'vehicleWeapon') {
+    if (ground.mode !== 'vehicle') return null;
+  } else if (ground.mode !== 'walk') return null;
   const r = ground.doAction(kind);
   if (!r) return null;
   if (r.msg) { showAlert(r.msg, 1200); voice.subtitle(r.msg); }
@@ -2722,6 +2726,21 @@ function groundAction(kind) {
       groundAction(kind);
     });
   }
+  // 车载武器按钮：导弹点射，机枪按住连发
+  const wbtn = el('btn-vehicle-weapon');
+  if (wbtn) {
+    let wHold = null;
+    const stopW = () => { if (wHold) { clearInterval(wHold); wHold = null; } };
+    wbtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      voice.unlock();
+      groundAction('vehicleWeapon');
+      const gun = ground?.vehicleCfg?.weapon === 'gun';
+      if (gun) wHold = setInterval(() => groundAction('vehicleWeapon'), 200);
+    });
+    for (const t of ['pointerup', 'pointercancel', 'pointerleave']) wbtn.addEventListener(t, stopW);
+    window.addEventListener('blur', stopW);
+  }
   // 开枪支持按住连发
   let shootHold = null;
   const stopShoot = () => { if (shootHold) { clearInterval(shootHold); shootHold = null; } };
@@ -2740,7 +2759,11 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const k = e.key.toLowerCase();
   if (phase === 'flying' && k === 'f') { fireFlares(); return; }
-  if (phase === 'ground' && ground?.active && ground.mode === 'walk') {
+  if (phase === 'ground' && ground?.active && ground.mode === 'vehicle') {
+    if (ground.vehicleCfg?.weapon && (k === 'e' || k === 'f' || k === ' ')) {
+      e.preventDefault(); groundAction('vehicleWeapon');
+    }
+  } else if (phase === 'ground' && ground?.active && ground.mode === 'walk') {
     if (k === ' ') { e.preventDefault(); groundAction('jump'); }
     else if (k === 'q' || k === 'j') groundAction('melee');
     else if (k === 'f' || k === 'k') groundAction('shoot');
@@ -2843,6 +2866,14 @@ function updateGroundHUD() {
   const btn = el('ground-action');
   btn.disabled = !ground.canAct;
   btn.textContent = ground.mode === 'vehicle' ? '🚶 下车' : '上车 / 登机';
+  const wbtn = el('btn-vehicle-weapon');
+  const wcfg = ground.mode === 'vehicle' ? ground.vehicleCfg : null;
+  if (wbtn) {
+    wbtn.classList.toggle('hidden', !wcfg?.weapon);
+    if (wcfg?.weapon) {
+      wbtn.textContent = wcfg.weapon === 'missile' ? '🚀 发射导弹' : '🔫 机枪扫射';
+    }
+  }
   // 人物体力条与动作按钮（步行时显示，乘车时隐藏）
   const st = ground.getHudState?.();
   if (st) {
@@ -2857,6 +2888,7 @@ function updateGroundHUD() {
     el('btn-shoot')?.classList.toggle('cd', st.cd.shoot > 0);
     el('btn-molotov')?.classList.toggle('cd', st.cd.molotov > 0);
     el('btn-grenade')?.classList.toggle('cd', st.cd.grenade > 0);
+    wbtn?.classList.toggle('cd', (st.cd.vehicleWeapon || 0) > 0);
   }
 }
 
@@ -3209,6 +3241,13 @@ async function init() {
   renderer.setPixelRatio(adaptiveRes.current);
   renderer.shadowMap.enabled = qKey !== 'low';
   setLoading(6, '正在唤醒 XiaoMao 机场…');
+  // 首帧品牌启动屏完成交接：此后由 #loading 接管，彻底消除桌面快捷方式启动白屏
+  const bootSplash = el('boot-splash');
+  if (bootSplash) {
+    const drop = () => bootSplash.remove();
+    requestAnimationFrame(drop);
+    setTimeout(drop, 250);
+  }
   await nextFrame();
   bumpLoading(14);
   setLoadingText('正在生成地形与山脉…');
@@ -3538,7 +3577,7 @@ window.__setRunway = (airport, index) => {
   populateNavSelectors();
   return selectedRunway;
 };
-window.__groundStep = (dt = 0.05) => {
+window.__groundStepOnce = (dt = 0.05) => {
   if (!ground?.active) return 'inactive';
   ground.update(dt, performance.now() / 1000);
   updateGroundHUD();
@@ -3548,6 +3587,29 @@ window.__groundAction = () => {
   const msg = ground?.action();
   updateGroundHUD();
   return { msg, ...window.__groundDebug() };
+};
+window.__groundWeapon = () => {
+  const r = groundAction('vehicleWeapon');
+  return { fired: !!r, msg: r?.msg || null, sfx: r?.sfx || null, ...window.__groundDebug() };
+};
+window.__vehicleWeaponDebug = () => ({
+  mode: ground?.mode,
+  vehicleId: ground?.vehicleCfg?.id || null,
+  weapon: ground?.vehicleCfg?.weapon || null,
+  cd: ground?.cd?.vehicleWeapon || 0,
+  missiles: ground?.vehicleMissiles?.length || 0,
+  turretYaw: ground?.driven?.userData?.turret?.rotation.y || 0,
+  aim: ground?.driven ? ground._aimVehicleTurret(ground.vehicleCfg?.range || 600)?.target?.name || null : null,
+  hudVisible: !document.querySelector('#btn-vehicle-weapon')?.classList.contains('hidden'),
+  hudLabel: document.querySelector('#btn-vehicle-weapon')?.textContent || ''
+});
+window.__vehiclePositions = () => Object.entries(world?.startVehicles || {}).map(([id, o]) => ({
+  id, pos: o.position.toArray().map(Math.round), children: o.children.length, turret: !!o.userData.turret
+}));
+window.__vehicleWeaponStep = (seconds = 8, dt = 1 / 30) => {
+  if (!ground?.active) return 'inactive';
+  for (let t = 0; t < seconds; t += dt) ground.update(dt, performance.now() / 1000);
+  return window.__vehicleWeaponDebug();
 };
 window.__groundMove = (dx, dy) => { ground?.setMove(dx, dy); return window.__groundDebug(); };
 window.__groundTeleport = (x, z) => {

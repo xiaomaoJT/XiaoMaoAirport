@@ -44,7 +44,7 @@ export class GroundMode {
     this.maxHp = 5;
     this.hp = this.maxHp;
     this.invuln = 0;                                  // 受击后的短暂无敌
-    this.cd = { jump: 0, melee: 0, shoot: 0, molotov: 0, grenade: 0 };
+    this.cd = { jump: 0, melee: 0, shoot: 0, molotov: 0, grenade: 0, vehicleWeapon: 0 };
     this.airborne = false;                            // 跳跃中（大幅降低敌兵命中率）
     this.vy = 0;
     this.jumpY = 0;
@@ -56,6 +56,7 @@ export class GroundMode {
     this.blasts = [];                                 // 爆炸闪光
     this.puffs = [];                                  // 尾烟
     this.tracers = [];                                // 弹道曳光
+    this.vehicleMissiles = [];                        // 车载制导导弹
     this._initFx();
     this.character = this.buildCharacter();
     this.character.visible = false;
@@ -85,7 +86,11 @@ export class GroundMode {
       blastMat: new THREE.MeshBasicMaterial({ color: '#ffb347', transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
       ringMat: new THREE.MeshBasicMaterial({ color: '#ffd9a0', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
       molotovMat: new THREE.MeshStandardMaterial({ color: '#ffb347', emissive: '#ff6a00', emissiveIntensity: 0.8, roughness: 0.3 }),
-      grenadeMat: new THREE.MeshStandardMaterial({ color: '#33482f', roughness: 0.55, metalness: 0.45 })
+      grenadeMat: new THREE.MeshStandardMaterial({ color: '#33482f', roughness: 0.55, metalness: 0.45 }),
+      missileBodyGeo: new THREE.CylinderGeometry(0.16, 0.16, 2.6, 8),
+      missileTipGeo: new THREE.ConeGeometry(0.17, 0.62, 8),
+      missileMat: new THREE.MeshStandardMaterial({ color: '#e6edf5', roughness: 0.36, metalness: 0.55 }),
+      missileTipMat: new THREE.MeshStandardMaterial({ color: '#d94b3d', roughness: 0.4, emissive: '#5a1008', emissiveIntensity: 0.4 })
     };
   }
 
@@ -260,6 +265,8 @@ export class GroundMode {
       for (const s of f.smoke || []) s.mesh.material.dispose();
       for (const em of f.embers || []) em.mesh.material.dispose();
     }
+    for (const m of this.vehicleMissiles) { this.scene.remove(m.mesh); m.sprite?.material?.dispose(); }
+    this.vehicleMissiles.length = 0;
     for (const b of this.blasts) this.scene.remove(b.group);
     for (const p of this.puffs) this.scene.remove(p.mesh);
     for (const t of this.tracers) this.scene.remove(t.mesh);
@@ -302,7 +309,8 @@ export class GroundMode {
     }
     this.nearest = best;
     if (this.mode === 'vehicle') {
-      this.prompt = '万向摇杆驾驶 · ▲前进 ▼倒车 ◀▶转向';
+      const w = this.vehicleCfg?.weaponName;
+      this.prompt = w ? `万向摇杆驾驶 · ${w} · 🚶下车` : '万向摇杆驾驶 · ▲前进 ▼倒车 ◀▶转向';
       this.canAct = true;
     } else if (best) {
       this.prompt = `${best.name} · 距离 ${Math.round(best.dist)}m`;
@@ -344,7 +352,13 @@ export class GroundMode {
 
   /** 供 HUD / 调试 / 键盘调用的统一动作入口；返回 { kind, msg?, sfx?, sfx2? } */
   doAction(kind) {
-    if (!this.active || this.mode !== 'walk' || !(kind in this.cd)) return null;
+    if (!this.active) return null;
+    if (kind === 'vehicleWeapon') {
+      if (this.mode !== 'vehicle' || !this.driven?.userData.vehicleConfig?.weapon) return null;
+      if (this.cd.vehicleWeapon > 0) return null;
+      return this._fireVehicleWeapon();
+    }
+    if (this.mode !== 'walk' || !(kind in this.cd)) return null;
     if (this.cd[kind] > 0) return null;
     const p = this.character.position;
 
@@ -402,6 +416,161 @@ export class GroundMode {
       return { kind, sfx: 'throw', msg: '💣 投出手榴弹！' };
     }
     return null;
+  }
+
+  /* ================= 车载武器：防空导弹车 / 双管机枪车 ================= */
+
+  /** 车载武器目标池：地面目标 + 空中敌机（防空车可打飞机） */
+  _weaponTargetPool() {
+    const out = [], seen = new Set();
+    const add = (t) => {
+      if (!t || t.alive === false || seen.has(t.id)) return;
+      seen.add(t.id);
+      out.push(t);
+    };
+    for (const t of this._targetPool()) add(t);
+    for (const t of this.world.enemy?.getTargets?.() || []) add(t);
+    return out;
+  }
+
+  /** 炮塔自动追踪最近/前方目标，返回瞄准信息与炮口世界坐标 */
+  _aimVehicleTurret(maxRange = 600, snap = false) {
+    const car = this.driven;
+    const turret = car?.userData?.turret;
+    if (!car || !turret) return null;
+    const origin = new THREE.Vector3();
+    car.getWorldPosition(origin);
+    origin.y += 5.8;
+    const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+    let best = null, bestScore = Infinity;
+    for (const t of this._weaponTargetPool()) {
+      const tp = t.position;
+      if (!tp) continue;
+      const dx = tp.x - origin.x, dz = tp.z - origin.z;
+      const dh = Math.hypot(dx, dz);
+      const dy = tp.y - origin.y;
+      const d = Math.hypot(dh, dy);
+      if (d > maxRange || dh < 1) continue;
+      const dot = (dx * fx + dz * fz) / dh;
+      const score = d * (1.45 - dot * 0.55) + Math.max(0, dy) * 0.15;
+      if (score < bestScore) { bestScore = score; best = t; }
+    }
+    let worldYaw = this.yaw, pitch = 0.12;
+    if (best) {
+      const dx = best.position.x - origin.x, dz = best.position.z - origin.z;
+      const dh = Math.hypot(dx, dz);
+      worldYaw = Math.atan2(-dx, -dz);
+      pitch = clamp(Math.atan2(best.position.y - origin.y, Math.max(1, dh)) + 0.04, 0.04, 0.78);
+    }
+    const wantYaw = clamp(wrapPi(worldYaw - this.yaw), -2.2, 2.2);
+    const rate = snap ? 1 : 0.16;
+    turret.rotation.y = wrapPi(turret.rotation.y + wrapPi(wantYaw - turret.rotation.y) * rate);
+    const pivot = turret.userData.pitchPivot;
+    if (pivot) pivot.rotation.x += (pitch - pivot.rotation.x) * rate;
+    car.updateWorldMatrix(true, true);
+    const mLocal = turret.userData.muzzleLocal || new THREE.Vector3(0, 1.2, -2.5);
+    const muzzle = turret.localToWorld(mLocal.clone());
+    return { target: best, worldYaw, pitch, muzzle, carPos: origin };
+  }
+
+  /** 车载武器开火：导弹发射制导弹 / 机枪双管曳光 */
+  _fireVehicleWeapon() {
+    const cfg = this.vehicleCfg || {};
+    const kind = cfg.weapon;
+    const range = cfg.range || (kind === 'missile' ? 950 : 420);
+    const aim = this._aimVehicleTurret(range, true);
+    if (!aim) return null;
+    this.cd.vehicleWeapon = cfg.weaponCd || (kind === 'missile' ? 1.15 : 0.18);
+    const fx = -Math.sin(aim.worldYaw), fz = -Math.cos(aim.worldYaw);
+
+    if (kind === 'missile') {
+      const g = new THREE.Group();
+      const body = new THREE.Mesh(this.fx.missileBodyGeo, this.fx.missileMat);
+      body.rotation.x = Math.PI / 2; g.add(body);
+      const tip = new THREE.Mesh(this.fx.missileTipGeo, this.fx.missileTipMat);
+      tip.rotation.x = -Math.PI / 2; tip.position.z = -1.55; g.add(tip);
+      const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: this.fx.glowTex, color: '#ffb347', transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+      }));
+      spr.scale.setScalar(2.4); spr.position.z = 1.4; g.add(spr);
+      g.position.copy(aim.muzzle);
+      const dir = new THREE.Vector3(fx * Math.cos(aim.pitch), Math.sin(aim.pitch), fz * Math.cos(aim.pitch)).normalize();
+      g.lookAt(aim.muzzle.clone().add(dir));
+      this.scene.add(g);
+      this.vehicleMissiles.push({
+        mesh: g, sprite: spr, pos: aim.muzzle.clone(), vel: dir.multiplyScalar(135),
+        target: aim.target, age: 0, life: 11, trail: 0
+      });
+      return { kind: 'vehicleWeapon', sfx: 'missile', msg: aim.target ? `🚀 导弹锁定 ${aim.target.name}！` : '🚀 导弹发射！' };
+    }
+
+    const end = aim.target ? aim.target.position.clone()
+      : aim.muzzle.clone().add(new THREE.Vector3(fx * 300, Math.sin(aim.pitch) * 300, fz * 300));
+    const right = new THREE.Vector3(Math.cos(aim.worldYaw), 0, -Math.sin(aim.worldYaw));
+    for (const side of [-0.3, 0.3]) {
+      this._spawnTracer(aim.muzzle.clone().addScaledVector(right, side), end);
+    }
+    const hit = this._vehicleGunTargets(aim.muzzle, aim.worldYaw, range);
+    if (!hit) return { kind: 'vehicleWeapon', sfx: 'rifle', msg: '🔫 机枪扫射！' };
+    const name = hit.target.name;
+    const msg = hit.res?.destroyed ? `🔫 击毁 ${name}！`
+      : hit.res?.stage === 2 ? `🔫 打中 ${name}，着火啦！` : `🔫 打中 ${name}，冒烟了！`;
+    this.onEvent?.(hit.res?.destroyed ? 'kill' : 'hit', { name, stage: hit.res?.stage, source: 'vehicle-gun' });
+    return {
+      kind: 'vehicleWeapon', sfx: 'rifle',
+      sfx2: hit.res?.destroyed ? 'hit' : hit.res?.stage === 2 ? 'fire' : 'impact',
+      msg
+    };
+  }
+
+  /** 车载机枪命中锥（含空中目标，射程远于步枪） */
+  _vehicleGunTargets(origin, yaw, range = 420, coneCos = 0.94) {
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    let best = null, bestD = Infinity;
+    for (const t of this._weaponTargetPool()) {
+      const tp = t.position;
+      if (!tp) continue;
+      const dx = tp.x - origin.x, dz = tp.z - origin.z;
+      const dh = Math.hypot(dx, dz);
+      const d = Math.hypot(dx, (tp.y - origin.y) * 0.5, dz);
+      if (d > range || dh < 1) continue;
+      const cos = (dx * fx + dz * fz) / dh;
+      if (cos < (d < 25 ? 0.72 : coneCos)) continue;
+      if (d < bestD) { bestD = d; best = t; }
+    }
+    if (!best) return null;
+    const res = applyTargetDamage(best, 1, best.position, 'vehicle-gun');
+    return { target: best, res };
+  }
+
+  /** 车载制导导弹逐帧推进：追目标、尾烟、命中范围爆炸 */
+  _updateVehicleMissiles(dt, gh) {
+    for (let i = this.vehicleMissiles.length - 1; i >= 0; i--) {
+      const m = this.vehicleMissiles[i];
+      m.age += dt;
+      m.trail += dt;
+      if (m.target && m.target.alive !== false && m.target.position) {
+        const want = m.target.position.clone().sub(m.pos).normalize().multiplyScalar(135);
+        m.vel.lerp(want, Math.min(1, dt * 3.4));
+        m.vel.setLength(135);
+      }
+      m.pos.addScaledVector(m.vel, dt);
+      m.mesh.position.copy(m.pos);
+      m.mesh.lookAt(m.pos.clone().add(m.vel));
+      if (m.trail > 0.06) { m.trail = 0; this._spawnPuff(m.pos); }
+      const ground = gh(m.pos.x, m.pos.z);
+      let hitTarget = null;
+      if (m.target && m.target.alive !== false && m.target.position) {
+        if (m.pos.distanceTo(m.target.position) < (m.target.radius || 2) + 4.5) hitTarget = m.target;
+      }
+      if (hitTarget || m.pos.y <= ground + 0.5 || m.age >= m.life) {
+        this._blast(hitTarget ? hitTarget.position.clone() : m.pos.clone(), ground, hitTarget, hitTarget ? 3 : 1, 'missile');
+        this.scene.remove(m.mesh);
+        m.sprite.material.dispose();
+        this.vehicleMissiles.splice(i, 1);
+      }
+    }
   }
 
   /** 投掷辅助：优先锁定身前/近处目标（含大型停放飞机、车辆、NPC） */
@@ -661,12 +830,12 @@ export class GroundMode {
     this.onEvent?.('ignite', { pos: pos.clone(), radius });
   }
 
-  /** 手榴弹落地：范围爆炸，所有地面目标统一按 1 点/次计（第 3 次爆炸），油桶连锁引爆 */
-  _blast(pos, gy, directTarget = null) {
-    const radius = 9.5;
-    const hits = this._aoeTargets(pos, radius, 1, 'grenade', (t) =>
-      (directTarget === t && this._isAircraftTarget(t)) ? 3 : 1);
-    for (const h of hits) this.onEvent?.(h.destroyed ? 'kill' : 'hit', { name: h.name, stage: h.stage, source: 'grenade' });
+  /** 手榴弹 / 车载导弹落地爆炸：范围伤害，油桶连锁引爆 */
+  _blast(pos, gy, directTarget = null, directDamage = null, source = 'grenade') {
+    const radius = source === 'missile' ? 14 : 9.5;
+    const hits = this._aoeTargets(pos, radius, 1, source, (t) =>
+      (directTarget === t) ? (directDamage ?? (this._isAircraftTarget(t) ? 3 : 1)) : 1);
+    for (const h of hits) this.onEvent?.(h.destroyed ? 'kill' : 'hit', { name: h.name, stage: h.stage, source });
     // 爆炸闪光 + 冲击环
     const group = new THREE.Group();
     const bm = this.fx.blastMat.clone(); bm.opacity = 0.95;
@@ -694,6 +863,7 @@ export class GroundMode {
   /** 冷却、无敌时间、投掷物 / 火焰 / 爆炸 / 曳光的逐帧推进 */
   _updateCombat(dt, gh) {
     for (const k of Object.keys(this.cd)) if (this.cd[k] > 0) this.cd[k] = Math.max(0, this.cd[k] - dt);
+    this._updateVehicleMissiles(dt, gh);
     if (this.invuln > 0) this.invuln = Math.max(0, this.invuln - dt);
     if (this.armSwing > 0) this.armSwing = Math.max(0, this.armSwing - dt);
     if (this.throwTimer > 0) this.throwTimer = Math.max(0, this.throwTimer - dt);
@@ -943,6 +1113,8 @@ export class GroundMode {
       this._avoidObstacles(p, 2.6);
       p.y = gh(p.x, p.z) + 0.05;
       this.driven.rotation.y = this.yaw;
+      // 防空车炮塔持续追踪射程内目标，开火前已对准方向
+      if (cfg.weapon) this._aimVehicleTurret(cfg.range || 600);
       // 相机缓慢跟到车身后方，转弯时不会把车甩出画面
       this.camYaw = wrapPi(this.camYaw + wrapPi(this.yaw - this.camYaw) * Math.min(1, dt * 2.4));
       const dist = 13 + Math.abs(this.speed) * 0.22;

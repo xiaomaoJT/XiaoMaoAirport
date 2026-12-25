@@ -6,6 +6,7 @@ import { QUALITY_PRESET, IS_PHONE } from './device.js';
 import { VEHICLES, PLANES } from './config.js';
 import { createAircraft } from './aircraft.js';
 import { normalizeProp } from './preview.js';
+import { attachVehicleTurret } from './vehicle-turret.js';
 import { WorldLifeSystem } from './worldlife.js';
 import { DamageFX } from './damage.js';
 
@@ -1226,10 +1227,11 @@ export class World {
       }).catch(() => {}));
     }
 
-    // 把首页可选的 6 种真实模型车辆全部摆到起始机坪
+    // 把首页可选的全部真实模型车辆（含防空导弹车 / 双管机枪车）摆到起始机坪
     const vehicleSpots = [
       [-34, 14, 0.35], [-6, 20, -0.25], [22, 16, 0.5],
-      [46, 24, -0.4], [-24, 56, 0.9], [12, 58, -0.8]
+      [46, 24, -0.4], [-24, 56, 0.9], [12, 58, -0.8],
+      [-48, 42, 0.2], [56, 48, -0.55]
     ];
     VEHICLES.forEach((v, i) => {
       const [ox, oz, ry] = vehicleSpots[i % vehicleSpots.length];
@@ -1238,13 +1240,15 @@ export class World {
       car.rotation.y = ry;
       car.userData.groundInteractable = { kind: 'vehicle', name: v.name, vehicleId: v.id };
       car.userData.vehicleConfig = v;
+      attachVehicleTurret(car, v);
       this.groundInteractables.push(car);
       this.startVehicles[v.id] = car;
       g.add(car);
-      // 现成 CC0 GLB 模型加载完成后替换程序化占位车身
+      // 现成 CC0 GLB 模型加载完成后替换程序化占位车身，武器塔重新挂到货箱上方
       trackReady(normalizeProp(v.model, 9.5, v.yawOffset).then((model) => {
         car.clear();
         car.add(model);
+        attachVehicleTurret(car, v);
       }).catch(() => {}));
     });
 

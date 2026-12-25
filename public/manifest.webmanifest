@@ -1,0 +1,14 @@
+{
+  "name": "XiaoMao Airport · 飞行训练",
+  "short_name": "XiaoMao Airport",
+  "description": "小机长的开放世界机场探索与飞行游戏",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "landscape",
+  "background_color": "#071320",
+  "theme_color": "#071320",
+  "icons": [
+    { "src": "./apple-touch-icon.png", "sizes": "180x180", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

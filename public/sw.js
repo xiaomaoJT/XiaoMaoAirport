@@ -1,10 +1,10 @@
 /* XiaoMao Airport 离线缓存：静态资源缓存优先，刷新页面无需重复下载 95MB 素材 */
-const CACHE = 'xiaomao-airport-v1';
+const CACHE = 'xiaomao-airport-v2';
 
 self.addEventListener('install', (event) => {
   self.skipWaiting();
   event.waitUntil(
-    caches.open(CACHE).then(c => c.addAll(['./', './index.html'])).catch(() => {})
+    caches.open(CACHE).then(c => c.addAll(['./', './index.html', './manifest.webmanifest', './apple-touch-icon.png'])).catch(() => {})
   );
 });
 

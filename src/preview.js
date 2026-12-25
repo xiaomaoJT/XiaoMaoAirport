@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { loadGLB } from './gltf-loader.js';
 import { VEHICLES } from './config.js';
+import { attachVehicleTurret } from './vehicle-turret.js';
 
 const std = (color, opts = {}) => new THREE.MeshStandardMaterial({
   color, roughness: 0.75, metalness: 0.05, ...opts
@@ -445,9 +446,11 @@ export async function buildPreview(kind, data = {}) {
     try {
       const car = await normalizeProp(v.model, 9.5, v.yawOffset);
       g.add(car);
+      attachVehicleTurret(car, v);
     } catch (_) {
       const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.4, 5.6), std(v.color));
       body.position.y = 1.1; g.add(body);
+      attachVehicleTurret(g, v);
     }
     // 车轮下的机坪标线
     const pad = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), std('#3b4650', { roughness: 0.95 }));

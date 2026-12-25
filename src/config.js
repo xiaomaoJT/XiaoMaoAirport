@@ -34,6 +34,28 @@ export const PLANES = [
     hasWheels: true
   },
   {
+    id: 'fr24-an225',
+    name: 'An-225 梦想号',
+    sub: '六发双垂尾 · 世界最大运输机',
+    tag: 'GPL v2 · 新增',
+    model: './models/An225.glb',
+    wingspan: 88.4,
+    length: 84.0,
+    mass: 380000,
+    wingArea: 905,
+    cd0: 0.0230,
+    oswald: 0.78,
+    clAlpha: 5.0,
+    vRotate: 96,
+    vStall: 74,
+    vCruise: 228,
+    vApproach: 94,
+    maxThrust: 1377000,
+    noseYaw: 0,
+    detail: 'high',
+    hasWheels: true
+  },
+  {
     id: 'mint-superjumbo',
     name: 'A380 巨无霸',
     sub: '双层宽体 · 世界最大客机',
@@ -493,7 +515,9 @@ export const VEHICLES = [
   { id: 'tug', name: '飞机牵引车', icon: '🚜', sub: '重型牵引 · 现成 3D 模型', color: '#ff8f43', cabin: '#223246', maxSpeed: 14, accel: 9, turnRate: 1.25, speedText: '50 km/h', model: './models/Scene-aircraft-tow-tug.glb', yawOffset: Math.PI },
   { id: 'fuel', name: '航空加油车', icon: '🛢', sub: '跑道补给 · 现成 3D 模型', color: '#e8eef5', cabin: '#1d4d7a', maxSpeed: 18, accel: 10, turnRate: 1.35, speedText: '65 km/h', model: './models/Scene-aircraft-fuel-tanker-truck.glb', yawOffset: 0 },
   { id: 'baggage', name: '行李拖车', icon: '🚚', sub: '行李转运 · 现成 3D 模型', color: '#7fb8ff', cabin: '#17324d', maxSpeed: 16, accel: 10, turnRate: 1.4, speedText: '58 km/h', model: './models/Scene-airport-baggage-cart.glb', yawOffset: Math.PI },
-  { id: 'fire', name: '机场消防车', icon: '🚒', sub: '应急出勤 · 现成 3D 模型', color: '#ff5a5a', cabin: '#232d3b', maxSpeed: 26, accel: 15, turnRate: 1.55, speedText: '94 km/h', model: './models/airport-fire-truck.glb', yawOffset: Math.PI }
+  { id: 'fire', name: '机场消防车', icon: '🚒', sub: '应急出勤 · 现成 3D 模型', color: '#ff5a5a', cabin: '#232d3b', maxSpeed: 26, accel: 15, turnRate: 1.55, speedText: '94 km/h', model: './models/airport-fire-truck.glb', yawOffset: Math.PI },
+  { id: 'missile-truck', name: '防空导弹车', icon: '🚀', sub: '四联制导导弹 · 可驾驶可开火', color: '#5b6b45', cabin: '#22301e', maxSpeed: 20, accel: 11, turnRate: 1.25, speedText: '72 km/h', model: './models/missile-truck.glb', yawOffset: Math.PI, weapon: 'missile', weaponName: '发射导弹', weaponCd: 1.15, range: 950 },
+  { id: 'machinegun-truck', name: '双管机枪车', icon: '🔫', sub: '双管高射机枪 · 可驾驶可扫射', color: '#687252', cabin: '#253024', maxSpeed: 23, accel: 13, turnRate: 1.4, speedText: '82 km/h', model: './models/machinegun-truck.glb', yawOffset: Math.PI, weapon: 'gun', weaponName: '机枪扫射', weaponCd: 0.18, range: 420 }
 ];
 
 export const MODES = {

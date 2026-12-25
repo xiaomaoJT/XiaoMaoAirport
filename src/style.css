@@ -1166,6 +1166,14 @@ body.in-ground #ground-toggle { display: none; }
   border: 1px solid var(--line); background: var(--cyan-soft); color: var(--cyan);
 }
 .ground-action:disabled { opacity: 0.4; }
+.ground-weapon {
+  padding: 7px 14px; border-radius: 7px; font-size: 12px; font-weight: 700;
+  border: 1px solid rgba(255, 181, 77, 0.65); color: #fff3da;
+  background: linear-gradient(135deg, rgba(255, 138, 30, 0.85), rgba(226, 66, 40, 0.9));
+  box-shadow: 0 0 14px rgba(255, 138, 30, 0.35);
+}
+.ground-weapon.cd { opacity: 0.5; filter: grayscale(0.4); }
+.ground-weapon:active { transform: scale(0.96); }
 .ground-exit { background: rgba(255, 97, 115, 0.12); color: var(--red); border-color: rgba(255, 97, 115, 0.4); }
 /* 万向操纵杆：任意角度连续控制人物行走与车辆驾驶 */
 .ground-stick {
@@ -1666,7 +1674,7 @@ body[data-menu-tab]:not([data-menu-tab="planes"]) #livery-row { display: none; }
   .threat-bar { font-size: 10.5px; padding: 4px 10px; }
   .ground-banner { gap: 6px; padding: 5px 8px; }
   .ground-banner .ground-prompt { display: none; }
-  #ground-mode-label, .ground-action, .ground-exit { font-size: 10.5px; padding: 4px 7px; }
+  #ground-mode-label, .ground-action, .ground-exit, .ground-weapon { font-size: 10.5px; padding: 4px 7px; }
   .ground-vitals { top: calc(52px + var(--safe-t)); padding: 3px 9px; font-size: 10px; }
   .gv-bar { width: 76px; height: 6px; }
   .ground-actions { flex-direction: row; flex-wrap: wrap-reverse; justify-content: flex-end; gap: 5px; max-width: 44vw; bottom: calc(12px + var(--safe-b)); }

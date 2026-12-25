@@ -5,12 +5,48 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="XiaoMao Airport" />
+  <meta name="mobile-web-app-capable" content="yes" />
   <meta name="theme-color" content="#071320" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png" />
   <title>XiaoMao Airport · 飞行训练</title>
+  <!-- 首帧内联启动屏：桌面快捷方式 / 添加到主屏幕时不等外部 CSS 与 JS 下载，直接显示深色品牌画面，杜绝白屏 -->
+  <style>
+    html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #071320; color: #e8f4ff; }
+    #boot-splash {
+      position: fixed; inset: 0; z-index: 9999;
+      display: flex; align-items: center; justify-content: center;
+      background: radial-gradient(circle at 50% 42%, #0d2a45 0%, #071320 70%);
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", sans-serif;
+    }
+    #boot-splash .boot-card { text-align: center; }
+    #boot-splash .boot-logo {
+      width: 76px; height: 76px; margin: 0 auto 14px;
+      border: 2px solid rgba(56, 214, 255, 0.55); border-radius: 16px;
+      display: flex; align-items: center; justify-content: center;
+      font: 800 26px/1 ui-monospace, Menlo, monospace; letter-spacing: 1px; color: #38d6ff;
+      box-shadow: 0 0 28px rgba(56, 214, 255, 0.28);
+    }
+    #boot-splash .boot-title { font-size: 22px; font-weight: 700; letter-spacing: 4px; color: #e8f4ff; }
+    #boot-splash .boot-title span { color: #38d6ff; font-weight: 400; }
+    #boot-splash .boot-sub { margin-top: 8px; font-size: 12px; letter-spacing: 1.5px; color: #8ea8c2; }
+    #boot-splash .boot-bar { width: 180px; height: 3px; margin: 22px auto 0; border-radius: 2px; background: rgba(56, 214, 255, 0.18); overflow: hidden; }
+    #boot-splash .boot-bar i { display: block; width: 40%; height: 100%; border-radius: 2px; background: #38d6ff; animation: boot-slide 1.2s ease-in-out infinite; }
+    @keyframes boot-slide { 0% { transform: translateX(-110%); } 100% { transform: translateX(350%); } }
+  </style>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 3 43 12 43 32 24 45 5 32 5 12Z' fill='%23071320' stroke='%2338d6ff' stroke-width='2.5'/%3E%3Cpath d='M10 27 24 17 38 27' fill='none' stroke='%2338d6ff' stroke-width='2.5' stroke-linecap='round'/%3E%3Cpath d='M15 32 24 25 33 32' fill='none' stroke='%23ffb54d' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./src/style.css" />
 </head>
 <body>
+  <div id="boot-splash" aria-hidden="true">
+    <div class="boot-card">
+      <div class="boot-logo">XM</div>
+      <div class="boot-title">XIAOMAO <span>AIRPORT</span></div>
+      <div class="boot-sub">飞行训练 · FLIGHT TRAINING SYSTEM</div>
+      <div class="boot-bar"><i></i></div>
+    </div>
+  </div>
   <div id="app"></div>
   <div class="screen-grid" aria-hidden="true"></div>
 
@@ -287,6 +323,7 @@
       <span id="ground-mode-label">🚶 地面探索</span>
       <span id="ground-prompt" class="ground-prompt">走向车辆或停放飞机</span>
       <button id="ground-action" class="ground-action" disabled>上车 / 登机</button>
+      <button id="btn-vehicle-weapon" class="ground-weapon hidden" aria-label="车载武器开火">🚀 发射导弹</button>
       <button id="ground-exit" class="ground-exit">✕ 返回飞行</button>
     </div>
     <div class="ground-vitals">
