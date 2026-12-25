@@ -1,8 +1,7 @@
 name: Deploy XiaoMao Airport to GitHub Pages
 
+# 仅在用户明确指示部署时手动触发；日常 commit / push 不自动上线
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 permissions:
