@@ -146,7 +146,13 @@
         <span>敌兵 <b id="ep-soldiers">0/0</b></span>
         <span>油桶 <b id="ep-barrels">0/0</b></span>
       </div>
-      <div class="ep-flare-row"><span>干扰弹</span><b id="ep-flares" class="ep-flares">●●●</b></div>
+      <div class="ep-flare-row"><span>干扰弹</span><b id="ep-flares" class="ep-flares">∞ 无限</b></div>
+    </div>
+
+    <!-- 敌机方位指示：画面中央轻量箭头环，按存活敌机逐架指示方向与距离 -->
+    <div id="enemy-indicators" class="enemy-indicators hidden" aria-hidden="true">
+      <div id="enemy-arrow-layer" class="enemy-arrow-layer"></div>
+      <div id="enemy-count-chip" class="enemy-count-chip">✈ 敌机 0</div>
     </div>
 
     <div id="hud-notices" class="hud-notices">
@@ -247,7 +253,7 @@
           <button id="btn-flare" class="sw-btn sw-flare hidden" aria-label="发射干扰弹">
             <span class="sw-led"></span>
             <span class="sw-title">✨ 干扰弹</span>
-            <span id="flare-val" class="sw-val">6/6</span>
+            <span id="flare-val" class="sw-val">∞</span>
           </button>
         </div>
       </div>
@@ -402,7 +408,7 @@
               <div class="enemy-rules-grid">
                 <div><span>⚔ 相互打击</span><b>敌机发射导弹与机炮；我方可导弹、机枪还击，目标三阶段冒烟→着火→爆炸</b></div>
                 <div><span>🕹 摇杆躲避</span><b>看清警告条上的方位，用万向摇杆急转弯甩开导弹</b></div>
-                <div><span>✨ 干扰弹</span><b>导弹接近时按「干扰弹」诱骗来袭导弹，用完自动装填</b></div>
+                <div><span>✨ 干扰弹</span><b>数量无限，导弹接近时按「干扰弹」或 F 键诱骗来袭导弹（仅 1 秒冷却）；画面中央小箭头会标出敌机方位与数量</b></div>
                 <div><span>✈ 僚机护航</span><b>开启敌军后僚机自动伴飞护航，被击落后稍等会有僚机补班</b></div>
               </div>
             </div>

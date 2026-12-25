@@ -25,6 +25,14 @@ export class SoundEngine {
     this.nodes = null;
     this._prevThrottle = 0;
     this._spool = 0;
+    this.lastCue = null;
+  }
+
+  /** 全部可用一次性音效（含调试自检） */
+  static get CUE_KINDS() {
+    return ['impact', 'rifle', 'alarm', 'flare', 'throw', 'molotov', 'grenade', 'warn',
+      'smoke', 'fire', 'decoy', 'enemyMissile', 'enemyGun', 'jump', 'land', 'step',
+      'thunder', 'board', 'ui', 'boost', 'gun', 'missile', 'flaps', 'gear', 'brake'];
   }
 
   /** 惰性创建音频图；重复调用安全 */
@@ -131,10 +139,33 @@ export class SoundEngine {
     warnOsc.connect(warnGain).connect(master);
     warnOsc.start();
 
+    // 地面车辆引擎（低频锯齿 + 低通，随车速变化）
+    const vehFilter = ctx.createBiquadFilter();
+    vehFilter.type = 'lowpass';
+    vehFilter.frequency.value = 240;
+    const vehGain = ctx.createGain();
+    vehGain.gain.value = 0;
+    vehFilter.connect(vehGain).connect(master);
+    const vehOsc = ctx.createOscillator();
+    vehOsc.type = 'sawtooth';
+    vehOsc.frequency.value = 54;
+    vehOsc.connect(vehFilter);
+    vehOsc.start();
+
+    // 环境雨声（带通白噪声，雷雨/雨天渐入）
+    const rainFilter = ctx.createBiquadFilter();
+    rainFilter.type = 'bandpass';
+    rainFilter.frequency.value = 2400;
+    rainFilter.Q.value = 0.45;
+    const rainGain = ctx.createGain();
+    rainGain.gain.value = 0;
+    loopNoise().connect(rainFilter).connect(rainGain).connect(master);
+
     this.nodes = {
       osc1, osc2, engFilter, engGain,
       jetFilter, jetGain, windFilter, windGain,
-      rollFilter, rollGain, warnOsc, warnGain
+      rollFilter, rollGain, warnOsc, warnGain,
+      vehOsc, vehFilter, vehGain, rainFilter, rainGain
     };
     return ctx;
   }
@@ -165,8 +196,41 @@ export class SoundEngine {
     this.active = false;
     if (!this.ctx || !this.nodes) return;
     const t = this.ctx.currentTime;
-    for (const k of ['engGain', 'jetGain', 'windGain', 'rollGain', 'warnGain']) {
+    for (const k of ['engGain', 'jetGain', 'windGain', 'rollGain', 'warnGain', 'vehGain', 'rainGain']) {
       this.nodes[k].gain.setTargetAtTime(0, t, 0.06);
+    }
+  }
+
+  /** 地面探索/车辆驾驶的持续音：车辆引擎 + 轮胎滚动（飞行时由 update 接管） */
+  updateGround(dt, g) {
+    if (!this.ctx || !this.nodes || !g) return;
+    const n = this.nodes, t = this.ctx.currentTime;
+    const spd = Math.abs(g.speed || 0);
+    const driving = !!g.driving;
+    n.vehOsc.frequency.setTargetAtTime(48 + spd * 5.2, t, 0.12);
+    n.vehFilter.frequency.setTargetAtTime(180 + spd * 28, t, 0.14);
+    n.vehGain.gain.setTargetAtTime(driving ? 0.045 + Math.min(0.08, spd * 0.004) : 0, t, 0.12);
+    n.rollGain.gain.setTargetAtTime(driving ? Math.min(0.055, spd * 0.0035) : 0, t, 0.1);
+    n.engGain.gain.setTargetAtTime(0, t, 0.08);
+    n.jetGain.gain.setTargetAtTime(0, t, 0.08);
+    n.windGain.gain.setTargetAtTime(0, t, 0.08);
+    n.warnGain.gain.setTargetAtTime(0, t, 0.05);
+  }
+
+  /** 天气环境音：雨/暴雨持续雨声，雷雨随机远雷；其余天气静音 */
+  updateAmbient(dt, w) {
+    if (!this.ctx || !this.nodes || !w) return;
+    const n = this.nodes, t = this.ctx.currentTime;
+    const rain = Math.max(0, Math.min(1, w.rain || 0));
+    n.rainGain.gain.setTargetAtTime(rain * 0.05, t, 0.4);
+    if (w.thunder) {
+      this._thunderCd = (this._thunderCd || 0) - (dt || 0.016);
+      if (this._thunderCd <= 0) {
+        this._thunderCd = 7 + Math.random() * 11;
+        this.cue('thunder');
+      }
+    } else {
+      this._thunderCd = 3;
     }
   }
 
@@ -282,6 +346,7 @@ export class SoundEngine {
 
   /** 机械动作与战斗提示音：gear / flaps / brake / impact / rifle / alarm / flare / throw / molotov / grenade */
   cue(kind) {
+    this.lastCue = kind;
     const ctx = this.ensure();
     if (!ctx || !this.master || this.muted) return;
     const t = ctx.currentTime;
@@ -355,6 +420,77 @@ export class SoundEngine {
     if (kind === 'warn') {
       // 敌机接近提示：短促低鸣
       tone('sine', 520, 380, 0.07, 0.2);
+      return;
+    }
+    if (kind === 'smoke') {
+      // 一阶段命中：钝击 + 漏气嘶嘶（明显区别于击毁爆炸）
+      noise('bandpass', 1500, 420, 1.5, 0.14, 0.12);
+      tone('triangle', 320, 110, 0.09, 0.12);
+      noise('highpass', 1800, 3200, 0.7, 0.07, 0.45, 0.04);
+      return;
+    }
+    if (kind === 'fire') {
+      // 二阶段命中：金属穿刺 + 火焰轰燃
+      noise('bandpass', 2800, 600, 1.8, 0.18, 0.1);
+      noise('lowpass', 1200, 180, 0.6, 0.2, 0.62, 0.03);
+      tone('sine', 210, 60, 0.12, 0.26, 0.02);
+      return;
+    }
+    if (kind === 'decoy') {
+      // 干扰弹诱骗成功：双音上行确认
+      tone('triangle', 620, 880, 0.08, 0.12);
+      tone('triangle', 940, 1320, 0.07, 0.16, 0.09);
+      return;
+    }
+    if (kind === 'enemyMissile') {
+      // 敌方导弹点火：远处闷响 + 尾焰扫频（比我方发射更沉、更远）
+      tone('sine', 96, 32, 0.16, 0.34);
+      noise('bandpass', 1600, 320, 1.0, 0.11, 0.55);
+      tone('sawtooth', 820, 210, 0.045, 0.5);
+      return;
+    }
+    if (kind === 'enemyGun') {
+      // 敌机机炮：两连发远距炮声（与地面步枪区分）
+      for (let k = 0; k < 2; k++) {
+        const d = k * 0.07;
+        noise('bandpass', 1700, 300, 0.9, 0.13, 0.09, d);
+        tone('sine', 125, 42, 0.1, 0.08, d);
+      }
+      return;
+    }
+    if (kind === 'jump') {
+      // 起跳：短促上扬破空 + 脚掌蹬地
+      noise('lowpass', 700, 220, 0.8, 0.06, 0.09);
+      tone('sine', 220, 420, 0.05, 0.14);
+      return;
+    }
+    if (kind === 'land') {
+      // 落地：鞋底闷响
+      noise('lowpass', 900, 150, 0.8, 0.1, 0.12);
+      tone('sine', 130, 48, 0.07, 0.1);
+      return;
+    }
+    if (kind === 'step') {
+      // 脚步：低沉短噪声
+      noise('lowpass', 520, 160, 0.9, 0.042, 0.065);
+      return;
+    }
+    if (kind === 'thunder') {
+      // 远雷：低频滚动 + 延迟噼啪
+      noise('lowpass', 420, 60, 0.7, 0.24, 1.9);
+      tone('sine', 62, 26, 0.16, 1.6);
+      noise('bandpass', 1800, 400, 0.8, 0.08, 0.45, 0.24);
+      return;
+    }
+    if (kind === 'board') {
+      // 上下车 / 登机：舱门锁扣 + 轻提示
+      noise('bandpass', 1100, 380, 2.0, 0.1, 0.09);
+      tone('triangle', 480, 660, 0.05, 0.11, 0.06);
+      return;
+    }
+    if (kind === 'ui') {
+      // 轻量界面切换反馈
+      tone('sine', 720, 960, 0.035, 0.06);
       return;
     }
 

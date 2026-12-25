@@ -18,6 +18,7 @@ import { MissileSystem } from './missiles.js';
 import { NavController, listRunways, getRunwayInfo } from './nav.js';
 import { GroundMode } from './ground.js';
 import { QUALITY_PRESET, QUALITY_TIERS, applyQualityTier, IS_PHONE } from './device.js';
+import { applyTargetDamage } from './damage.js';
 import { createFlightLog, sampleFlight, markEvent, logSummary, exportLogCSV, exportReportPNG, downloadText } from './flightlog.js';
 
 const SAVE_KEY = 'xiaomao-airport-save-v2';
@@ -104,10 +105,13 @@ let nav = null;           // 自动导航 / 掉头 / 降落
 let ground = null;        // 地面人物步行与车辆驾驶
 let enemy = null;         // 敌军演习系统（EnemySystem）
 let enemyHudSig = '';     // 敌军 HUD 上次渲染特征，避免每帧重排 DOM
+let enemyArrowSig = '';   // 敌机方位箭头节点集合特征，避免每帧重建 DOM
+const _arrowCamDir = new THREE.Vector3();
 let threatVoiceAt = 0;
 let threatAlarmAt = 0;
 let nearWarnAt = 0;
 let lastEnemyGunSfx = 0;
+let lastEnemyFireSfx = 0;
 let lastWingFireSfx = 0;
 let lastExplodeSfx = 0;
 let lastHitFlashAt = 0;
@@ -350,6 +354,7 @@ function renderEnemyOptions() {
       ? '<span class="et-dot on"></span><span class="et-text"><b>敌军演习：已开启</b><small>敌机 / 敌兵会进攻，僚机伴飞护航</small></span><span class="et-state">ON</span>'
       : '<span class="et-dot"></span><span class="et-text"><b>敌军演习：已关闭</b><small>自由飞行，不会受到攻击</small></span><span class="et-state">OFF</span>';
     tog.onclick = () => {
+      sfx.cue('ui');
       store.enemyEnabled = !store.enemyEnabled;
       save(store);
       renderMenu();
@@ -633,11 +638,13 @@ function selectWeather(id) {
   updateLaunchSummary();
   refreshMenuPreview();
   const w = WEATHER_PRESETS[id];
+  sfx.cue(id === 'storm' ? 'thunder' : 'ui');
   voice.say(`天气：${w.name}`, { subtitleOnly: true });
 }
 
 /* ---------- 切换时刻 ---------- */
 function selectHour(h) {
+  sfx.cue('ui');
   store.hour = h;
   save(store);
   renderTimeList();
@@ -814,17 +821,21 @@ function startMission(spawn = null, planeId = null) {
       showAlert(`🎯 击毁 ${target.name}！ ★+1`, 1800);
       voice.say('击毁目标', { force: true });
     } else if (res.stage === 1) {
-      sfx.cue('impact');
+      sfx.cue('smoke');
       markEvent(flightLog, flightElapsed, `命中 ${target.name}（冒烟）`);
       showAlert(`💥 命中 ${target.name}：冒烟了！再打 2 次就爆炸`, 1500);
       voice.subtitle('命中，目标冒烟了');
     } else if (res.stage === 2) {
-      sfx.cue('impact');
+      sfx.cue('fire');
       markEvent(flightLog, flightElapsed, `命中 ${target.name}（着火）`);
       showAlert(`🔥 ${target.name} 着火啦！再打 1 次就爆炸`, 1600);
       voice.subtitle('目标着火啦，再来一下');
     }
     updateBoostMissileHUD();
+  };
+  missiles.onExpire = () => {
+    const now = performance.now();
+    if (now - lastExplodeSfx > 140) { lastExplodeSfx = now; sfx.explode(0.45); }
   };
   // 敌军演习：按首页开关与难度创建敌机/敌兵/僚机，并把敌军目标并入统一打击目标池
   setupEnemy(startPt);
@@ -930,10 +941,10 @@ function startMission(spawn = null, planeId = null) {
     onTouch: () => voice.unlock(),
     onFlaps: () => { voice.chime('ok'); sfx.cue('flaps'); voice.subtitle('襟翼调整'); },
     onGear: () => { voice.chime('ok'); sfx.cue('gear'); voice.subtitle('起落架收放'); },
-    onAssist: (v) => voice.say(v ? '自动辅助接通' : '自动辅助关闭，全手动', { force: true }),
+    onAssist: (v) => { sfx.cue('ui'); voice.say(v ? '自动辅助接通' : '自动辅助关闭，全手动', { force: true }); },
     onManualThrottle: () => voice.subtitle('手动油门'),
     onBrake: (v) => { sfx.cue('brake'); voice.subtitle(v ? '刹车接通' : '刹车松开'); },
-    onReverse: (v, inAir) => voice.say(inAir ? '反推仅限地面使用' : (v ? '反推接通' : '反推关闭'), { force: true }),
+    onReverse: (v, inAir) => { sfx.cue('ui'); voice.say(inAir ? '反推仅限地面使用' : (v ? '反推接通' : '反推关闭'), { force: true }); },
     onTrim: (v) => { if (cockpit) el('trim-val').textContent = `配平 ${Math.round(v * 100) > 0 ? '+' : ''}${Math.round(v * 100)}`; },
     onRudder: () => {},
     onSpoiler: (v) => voice.subtitle(v ? '扰流板打开' : '扰流板收起'),
@@ -1175,6 +1186,7 @@ function updateMission(dt) {
 function onLanded(result) {
   const ms = missionState;
   if (!ms || ms.phase === 'rollout') return;
+  sfx.cue('land'); // 机轮接地沉闷摩擦声
 
   // 跨城转场：只有降落在目的地机场才算完成任务
   if (ms.mission.kind === 'cross' && ms.destination) {
@@ -1550,6 +1562,7 @@ function hourLabel(h) {
 }
 
 el('view-cycle').onclick = () => {
+  sfx.cue('ui');
   const i = CAMERA_VIEWS.findIndex(x => x.id === store.view);
   const next = CAMERA_VIEWS[(i + 1) % CAMERA_VIEWS.length];
   selectView(next.id);
@@ -1560,10 +1573,12 @@ el('weather-cycle').onclick = () => {
   selectWeather(WEATHER_ORDER[(i + 1) % WEATHER_ORDER.length]);
 };
 el('hour-cycle').onclick = () => {
+  sfx.cue('ui');
   const i = HOUR_ORDER.indexOf(store.hour);
   selectHour(HOUR_ORDER[(i + 1) % HOUR_ORDER.length]);
 };
 el('minimap-toggle').onclick = () => {
+  sfx.cue('ui');
   if (!minimap) return;
   minimap.toggleZoom();
   const panel = el('minimap-panel');
@@ -1796,8 +1811,8 @@ const fireGun = () => {
     if (res && performance.now() - lastGunHitSfx > 200) {
       lastGunHitSfx = performance.now();
       if (res.destroyed) { sfx.hit(); voice.subtitle('机枪击毁目标'); }
-      else if (res.stage === 1) { sfx.cue('impact'); voice.subtitle('机枪命中，目标冒烟'); }
-      else if (res.stage === 2) { sfx.cue('impact'); voice.subtitle('目标着火啦'); }
+      else if (res.stage === 1) { sfx.cue('smoke'); voice.subtitle('机枪命中，目标冒烟'); }
+      else if (res.stage === 2) { sfx.cue('fire'); voice.subtitle('目标着火啦'); }
     }
   }
 };
@@ -1957,9 +1972,10 @@ function setupEnemy(startPt) {
         voice.say('僚机被击落了，注意躲避', { force: true });
         markEvent(flightLog, flightElapsed, `僚机 ${w.name} 被击落`);
       },
-      onWingmanHit: (w, hp, max) => { voice.subtitle(`僚机 ${w.name} 受损 ${hp}/${max}`); },
+      onWingmanHit: (w, hp, max) => { sfx.cue('impact'); voice.subtitle(`僚机 ${w.name} 受损 ${hp}/${max}`); },
       onWingmanUp: (w) => { showAlert(`✈ 僚机 ${w.name} 重新归队`, 1500); },
       onAllyKill: (ref) => {
+        voice.chime('ok');
         store.stars += 1;
         save(store);
         renderMenu();
@@ -1985,9 +2001,16 @@ function setupEnemy(startPt) {
         const now = performance.now();
         if (now - lastWingFireSfx > 900) { lastWingFireSfx = now; sfx.cue('missile'); }
       },
-      onEnemyGun: () => {
+      onEnemyFire: () => {
         const now = performance.now();
-        if (now - lastEnemyGunSfx > 90) { lastEnemyGunSfx = now; sfx.cue('rifle'); }
+        if (now - lastEnemyFireSfx > 220) { lastEnemyFireSfx = now; sfx.cue('enemyMissile'); }
+      },
+      onEnemyGun: (src, from, hit, source) => {
+        const now = performance.now();
+        if (now - lastEnemyGunSfx > 90) {
+          lastEnemyGunSfx = now;
+          sfx.cue(source === 'soldier' ? 'rifle' : 'enemyGun');
+        }
       },
       onGroundHit: (info) => handleGroundHit(info)
     }
@@ -2029,11 +2052,11 @@ function fireFlares() {
   if (phase !== 'flying' || !flight || !enemy || crashed) return null;
   const r = enemy.useFlares(flight);
   if (!r.ok) {
-    if (r.reason === 'cooldown') voice.subtitle('干扰弹还在装填');
-    else { showAlert('干扰弹用完啦，等几秒会自动装填', 1300); voice.subtitle('干扰弹用完了'); }
+    if (r.reason === 'cooldown') voice.subtitle('干扰弹冷却中，稍等一下');
     return r;
   }
   if (r.decoyed > 0) {
+    sfx.cue('decoy');
     showAlert(`✨ 干扰弹诱骗了 ${r.decoyed} 枚导弹！`, 1500);
     voice.subtitle('干扰弹成功诱骗导弹');
   } else if (r.total > 0) {
@@ -2041,7 +2064,7 @@ function fireFlares() {
     showAlert('干扰弹发射！导弹没被骗到，快用摇杆急转！', 1600);
     voice.subtitle('导弹没被骗到，快急转弯');
   } else {
-    showAlert(`✨ 干扰弹发射 · 还剩 ${r.charges} 枚`, 1000);
+    showAlert('✨ 干扰弹发射！', 1000);
     voice.subtitle('发射干扰弹');
   }
   markEvent(flightLog, flightElapsed, '发射干扰弹');
@@ -2059,7 +2082,9 @@ function updateEnemyHUD() {
     bar.classList.add('hidden');
     bar.classList.remove('danger', 'near');
     el('btn-flare')?.classList.add('hidden');
+    el('enemy-indicators')?.classList.add('hidden');
     enemyHudSig = '';
+    enemyArrowSig = '';
     return;
   }
   const st = enemy.getStats(enemyPlayerState());
@@ -2095,9 +2120,8 @@ function updateEnemyHUD() {
 
   // ---- 战况面板（按特征串比对，变化才写 DOM） ----
   const hpPct = Math.max(0, Math.min(100, Math.round(st.playerHp / st.playerMaxHp * 100)));
-  const flareDots = '●'.repeat(st.flareCharges) + '○'.repeat(Math.max(0, st.flareMax - st.flareCharges));
   const sig = [st.levelId, st.kills, st.losses, st.playerHp, st.playerMaxHp, st.fightersAlive, st.fightersTotal, st.soldiersAlive, st.soldiersTotal,
-    st.barrelsAlive, st.barrelsTotal, st.wingmenAlive, st.wingmenTotal, st.flareCharges, st.flareMax].join('|');
+    st.barrelsAlive, st.barrelsTotal, st.wingmenAlive, st.wingmenTotal].join('|');
   if (sig !== enemyHudSig) {
     enemyHudSig = sig;
     el('ep-level').textContent = `${enemy.level.icon} 敌军 · ${st.levelName}`;
@@ -2109,8 +2133,8 @@ function updateEnemyHUD() {
     el('ep-wings').textContent = `${st.wingmenAlive}/${st.wingmenTotal}`;
     el('ep-soldiers').textContent = `${st.soldiersAlive}/${st.soldiersTotal}`;
     el('ep-barrels').textContent = `${st.barrelsAlive}/${st.barrelsTotal}`;
-    el('ep-flares').textContent = flareDots;
-    el('ep-flares').title = `干扰弹 ${st.flareCharges}/${st.flareMax}`;
+    el('ep-flares').textContent = st.flareUnlimited ? '∞ 无限' : `${st.flareCharges}/${st.flareMax}`;
+    el('ep-flares').title = '干扰弹无限，仅 1 秒发射冷却';
   }
   // 干扰弹按钮状态（随冷却实时刷新）
   const fb = el('btn-flare');
@@ -2118,10 +2142,55 @@ function updateEnemyHUD() {
     const show = phase === 'flying' && !!flight && !ground?.active;
     fb.classList.toggle('hidden', !show);
     if (show) {
-      el('flare-val').textContent = st.flareCooldown > 0 ? 'CD' : `${st.flareCharges}/${st.flareMax}`;
-      fb.classList.toggle('warn', st.flareCharges <= 0 || st.playerHp <= 1);
-      fb.classList.toggle('active', st.flareCooldown <= 0 && st.flareCharges > 0);
+      el('flare-val').textContent = st.flareCooldown > 0 ? 'CD' : '∞';
+      fb.classList.toggle('warn', st.playerHp <= 1);
+      fb.classList.toggle('active', st.flareCooldown <= 0);
     }
+  }
+  updateEnemyArrows();
+}
+
+/** 画面中央轻量小箭头：每架存活敌机一枚，指向其相对当前镜头的水平方位并显示距离 */
+function updateEnemyArrows() {
+  const root = el('enemy-indicators'), layer = el('enemy-arrow-layer'), chip = el('enemy-count-chip');
+  if (!root || !layer || !chip) return;
+  const show = !!enemy && (phase === 'flying' || phase === 'ground');
+  root.classList.toggle('hidden', !show);
+  if (!show) { enemyArrowSig = ''; return; }
+  const live = enemy.fighters.filter(f => f.alive && f.spawnDelay <= 0);
+  const ids = live.map(f => f.id).join(',');
+  if (ids !== enemyArrowSig) {
+    enemyArrowSig = ids;
+    layer.innerHTML = live.map(f =>
+      `<div class="enemy-arrow" data-id="${f.id}"><svg viewBox="0 0 20 20"><path d="M10 1.5 17.5 18 10 14 2.5 18Z" fill="currentColor"/></svg><span class="ea-dist"></span></div>`
+    ).join('');
+  }
+  const vw = window.innerWidth, vh = window.innerHeight;
+  const cx = vw / 2, cy = vh / 2;
+  const R = Math.min(vw * 0.30, vh * 0.26, 220);
+  chip.style.top = `${Math.round(cy + R + 4)}px`;
+  chip.textContent = `✈ 敌机 ${live.length}`;
+  camera.getWorldDirection(_arrowCamDir);
+  const fl = Math.hypot(_arrowCamDir.x, _arrowCamDir.z) || 1;
+  const ux = _arrowCamDir.x / fl, uz = _arrowCamDir.z / fl;
+  const rx = -uz, rz = ux; // 屏幕右方向（Three.js 右手系）
+  const cam = camera.position;
+  for (const f of live) {
+    const node = layer.querySelector(`[data-id="${f.id}"]`);
+    if (!node) continue;
+    const dx = f.pos.x - cam.x, dz = f.pos.z - cam.z;
+    const dotF = dx * ux + dz * uz;
+    const dotR = dx * rx + dz * rz;
+    const ang = Math.atan2(dotR, dotF); // 0=正前(屏幕上方)，正=右
+    const x = cx + Math.sin(ang) * R;
+    const y = cy - Math.cos(ang) * R;
+    node.style.transform = `translate(${x.toFixed(1)}px, ${y.toFixed(1)}px)`;
+    node.querySelector('svg').style.transform = `rotate(${ang.toFixed(3)}rad)`;
+    const dist = Math.hypot(dx, f.pos.y - cam.y, dz);
+    node.classList.toggle('near', dist < 700);
+    const dEl = node.querySelector('.ea-dist');
+    const dTxt = dist >= 1000 ? `${(dist / 1000).toFixed(1)}km` : `${Math.round(dist)}m`;
+    if (dEl && dEl.textContent !== dTxt) dEl.textContent = dTxt;
   }
 }
 
@@ -2240,6 +2309,7 @@ el('nav-off').onclick = () => { runNavAction('off'); show('nav-modal', false); }
   for (const tab of tabs) {
     tab.addEventListener('click', () => {
       const name = tab.dataset.tab;
+      sfx.cue('ui');
       activeMenuTab = name;
       document.body.dataset.menuTab = name;
       for (const t of tabs) t.classList.toggle('active', t === tab);
@@ -2276,6 +2346,12 @@ function ensureGround() {
         sfx.explode();
       } else if (type === 'ignite') {
         sfx.cue('molotov');
+      } else if (type === 'step') {
+        sfx.cue('step');
+      } else if (type === 'land') {
+        sfx.cue('land');
+      } else if (type === 'board') {
+        sfx.cue('board');
       } else if (type === 'kill') {
         const w = data.source === 'grenade' ? '手榴弹' : data.source === 'molotov' ? '燃烧瓶' : '攻击';
         showAlert(`🎯 ${w}击毁 ${data.name}！`, 1500);
@@ -2310,6 +2386,7 @@ function ensureGround() {
 
 function toggleGroundMode() {
   if ((phase !== 'flying' && phase !== 'ground') || !flight) return;
+  sfx.cue('board');
   if (ground?.active) {
     ground.stop();
     show('ground-hud', false);
@@ -2357,8 +2434,10 @@ function groundAction(kind) {
   const r = ground.doAction(kind);
   if (!r) return null;
   if (r.msg) { showAlert(r.msg, 1200); voice.subtitle(r.msg); }
-  if (r.sfx) sfx.cue(r.sfx);
-  if (r.sfx2 === 'explode') sfx.explode(); else if (r.sfx2) sfx.cue(r.sfx2);
+  if (r.sfx === 'hit') sfx.hit(); else if (r.sfx) sfx.cue(r.sfx);
+  if (r.sfx2 === 'explode') sfx.explode();
+  else if (r.sfx2 === 'hit') sfx.hit();
+  else if (r.sfx2) sfx.cue(r.sfx2);
   if (r.explode) {
     explosion.trigger(r.explode, r.explodeScale || 0.45);
     sfx.explode();
@@ -2516,6 +2595,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
   hangar.resize();
   updateBoostMissileHUD();
+  updateEnemyArrows();
 });
 
 document.addEventListener('visibilitychange', () => {
@@ -2702,6 +2782,10 @@ function tick(now) {
     }
     updateCamera(dt);
     sfx.update(dt, flight);
+    sfx.updateAmbient(dt, {
+      rain: WEATHER_PRESETS[store.weather]?.precip === 'rain' ? (store.weather === 'storm' ? 1 : 0.65) : 0,
+      thunder: store.weather === 'storm'
+    });
     world.update(dt, flight.pos, camera.position);
     if (missiles) missiles.update(dt);
     if (enemy) {
@@ -2716,7 +2800,11 @@ function tick(now) {
   } else if (phase === 'ground' && ground?.active) {
     ground.update(dt, now / 1000);
     updateGroundHUD();
-    sfx.silence();
+    sfx.updateGround(dt, { driving: ground.mode === 'vehicle', speed: ground.speed });
+    sfx.updateAmbient(dt, {
+      rain: WEATHER_PRESETS[store.weather]?.precip === 'rain' ? (store.weather === 'storm' ? 1 : 0.65) : 0,
+      thunder: store.weather === 'storm'
+    });
     world.update(dt, ground.character.position);
     if (enemy) {
       const ps = enemyPlayerState();
@@ -3306,4 +3394,52 @@ window.__enemyForcePlayerMissile = () => {
   enemy.wingTargetShare = share;
   updateEnemyHUD();
   return { missiles: enemy.enemyMissiles.length, threatText: el('threat-text')?.textContent };
+};
+window.__enemyArrowsDebug = () => {
+  const root = el('enemy-indicators');
+  return {
+    hidden: root?.classList.contains('hidden'),
+    chip: el('enemy-count-chip')?.textContent,
+    arrows: [...(el('enemy-arrow-layer')?.querySelectorAll('.enemy-arrow') || [])].map(a => ({
+      id: a.dataset.id,
+      dist: a.querySelector('.ea-dist')?.textContent,
+      rot: a.querySelector('svg')?.style.transform,
+      transform: a.style.transform,
+      near: a.classList.contains('near')
+    })),
+    fightersAlive: enemy?.fighters.filter(f => f.alive && f.spawnDelay <= 0).length || 0
+  };
+};
+window.__audioCheck = () => {
+  const kinds = SoundEngine.CUE_KINDS;
+  const failed = [];
+  sfx.ensure();
+  for (const k of kinds) {
+    try { sfx.cue(k); if (sfx.lastCue !== k) failed.push(k); }
+    catch (e) { failed.push(k + ':' + e.message); }
+  }
+  try { sfx.hit(); sfx.explode(0.3); sfx.updateGround(0.016, { driving: true, speed: 12 }); sfx.updateAmbient(0.016, { rain: 1, thunder: true }); }
+  catch (e) { failed.push('continuous:' + e.message); }
+  return {
+    ctxState: sfx.ctx?.state || null,
+    muted: sfx.muted,
+    hasContinuousNodes: !!(sfx.nodes?.vehGain && sfx.nodes?.rainGain),
+    kinds: kinds.length,
+    failed,
+    lastCue: sfx.lastCue
+  };
+};
+window.__lastCue = () => sfx.lastCue;
+window.__enemyArrowsRefresh = () => updateEnemyHUD();
+window.__stageCueTest = () => {
+  const e = enemy, f = e?.fighters?.[0];
+  if (!f || !missiles?.onHit) return null;
+  const ref = f.ref;
+  const out = [];
+  for (let k = 0; k < 3; k++) {
+    const res = applyTargetDamage(ref, 1, f.pos, 'missile');
+    missiles.onHit(ref, f.pos.clone(), res, 'missile');
+    out.push({ stage: res.stage, destroyed: res.destroyed, cue: sfx.lastCue });
+  }
+  return out;
 };

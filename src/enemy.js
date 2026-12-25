@@ -75,8 +75,9 @@ export class EnemySystem {
     this.enemyTurnRate = level.enemyTurnRate ?? (level.id === 'easy' ? 0.72 : level.id === 'hard' ? 1.12 : 0.92);
     this.enemySpeed = level.enemySpeed ?? (level.id === 'easy' ? 140 : level.id === 'hard' ? 190 : 165);
 
-    this.flareMax = level.flareCharges;
-    this.flareCharges = level.flareCharges;
+    // 干扰弹无限：仅受 1 秒发射冷却限制
+    this.flareMax = Infinity;
+    this.flareCharges = Infinity;
     this.flareCooldown = 0;
     this.flareRegen = 0;
 
@@ -665,6 +666,7 @@ export class EnemySystem {
     group.lookAt(m.pos.clone().sub(m.vel));
     this.root.add(group);
     this.enemyMissiles.push(m);
+    this.hooks.onEnemyFire?.({ targetType, source: f.name, pos: m.pos.clone(), missile: m });
     this.hooks.onThreat?.({ targetType, source: f.name, pos: m.pos.clone(), missile: m });
     return m;
   }
@@ -851,8 +853,6 @@ export class EnemySystem {
   /** 发射干扰弹：生成红外诱饵并诱骗附近来袭导弹 */
   useFlares(player) {
     if (this.flareCooldown > 0) return { ok: false, reason: 'cooldown' };
-    if (this.flareCharges <= 0) return { ok: false, reason: 'empty' };
-    this.flareCharges -= 1;
     this.flareCooldown = 1.0;
     this.hooks.onFlareFired?.();
     const yaw = player.yaw || 0, pitch = player.pitch || 0;
@@ -1062,7 +1062,7 @@ export class EnemySystem {
       const end = player.pos.clone().add(miss || new THREE.Vector3((k - 1) * 2.4, k * 0.6, 0));
       this._spawnTracerLine(start, end, true, 0.16);
     }
-    this.hooks.onEnemyGun?.(f, start, hit);
+    this.hooks.onEnemyGun?.(f, start, hit, 'fighter');
     if (hit) {
       this.burstFn?.(player.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 6, 2, (Math.random() - 0.5) * 6)), 0.55);
       this._damagePlayerPlane(1, 'enemy-gun', player.pos.clone());
@@ -1212,7 +1212,7 @@ export class EnemySystem {
     const aim = new THREE.Vector3(pp.x, pp.y + (player.onFoot ? 1.0 + (player.onFootJumpY || 0) : 1.4), pp.z);
     if (!hit) aim.add(new THREE.Vector3((Math.random() - 0.5) * 3.2, (Math.random() - 0.3) * 2.2, (Math.random() - 0.5) * 3.2));
     this._spawnTracerLine(muzzle, aim, true, 0.1);
-    this.hooks.onEnemyGun?.(s, muzzle, hit);
+    this.hooks.onEnemyGun?.(s, muzzle, hit, 'soldier');
     if (hit) {
       this.hooks.onGroundHit?.({
         damage: 1, source: 'soldier', from: s.pos.clone(), pos: aim.clone()
@@ -1226,12 +1226,8 @@ export class EnemySystem {
     if (this.disposed || !player) return;
     this._dbgPlayerPos = player.pos;
     this.clock += dt;
-    // 干扰弹冷却与装填
+    // 干扰弹仅有发射冷却，弹药无限
     if (this.flareCooldown > 0) this.flareCooldown = Math.max(0, this.flareCooldown - dt);
-    if (this.flareCharges < this.flareMax) {
-      this.flareRegen += dt;
-      if (this.flareRegen >= 2.6) { this.flareRegen = 0; this.flareCharges += 1; }
-    }
     // 敌机
     this.fighters.forEach((f, i) => this._updateFighter(f, dt, player, i));
     // 僚机
@@ -1302,7 +1298,7 @@ export class EnemySystem {
       wingmenAlive, wingmenTotal: this.wingmen.length,
       kills: this.kills, losses: this.losses,
       playerHp: this.playerHp, playerMaxHp: this.playerMaxHp, playerDown: this.playerDown,
-      flareCharges: this.flareCharges, flareMax: this.flareMax, flareCooldown: this.flareCooldown,
+      flareCharges: this.flareCharges, flareMax: this.flareMax, flareCooldown: this.flareCooldown, flareUnlimited: true,
       threat, wingThreat, near,
       enemyMissiles: this.enemyMissiles.length, wingMissiles: this.wingMissiles.length
     };
@@ -1315,7 +1311,7 @@ export class EnemySystem {
       level: this.level.id,
       kills: this.kills, losses: this.losses,
       playerHp: this.playerHp, playerMaxHp: this.playerMaxHp,
-      flares: this.flareCharges, flareCooldown: +this.flareCooldown.toFixed(2),
+      flares: '∞', flareUnlimited: true, flareCooldown: +this.flareCooldown.toFixed(2),
       fighters: this.fighters.map(f => ({ name: f.name, alive: f.alive, hp: f.hp, stage: f.stage, pos: f.pos.toArray().map(v => Math.round(v)), delay: +f.spawnDelay.toFixed(1) })),
       soldiers: this.soldiers.map(s => ({ name: s.name, alive: s.alive, hp: s.hp, stage: s.stage, pos: s.pos.toArray().map(v => Math.round(v)) })),
       barrels: this.barrels.map(b => ({ name: b.name, alive: b.alive, hp: b.hp, stage: b.stage })),

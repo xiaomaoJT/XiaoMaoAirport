@@ -319,7 +319,7 @@ export class GroundMode {
       this.vy = 7.8;
       this.jumpY = 0.01;
       this.cd.jump = 0.35;
-      return { kind, msg: null };
+      return { kind, sfx: 'jump', msg: null };
     }
 
     if (kind === 'melee') {
@@ -331,7 +331,7 @@ export class GroundMode {
       const name = hit.target?.name || '目标';
       const msg = hit.res?.destroyed ? `👊 一拳击毁 ${name}！`
         : hit.res?.stage === 2 ? `👊 打中 ${name}，着火啦！` : `👊 打中 ${name}，冒烟了！`;
-      return { kind, sfx: 'impact', msg };
+      return { kind, sfx: hit.res?.destroyed ? 'hit' : hit.res?.stage === 2 ? 'fire' : hit.res?.stage === 1 ? 'smoke' : 'impact', msg };
     }
 
     if (kind === 'shoot') {
@@ -346,7 +346,11 @@ export class GroundMode {
       const name = shot.target.name;
       const msg = shot.res?.destroyed ? `🔫 击毁 ${name}！`
         : shot.res?.stage === 2 ? `🔫 打中 ${name}，着火啦！` : `🔫 打中 ${name}，冒烟了！`;
-      return { kind, sfx: 'rifle', sfx2: shot.res?.destroyed ? 'explode' : 'impact', msg };
+      return {
+        kind, sfx: 'rifle',
+        sfx2: shot.res?.destroyed ? 'hit' : shot.res?.stage === 2 ? 'fire' : shot.res?.stage === 1 ? 'smoke' : 'impact',
+        msg
+      };
     }
 
     if (kind === 'molotov') {
@@ -607,6 +611,7 @@ export class GroundMode {
     this.camPos.set(wp.x + Math.sin(this.yaw) * 14, wp.y + 6, wp.z + Math.cos(this.yaw) * 14);
     this.snapCamera();
     this.updatePrompt();
+    this.onEvent?.('board', { mode: 'vehicle' });
   }
 
   exitVehicle() {
@@ -632,6 +637,7 @@ export class GroundMode {
     this.mode = 'walk';
     this.speed = 0;
     this.updatePrompt();
+    this.onEvent?.('board', { mode: 'walk' });
   }
 
   snapCamera() {
@@ -733,7 +739,11 @@ export class GroundMode {
         if (dy > 0.25) {
           this.camYaw = wrapPi(this.camYaw + wrapPi(this.yaw - this.camYaw) * Math.min(1, dt * 0.85));
         }
+        const prevPhase = this.walkPhase;
         this.walkPhase += dt * (7 + 6 * mag);
+        if (!this.airborne && Math.floor(this.walkPhase / Math.PI) !== Math.floor(prevPhase / Math.PI)) {
+          this.onEvent?.('step', { moving: true });
+        }
       } else {
         this.walkPhase *= Math.max(0, 1 - 8 * dt);
       }
@@ -741,7 +751,10 @@ export class GroundMode {
       if (this.airborne) {
         this.vy -= 24 * dt;
         this.jumpY += this.vy * dt;
-        if (this.jumpY <= 0) { this.jumpY = 0; this.airborne = false; this.vy = 0; }
+        if (this.jumpY <= 0) {
+          this.jumpY = 0; this.airborne = false; this.vy = 0;
+          this.onEvent?.('land', {});
+        }
       }
       this.character.rotation.y = this.yaw;
       const p = this.character.position;

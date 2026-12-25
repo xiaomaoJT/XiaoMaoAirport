@@ -1618,3 +1618,34 @@ body[data-menu-tab]:not([data-menu-tab="planes"]) #livery-row { display: none; }
   .enemy-rules-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
   .enemy-rules-grid b { font-size: 9px; }
 }
+
+/* 敌机方位指示环：围绕画面中心的小箭头，数量 = 存活敌机数，低透明度不挡视线 */
+.enemy-indicators {
+  position: fixed; inset: 0; z-index: 4; pointer-events: none; overflow: hidden;
+}
+.enemy-arrow-layer { position: absolute; inset: 0; }
+.enemy-arrow {
+  position: absolute; left: 0; top: 0; width: 22px; height: 22px;
+  margin: -11px 0 0 -11px; color: #ff6173; opacity: 0.74;
+  filter: drop-shadow(0 0 4px rgba(255, 70, 90, 0.55));
+  will-change: transform;
+}
+.enemy-arrow svg {
+  width: 18px; height: 18px; display: block;
+  transform-origin: 50% 50%;
+}
+.enemy-arrow.near { color: #ffd24a; opacity: 0.96; filter: drop-shadow(0 0 6px rgba(255, 190, 60, 0.7)); }
+.enemy-arrow .ea-dist {
+  position: absolute; top: 19px; left: 50%; transform: translateX(-50%);
+  font-family: var(--mono); font-size: 9px; color: #ffd6da;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.9); white-space: nowrap;
+}
+.enemy-count-chip {
+  position: absolute; left: 50%; transform: translateX(-50%);
+  padding: 2px 10px; border-radius: 999px;
+  font-family: var(--mono); font-size: 10px; letter-spacing: 0.4px;
+  color: #ffb0b8; background: rgba(24, 10, 16, 0.42);
+  border: 1px solid rgba(255, 97, 115, 0.34);
+  backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
+  opacity: 0.7; white-space: nowrap;
+}
