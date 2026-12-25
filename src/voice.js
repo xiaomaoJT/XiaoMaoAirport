@@ -8,6 +8,8 @@ export class VoiceGuide {
     this.lastText = '';
     this.lastTime = 0;
     this.subtitleEl = document.getElementById('guide-text');
+    this.subtitleHost = document.getElementById('hud-top-center');
+    this.subtitleTimer = null;
     this.audioCtx = null;
   }
 
@@ -26,6 +28,11 @@ export class VoiceGuide {
   /** 仅显示字幕，不发声（用于高频按钮反馈，避免误播报与刷屏） */
   subtitle(text) {
     if (this.subtitleEl) this.subtitleEl.textContent = text;
+    if (this.subtitleHost) {
+      this.subtitleHost.classList.add('live');
+      clearTimeout(this.subtitleTimer);
+      this.subtitleTimer = setTimeout(() => this.subtitleHost.classList.remove('live'), 4800);
+    }
   }
 
   say(text, { force = false, priority = false, subtitleOnly = false } = {}) {

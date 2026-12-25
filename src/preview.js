@@ -278,6 +278,162 @@ function buildWeatherDiorama(weather, hour) {
   };
 }
 
+/** 敌军演习沙盘：蓝方僚机编队 vs 红方敌机/敌兵/油桶，演示三阶段命中与干扰弹 */
+function buildEnemyDiorama(data = {}) {
+  const enabled = data.enabled !== false;
+  const levelId = data.levelId || 'normal';
+  const difficulty = { easy: 1, normal: 2, hard: 3 }[levelId] || 2;
+  const g = new THREE.Group();
+  g.add(miniAirport(false));
+
+  const blue = std('#2b9fe8', { roughness: 0.35, metalness: 0.45 });
+  const red = std('#e03a2f', { roughness: 0.4, metalness: 0.35 });
+  const bright = std('#ffd24a', { emissive: '#ff9a2a', emissiveIntensity: 0.8 });
+  const dark = std('#343e48', { roughness: 0.6, metalness: 0.3 });
+
+  // 我方主机 + 僚机（开启敌军时才有僚机编队）
+  const hero = miniPlane('#e8f4ff', 1.0);
+  hero.position.set(0, 6.2, 0);
+  g.add(hero);
+  const wingmen = [];
+  if (enabled) {
+    for (const side of [-1, 1]) {
+      const w = miniPlane('#39c4f5', 0.62);
+      w.position.set(side * 5.2, 5.6, 2.5);
+      g.add(w);
+      wingmen.push({ mesh: w, side, baseY: 5.6 });
+    }
+  }
+
+  // 敌机（数量随难度 1~3），围着我方盘旋
+  const fighters = [];
+  if (enabled) {
+    for (let i = 0; i < difficulty; i++) {
+      const f = miniPlane('#e03a2f', 0.62);
+      f.traverse(o => {
+        if (o.isMesh && o.material && o.material.color && o.material.color.getHexString() !== '1c88d8') {
+          o.material = red;
+        }
+      });
+      g.add(f);
+      fighters.push({ mesh: f, angle: i * (Math.PI * 2 / difficulty) + 0.6, radius: 9.6 + i * 1.4 });
+    }
+  }
+
+  // 营地：红色油桶 + 小人 + 三阶段受损示意（烟雾 → 火焰 → 爆炸星）
+  const camp = new THREE.Group();
+  camp.position.set(7.2, 0, 4.4);
+  g.add(camp);
+  const barrels = [];
+  for (let i = 0; i < 3; i++) {
+    const b = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.32, 0.9, 10), red);
+    b.position.set((i - 1) * 0.95, 0.45, -0.6);
+    camp.add(b);
+    barrels.push(b);
+  }
+  const soldiers = [];
+  for (let i = 0; i < 3; i++) {
+    const s = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.18, 0.55, 3, 8), red);
+    body.position.y = 0.5; s.add(body);
+    const head = new THREE.Mesh(new THREE.SphereGeometry(0.16, 8, 8), dark);
+    head.position.y = 1.05; s.add(head);
+    s.position.set((i - 1) * 1.15, 0, 1.2);
+    camp.add(s);
+    soldiers.push(s);
+  }
+  // 冒烟 + 火焰阶段示意（仅敌军开启时）
+  const damageFx = new THREE.Group();
+  damageFx.position.set(7.2, 0, 3.6);
+  g.add(damageFx);
+  const smoke = [];
+  const flames = [];
+  if (enabled) {
+    const smokeMat = std('#7b8790', { transparent: true, opacity: 0.65 });
+    const fireMat = std('#ff7a2f', { emissive: '#ff4a12', emissiveIntensity: 1.4, transparent: true, opacity: 0.9 });
+    for (let i = 0; i < 5; i++) {
+      const s = new THREE.Mesh(new THREE.SphereGeometry(0.28 + i * 0.04, 8, 6), smokeMat.clone());
+      s.position.set((i % 2 ? 0.25 : -0.25), 0.7 + i * 0.45, 0);
+      damageFx.add(s); smoke.push(s);
+      const f = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.85, 6), fireMat.clone());
+      f.position.set(Math.sin(i * 2) * 0.32, 0.45, Math.cos(i * 2) * 0.32);
+      damageFx.add(f); flames.push(f);
+    }
+  }
+
+  // 追踪导弹 + 干扰弹
+  const missiles = [];
+  const flares = [];
+  if (enabled) {
+    for (let i = 0; i < 2; i++) {
+      const m = new THREE.Group();
+      const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.11, 0.7, 3, 8), bright);
+      body.rotation.x = Math.PI / 2; m.add(body);
+      const trail = new THREE.Mesh(new THREE.ConeGeometry(0.16, 0.9, 6),
+        std('#ffb35c', { emissive: '#ff7a2f', emissiveIntensity: 1.1, transparent: true, opacity: 0.65 }));
+      trail.rotation.x = -Math.PI / 2; trail.position.z = 0.8; m.add(trail);
+      g.add(m);
+      missiles.push({ mesh: m, phase: i * 0.5 });
+    }
+    const flareMat = std('#fff1b0', { emissive: '#ffae3a', emissiveIntensity: 2 });
+    for (let i = 0; i < 6; i++) {
+      const f = new THREE.Mesh(new THREE.SphereGeometry(0.13, 6, 6), flareMat);
+      g.add(f); flares.push({ mesh: f, i });
+    }
+  }
+
+  return {
+    group: g,
+    env: enabled
+      ? { sky: '#213a56', fog: 0.004, key: 2.4, hemi: 0.7 }
+      : { sky: '#5f93c4', fog: 0.003, key: 2.8, hemi: 0.8 },
+    viewAngle: { theta: 0.85, phi: 0.48, autoRotate: false },
+    animate: (dt, t) => {
+      hero.position.y = 6.2 + Math.sin(t * 1.3) * 0.3;
+      hero.rotation.z = Math.sin(t * 0.9) * 0.08;
+      for (const w of wingmen) {
+        w.mesh.position.x = w.side * (5.2 + Math.sin(t * 1.1 + w.side) * 0.35);
+        w.mesh.position.y = w.baseY + Math.sin(t * 1.6 + w.side) * 0.25;
+        w.mesh.rotation.z = Math.sin(t * 1.1 + w.side) * 0.09;
+      }
+      for (const f of fighters) {
+        const a = f.angle + t * 0.42;
+        f.mesh.position.set(Math.cos(a) * f.radius, 6.8 + Math.sin(a * 2) * 0.9, Math.sin(a) * f.radius);
+        f.mesh.rotation.y = -a + Math.PI / 2;
+        f.mesh.rotation.z = 0.22;
+      }
+      smoke.forEach((s, i) => {
+        const p = (t * 0.55 + i * 0.2) % 1;
+        s.position.y = 0.7 + p * 2.7;
+        s.scale.setScalar(0.7 + p * 1.1);
+        s.material.opacity = 0.65 * (1 - p);
+      });
+      flames.forEach((f, i) => {
+        f.scale.y = 0.8 + Math.sin(t * 11 + i * 1.7) * 0.35;
+        f.rotation.y = t * 2 + i;
+      });
+      missiles.forEach((m, i) => {
+        const p = (t * (0.55 + i * 0.12) + m.phase) % 1;
+        const a = fighters[i % fighters.length]?.angle + t * 0.42 || 0;
+        const sx = Math.cos(a) * (9.6 + i * 1.4), sy = 6.8, sz = Math.sin(a) * (9.6 + i * 1.4);
+        const ex = Math.sin(t * 0.5 + i) * 2.5, ey = 6.2, ez = 0;
+        m.mesh.position.set(sx + (ex - sx) * p, sy + (ey - sy) * p, sz + (ez - sz) * p);
+        m.mesh.lookAt(ex, ey, ez);
+      });
+      flares.forEach((f, i) => {
+        const p = (t * 0.9 + i * 0.16) % 1;
+        f.mesh.position.set(
+          -2.2 + Math.sin(i * 2.1) * 1.8 * p,
+          6.2 - p * 3.2,
+          1.5 + Math.cos(i * 2.1) * 1.8 * p
+        );
+        f.mesh.scale.setScalar(Math.max(0.05, 1 - p));
+      });
+      barrels.forEach((b, i) => { b.rotation.y = Math.sin(t * 0.7 + i) * 0.12; });
+    }
+  };
+}
+
 /**
  * 首页中央模拟展示：按 Tab 与当前选择生成实时 3D 内容
  * @returns {Promise<{group, env?, animate?}>}
@@ -300,6 +456,7 @@ export async function buildPreview(kind, data = {}) {
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.06; g.add(ring);
     return { group: g };
   }
+  if (kind === 'enemy') return buildEnemyDiorama(data);
   if (kind === 'maps') return buildMapDiorama(data.map);
   if (kind === 'weather') return buildWeatherDiorama(data.weather, data.hour);
   if (kind === 'view') {

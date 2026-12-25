@@ -1,8 +1,10 @@
 import * as THREE from 'three';
+import { applyTargetDamage } from './damage.js';
 
 /**
- * 导弹与命中特效（儿童向卡通写实风格：亮色尾焰 + 火球 + 烟花火星）
- * 仅战斗机可用；统一锁定 TrafficSystem（空中航班）与 WorldLifeSystem（车辆、列车、轮船、行人、地标）。
+ * 导弹与机枪系统（三阶段打击：冒烟 → 着火 → 爆炸）
+ * 战斗机/可攻击机型使用；统一锁定 TrafficSystem（空中航班）、WorldLifeSystem（车辆/列车/轮船/行人/地标）
+ * 与 EnemySystem（敌军飞机/士兵/油桶）。每次命中扣 1 点，第 3 次命中才击毁。
  */
 /** 导弹锁定与机枪命中距离上限：必须靠近目标才能击中，不能远距离乱点命中 */
 export const LOCK_RANGE = 1300;
@@ -30,11 +32,13 @@ export class MissileSystem {
     this.tracerGeo = new THREE.CylinderGeometry(0.10, 0.10, 140, 5);
     this.tracerGeo.rotateX(Math.PI / 2);
     this.side = 1;
-    this.onHit = null;       // (target, pos) => void
+    this.onHit = null;       // (target, pos, result, weapon) => void
     this.onExpire = null;    // () => void
     this.lastLock = null;    // 最近一次发射是否锁定目标（用于 HUD 提示）
     this.lastGunHit = false;
     this.lastGunHitTarget = null;
+    this.lastHitResult = null;
+    this.gunDamageAt = new Map(); // 同一目标两次机炮伤害的最小间隔，保证冒烟/着火阶段看得见
 
     this.bodyGeo = new THREE.CylinderGeometry(0.16, 0.20, 3.2, 8);
     this.bodyGeo.rotateX(Math.PI / 2); // 沿 -Z 指向前方
@@ -63,6 +67,8 @@ export class MissileSystem {
       m.group.traverse(o => { if (o.material) o.material.dispose(); });
     }
     this.missiles = [];
+    this.gunDamageAt?.clear();
+    this.lastHitResult = null;
     for (const b of this.bursts) {
       this.root.remove(b.group);
       b.group.traverse(o => { if (o.material) o.material.dispose(); });
@@ -124,13 +130,13 @@ export class MissileSystem {
     return true;
   }
 
-  /** 所有可打击目标（空中 + 地面 + 海面） */
+  /** 所有可打击目标（空中 + 地面 + 海面 + 敌军），排除我方僚机等友军单位 */
   getTargets() {
     const out = [];
     for (const p of this.providers) {
       if (p?.getTargets) out.push(...p.getTargets());
     }
-    return out;
+    return out.filter(t => t && t.alive !== false && t.faction !== 'friendly');
   }
 
   _destroyTarget(target) {
@@ -158,7 +164,7 @@ export class MissileSystem {
       this.root.add(mesh);
       this.tracers.push({ mesh, age: 0 });
     }
-    // 前方 1100m / 9° 锥内命中判定：必须抵近扫射才能击落
+    // 前方 1100m / 9° 锥内命中判定：必须抵近扫射才能命中
     let hit = null, best = Infinity;
     for (const t of this.getTargets()) {
       const to = t.position.clone().sub(flight.pos);
@@ -170,10 +176,21 @@ export class MissileSystem {
     }
     this.lastGunHit = !!hit;
     this.lastGunHitTarget = hit || null;
+    this.lastHitResult = null;
     if (hit) {
-      this.spawnBurst(hit.position, Math.min(1.4, Math.max(0.7, (hit.radius || 8) / 22)));
-      this._destroyTarget(hit);
-      this.onHit?.(hit, hit.position.clone());
+      const now = performance.now();
+      const prev = this.gunDamageAt.get(hit.id) || 0;
+      // 同一目标 0.26s 内只结算一次伤害：连射时也能依次看到冒烟 → 着火 → 爆炸
+      if (now - prev >= 260) {
+        this.gunDamageAt.set(hit.id, now);
+        if (this.gunDamageAt.size > 96) this.gunDamageAt.clear();
+        const res = applyTargetDamage(hit, 1, hit.position, 'gun');
+        this.lastHitResult = res;
+        this.spawnBurst(hit.position, res.destroyed
+          ? Math.min(1.4, Math.max(0.7, (hit.radius || 8) / 22))
+          : 0.5);
+        this.onHit?.(hit, hit.position.clone(), res, 'gun');
+      }
     }
     return true;
   }
@@ -216,6 +233,7 @@ export class MissileSystem {
     const dir = m.vel.clone().normalize();
     let best = null, bestScore = Infinity;
     for (const t of this.getTargets()) {
+      if (t.faction === 'friendly') continue;
       const to = t.position.clone().sub(m.pos);
       const dist = to.length();
       if (dist > maxDist || dist < 1) continue;
@@ -287,9 +305,12 @@ export class MissileSystem {
       const fuse = m.target?.kind === 'landmark' || (m.target?.radius || 0) > 40 ? 48 : 24;
       if (m.target && m.target.alive && m.target.position.distanceTo(m.pos) < fuse) hit = m.target;
       if (hit) {
-        this.spawnBurst(m.pos, Math.min(1.8, Math.max(0.9, (hit.radius || 12) / 22)));
-        this._destroyTarget(hit);
-        this.onHit?.(hit, m.pos.clone());
+        const res = applyTargetDamage(hit, m.damage || 1, m.pos, 'missile');
+        this.spawnBurst(m.pos, res.destroyed
+          ? Math.min(1.8, Math.max(0.9, (hit.radius || 12) / 22))
+          : (hit.kind === 'landmark' ? 1.25 : 0.75));
+        this.lastHitResult = res;
+        this.onHit?.(hit, m.pos.clone(), res, 'missile');
       }
       const groundY = this.traffic?.getHeight?.(m.pos.x, m.pos.z) || 0;
       const hitGround = m.pos.y < groundY + 2;

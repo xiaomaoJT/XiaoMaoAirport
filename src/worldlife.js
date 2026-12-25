@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { loadGLB } from './gltf-loader.js';
 import { QUALITY_PRESET, IS_PHONE } from './device.js';
+import { stageFromHp } from './damage.js';
 
 /**
  * 自由世界生命系统：公路车流、铁路列车、海面航运、行人、地标建筑。
@@ -193,7 +194,10 @@ export class WorldLifeSystem {
       baseT: opts.t || 0,
       yaw: 0,
       bob: this.rand() * Math.PI * 2,
-      collider: null
+      collider: null,
+      hp: 3,
+      maxHp: 3,
+      stage: 0
     };
     e.ref = {
       id: `life-${this.entities.length}`,
@@ -202,6 +206,10 @@ export class WorldLifeSystem {
       radius: opts.radius,
       position: holder.position,
       alive: true,
+      faction: 'neutral',
+      hp: e.hp,
+      maxHp: e.maxHp,
+      stage: 0,
       provider: this,
       entity: e
     };
@@ -615,9 +623,49 @@ export class WorldLifeSystem {
     return best;
   }
 
+  /** 持续特效的挂点高度与整体缩放（按目标类型/尺寸） */
+  _fxY(e) {
+    switch (e.kind) {
+      case 'person': return 2.1;
+      case 'car': return 2.0;
+      case 'train': return 3.4;
+      case 'ship': return 13;
+      case 'landmark': return (e.height || 30) * 0.82;
+      default: return 2;
+    }
+  }
+
+  _fxScale(e) {
+    switch (e.kind) {
+      case 'person': return 0.55;
+      case 'car': return 1.0;
+      case 'train': return 1.35;
+      case 'ship': return 2.6;
+      case 'landmark': return Math.max(2.0, (e.width || e.radius * 2 || 30) * 0.085);
+      default: return 1;
+    }
+  }
+
+  /** 三阶段受击：冒烟 → 着火 → 爆炸击毁 */
+  applyHit(target, damage = 1, pos = null, source = 'player') {
+    const e = this.entities.find(x => x.ref === target || x === target);
+    if (!e || !e.alive) return { destroyed: false, stage: 0, hp: 0, maxHp: 3, skipped: true };
+    e.hp = Math.max(0, e.hp - Math.max(0.5, damage));
+    if (e.hp <= 0) {
+      this.destroy(target);
+      return { destroyed: true, stage: 3, hp: 0, maxHp: e.maxHp };
+    }
+    e.stage = stageFromHp(e.hp, e.maxHp);
+    e.ref.hp = e.hp;
+    e.ref.stage = e.stage;
+    this.world.damageFX?.setStage(e.ref, e.holder, e.stage, { y: this._fxY(e), scale: this._fxScale(e) });
+    return { destroyed: false, stage: e.stage, hp: e.hp, maxHp: e.maxHp };
+  }
+
   destroy(target) {
     const e = this.entities.find(x => x.ref === target || x === target);
     if (!e || !e.alive) return false;
+    this.world.damageFX?.remove(e.ref.id);
     e.alive = false;
     e.ref.alive = false;
     e.holder.visible = false;
@@ -633,6 +681,10 @@ export class WorldLifeSystem {
   _respawn(e) {
     e.alive = true;
     e.ref.alive = true;
+    e.hp = e.maxHp;
+    e.stage = 0;
+    e.ref.hp = e.hp;
+    e.ref.stage = 0;
     e.holder.visible = true;
     if (e.collider) {
       this.world.buildingColliders = this.world.buildingColliders || [];

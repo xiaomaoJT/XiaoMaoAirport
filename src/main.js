@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { PLANES, MODES, MISSIONS } from './config.js';
+import { PLANES, MODES, MISSIONS, ENEMY_LEVELS } from './config.js';
+import { EnemySystem } from './enemy.js';
 import { MAPS, getMap } from './maps.js';
 import { World, worldTerrainHeight, worldReady, WEATHER_PRESETS } from './world.js';
 import { CameraDirector, CAMERA_VIEWS } from './camera.js';
@@ -72,6 +73,8 @@ const store = Object.assign({
   livery: 'factory',      // 当前涂装
   startMode: 'plane',     // 'plane' | 'vehicle'：首页直接选汽车时从驾驶座开局
   vehicle: VEHICLES[0].id,
+  enemyEnabled: false,    // 敌军演习开关：开启后有敌机/敌兵进攻，并配僚机护航
+  enemyLevel: 'normal',   // 敌军难度：easy / normal / hard
   achievements: [],       // 已解锁成就
   stats: createStats()    // 飞行统计（成就依据）
 }, loadSave());
@@ -99,6 +102,15 @@ const explosion = new Explosion(scene);
 let missiles = null;      // 战斗机导弹系统
 let nav = null;           // 自动导航 / 掉头 / 降落
 let ground = null;        // 地面人物步行与车辆驾驶
+let enemy = null;         // 敌军演习系统（EnemySystem）
+let enemyHudSig = '';     // 敌军 HUD 上次渲染特征，避免每帧重排 DOM
+let threatVoiceAt = 0;
+let threatAlarmAt = 0;
+let nearWarnAt = 0;
+let lastEnemyGunSfx = 0;
+let lastWingFireSfx = 0;
+let lastExplodeSfx = 0;
+let lastHitFlashAt = 0;
 let selectedRunway = { airport: 'xm', index: 0 };
 
 const el = (id) => document.getElementById(id);
@@ -296,6 +308,7 @@ function renderMenu() {
   renderViewList();
   renderQualityList();
   renderLiveryRow();
+  renderEnemyOptions();
   showAdvancedHUD(store.advHud);
   updateBadgeCount();
   updateLaunchSummary();
@@ -315,12 +328,66 @@ function updateLaunchSummary() {
   const items = store.startMode === 'vehicle'
     ? [['车辆', vehicle], ['地图', map], ['天气', `${weather} ${hour}`], ['玩法', '驾驶开局 · 可下车登机']]
     : [['机型', plane], ['任务', mission], ['地图', map], ['天气', `${weather} ${hour}`]];
+  if (store.enemyEnabled) {
+    const lv = ENEMY_LEVELS[store.enemyLevel] || ENEMY_LEVELS.normal;
+    items.push(['敌军', `${lv.name} · 战损比 ${lv.targetRatio}`]);
+  }
   box.innerHTML = items.map(([k, v]) =>
     `<span class="sum-item"><span class="sum-label">${k}</span><b>${v}</b></span>`
   ).join('');
   const bm = el('brief-mission'), bo = el('brief-mode');
   if (bm) bm.textContent = mission;
   if (bo) bo.textContent = mode;
+}
+
+/* ---------- 首页「敌方」Tab：敌军开关与难度（含战损比说明） ---------- */
+function renderEnemyOptions() {
+  const tog = el('enemy-toggle');
+  if (tog) {
+    tog.classList.toggle('active', !!store.enemyEnabled);
+    tog.setAttribute('aria-pressed', store.enemyEnabled ? 'true' : 'false');
+    tog.innerHTML = store.enemyEnabled
+      ? '<span class="et-dot on"></span><span class="et-text"><b>敌军演习：已开启</b><small>敌机 / 敌兵会进攻，僚机伴飞护航</small></span><span class="et-state">ON</span>'
+      : '<span class="et-dot"></span><span class="et-text"><b>敌军演习：已关闭</b><small>自由飞行，不会受到攻击</small></span><span class="et-state">OFF</span>';
+    tog.onclick = () => {
+      store.enemyEnabled = !store.enemyEnabled;
+      save(store);
+      renderMenu();
+      refreshMenuPreview(true);
+      voice.say(store.enemyEnabled ? '敌军演习开启，僚机会跟着你' : '敌军演习关闭，自由飞行', { subtitleOnly: true });
+    };
+  }
+  const box = el('enemy-level-list');
+  if (box) {
+    box.innerHTML = '';
+    for (const id of ['easy', 'normal', 'hard']) {
+      const lv = ENEMY_LEVELS[id];
+      const b = document.createElement('button');
+      b.className = 'pick-card enemy-level-card' + (store.enemyLevel === id ? ' active' : '');
+      b.dataset.level = id;
+      b.innerHTML =
+        `<span class="title">${lv.icon} ${lv.name}</span>` +
+        `<span class="sub">${lv.sub}</span>` +
+        `<span class="enemy-level-stats">` +
+          `<i class="ratio">战损比 ${lv.targetRatio}</i>` +
+          `<i>敌机 ${lv.planes}</i><i>僚机 ${lv.wingmen}</i><i>机体 ${lv.playerHp}</i>` +
+        `</span>`;
+      b.onclick = () => {
+        store.enemyLevel = id;
+        save(store);
+        renderMenu();
+        refreshMenuPreview(true);
+      };
+      box.appendChild(b);
+    }
+  }
+  const info = el('enemy-brief');
+  if (info) {
+    const lv = ENEMY_LEVELS[store.enemyLevel] || ENEMY_LEVELS.normal;
+    info.textContent = store.enemyEnabled
+      ? `${lv.hint}。本档：战损比目标 ${lv.targetRatio}，敌机 ${lv.planes} 架 / 敌兵 ${lv.soldiers} 人 / 油桶 ${lv.barrels} 个，僚机 ${lv.wingmen} 架。`
+      : '开启后：敌机会发射导弹与机炮、地面敌兵会射击，我方会多出跟随的僚机；按「干扰弹」可诱骗来袭导弹，用摇杆急转弯也能躲开。';
+  }
 }
 
 /* ---------- 涂装选择 ---------- */
@@ -637,7 +704,8 @@ function refreshMenuPreview(force = false) {
   const key = activeMenuTab === 'vehicles' ? `veh:${store.vehicle}`
     : activeMenuTab === 'maps' ? `map:${store.map}`
       : activeMenuTab === 'weather' ? `wx:${store.weather}:${store.hour}`
-        : `view:${store.view}`;
+        : activeMenuTab === 'enemy' ? `enemy:${store.enemyEnabled ? 1 : 0}:${store.enemyLevel}`
+          : `view:${store.view}`;
   if (!force && key === lastPreviewKey) return;
   lastPreviewKey = key;
   if (activeMenuTab === 'vehicles') {
@@ -654,6 +722,12 @@ function refreshMenuPreview(force = false) {
     const h = `${String(store.hour).padStart(2, '0')}:00`;
     setPreviewSpecs(['天气', '时刻', '风', '能见度'], [w.name, h, `${world?.windVector ? Math.round(world.windVector.length() * 1.94384) : 6} kt`, store.weather === 'fog' ? '低' : '良好'], '🌤 实时天气模拟');
     stageLoading(`正在模拟 ${w.name}…`, hangar.showPreview('weather', { weather: store.weather, hour: store.hour }));
+  } else if (activeMenuTab === 'enemy') {
+    const lv = ENEMY_LEVELS[store.enemyLevel] || ENEMY_LEVELS.normal;
+    setPreviewSpecs(['难度', '战损比', '敌方兵力', '我方僚机'], [
+      `${lv.icon} ${lv.name}`, lv.targetRatio, `敌机 ${lv.planes} · 敌兵 ${lv.soldiers}`, `${lv.wingmen} 架`
+    ], store.enemyEnabled ? '⚔ 空战对抗模拟' : '🕊 和平巡航模拟');
+    stageLoading(`正在装载 ${lv.name} 敌军演习…`, hangar.showPreview('enemy', { enabled: !!store.enemyEnabled, levelId: store.enemyLevel }));
   } else if (activeMenuTab === 'view') {
     const v = CAMERA_VIEWS.find(x => x.id === store.view) || CAMERA_VIEWS[0];
     setPreviewSpecs(['视角', '视野', '位置', '操作'], [v.name, `FOV ${v.fov}°`, '见蓝色机位', '飞行中滑动可环视'], '🎥 机位模拟展示');
@@ -728,17 +802,33 @@ function startMission(spawn = null, planeId = null) {
   missiles.life = world.life;
   missiles.providers = [world.traffic, world.life].filter(Boolean);
   missiles.reset(planeConfig.role === 'fighter' ? (planeConfig.missiles || 8) : 0);
-  missiles.onHit = (target) => {
-    sfx.hit();
-    store.stars += 1;
-    save(store);
-    renderMenu();
-    const verb = target.kind === 'person' ? '命中' : '击毁';
-    markEvent(flightLog, flightElapsed, `${verb} ${target.name}`);
-    showAlert(`🎯 命中！${target.name} 已${verb}  ★+1`, 1800);
-    voice.say('命中目标', { force: true });
+  missiles.onHit = (target, pos, res, weapon) => {
+    if (!res) return;
+    // 三阶段打击：冒烟 → 着火 → 爆炸击毁；只有最终击毁才加星
+    if (res.destroyed) {
+      sfx.hit();
+      store.stars += 1;
+      save(store);
+      renderMenu();
+      markEvent(flightLog, flightElapsed, `击毁 ${target.name}`);
+      showAlert(`🎯 击毁 ${target.name}！ ★+1`, 1800);
+      voice.say('击毁目标', { force: true });
+    } else if (res.stage === 1) {
+      sfx.cue('impact');
+      markEvent(flightLog, flightElapsed, `命中 ${target.name}（冒烟）`);
+      showAlert(`💥 命中 ${target.name}：冒烟了！再打 2 次就爆炸`, 1500);
+      voice.subtitle('命中，目标冒烟了');
+    } else if (res.stage === 2) {
+      sfx.cue('impact');
+      markEvent(flightLog, flightElapsed, `命中 ${target.name}（着火）`);
+      showAlert(`🔥 ${target.name} 着火啦！再打 1 次就爆炸`, 1600);
+      voice.subtitle('目标着火啦，再来一下');
+    }
     updateBoostMissileHUD();
   };
+  // 敌军演习：按首页开关与难度创建敌机/敌兵/僚机，并把敌军目标并入统一打击目标池
+  setupEnemy(startPt);
+  missiles.providers = [world.traffic, world.life, enemy].filter(Boolean);
   updateBoostMissileHUD();
   flightElapsed = 0;
   accumulator = 0;
@@ -1129,6 +1219,8 @@ function triggerCrash(reason = '') {
   if (crashed) return;
   crashed = true;
   clearGunHold();
+  enemy?.onPlayerCrash();
+  updateEnemyHUD();
   markEvent(flightLog, flightElapsed, reason || '发生碰撞');
   cockpit?.clearHeldInputs();
   store.stats.crashes += 1;
@@ -1157,6 +1249,8 @@ function finishMission() {
   const ms = missionState;
   clearGunHold();
   phase = 'result';
+  el('enemy-panel')?.classList.add('hidden');
+  el('threat-bar')?.classList.add('hidden');
   voice.stop();
   sfx.silence();
 
@@ -1197,6 +1291,9 @@ function backToMenu() {
   crashed = false;
   explosion.clear();
   missiles?.clear();
+  disposeEnemy();
+  updateEnemyHUD();
+  el('damage-flash')?.classList.remove('show');
   ground?.stop();
   show('ground-hud', false);
   show('nav-modal', false);
@@ -1368,6 +1465,7 @@ let parentQuestion = null;
 let gearPressTimer = null;
 
 function openParent() {
+  if (!el('parent-modal')?.classList.contains('hidden')) return;
   const a = 3 + Math.floor(Math.random() * 8);
   const b = 2 + Math.floor(Math.random() * 9);
   parentQuestion = a + b;
@@ -1379,6 +1477,7 @@ function openParent() {
   setTimeout(() => el('parent-answer').focus(), 100);
 }
 
+el('gear-btn').onclick = () => openParent();
 el('gear-btn').addEventListener('pointerdown', () => {
   gearPressTimer = setTimeout(openParent, 1600);
 });
@@ -1470,7 +1569,50 @@ el('minimap-toggle').onclick = () => {
   const panel = el('minimap-panel');
   panel.classList.toggle('hidden');
   refreshEnvChips();
+  keepEnvDrawerOpen();
 };
+
+/* ---------- 不常用工具自动收纳：点击展开，闲置后自动收起 ---------- */
+let envDrawerTimer = null;
+let auxDrawerTimer = null;
+function keepEnvDrawerOpen() {
+  const host = el('hud-env');
+  if (!host?.classList.contains('expanded')) return;
+  clearTimeout(envDrawerTimer);
+  envDrawerTimer = setTimeout(closeEnvDrawer, 7000);
+}
+function closeEnvDrawer() {
+  clearTimeout(envDrawerTimer);
+  el('hud-env')?.classList.remove('expanded');
+  const more = el('env-more');
+  more?.classList.remove('active');
+  more?.setAttribute('aria-expanded', 'false');
+}
+function setAuxOpen(open, autoClose = true) {
+  const host = el('aux-panel'), btn = el('aux-toggle');
+  host?.classList.toggle('expanded', open);
+  btn?.classList.toggle('active', open);
+  btn?.setAttribute('aria-expanded', open ? 'true' : 'false');
+  clearTimeout(auxDrawerTimer);
+  if (open && autoClose) auxDrawerTimer = setTimeout(() => setAuxOpen(false, false), 7000);
+}
+el('env-more')?.addEventListener('click', () => {
+  const host = el('hud-env');
+  if (host?.classList.contains('expanded')) closeEnvDrawer();
+  else {
+    host?.classList.add('expanded');
+    el('env-more')?.classList.add('active');
+    el('env-more')?.setAttribute('aria-expanded', 'true');
+    keepEnvDrawerOpen();
+  }
+});
+el('hud-env')?.addEventListener('pointerdown', keepEnvDrawerOpen, true);
+el('aux-toggle')?.addEventListener('click', () => {
+  setAuxOpen(!el('aux-panel')?.classList.contains('expanded'));
+});
+el('aux-panel')?.addEventListener('pointerdown', () => {
+  if (el('aux-panel')?.classList.contains('expanded')) setAuxOpen(true);
+}, true);
 
 /* ---------- 暂停菜单与成就墙 ---------- */
 function pauseGame(reason = 'manual') {
@@ -1650,10 +1792,12 @@ const fireGun = () => {
   if (missiles.gun(flight)) {
     sfx.cue('gun');
     markEvent(flightLog, flightElapsed, '机枪扫射');
-    if (missiles.lastGunHit && performance.now() - lastGunHitSfx > 420) {
+    const res = missiles.lastHitResult;
+    if (res && performance.now() - lastGunHitSfx > 200) {
       lastGunHitSfx = performance.now();
-      sfx.hit();
-      voice.subtitle('机枪命中目标');
+      if (res.destroyed) { sfx.hit(); voice.subtitle('机枪击毁目标'); }
+      else if (res.stage === 1) { sfx.cue('impact'); voice.subtitle('机枪命中，目标冒烟'); }
+      else if (res.stage === 2) { sfx.cue('impact'); voice.subtitle('目标着火啦'); }
     }
   }
 };
@@ -1668,6 +1812,14 @@ for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
   el('btn-gun').addEventListener(type, clearGunHold);
 }
 window.addEventListener('blur', clearGunHold);
+
+// 干扰弹：诱骗来袭导弹（仅敌军演习开启时显示）
+el('btn-flare')?.addEventListener('pointerdown', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  voice.unlock();
+  if (phase !== 'flying' || crashed) return;
+  fireFlares();
+});
 
 function updateBoostMissileHUD() {
   const b = el('btn-boost'), bv = el('boost-val');
@@ -1697,11 +1849,279 @@ function updateBoostMissileHUD() {
     if (sw) {
       sw.classList.toggle('fighter-mode', isFighter);
       const visibleBtns = [...sw.querySelectorAll('.sw-btn')].filter(b => !b.classList.contains('hidden')).length;
-      // 窄屏最多 5 列，7 键战斗机自动折成 2 行；宽屏单行铺开
-      const maxCols = window.innerWidth <= 900 ? (visibleBtns >= 7 ? 4 : 5) : 7;
-      sw.style.setProperty('--sw-cols', String(Math.min(visibleBtns || 5, maxCols)));
+      // 全部可见按钮始终排成紧凑一排，靠缩小按键而非折行占满视野
+      sw.style.setProperty('--sw-cols', String(visibleBtns || 5));
     }
     if (isFighter) mv.textContent = missiles.unlimited ? '∞' : String(missiles.ammo);
+  }
+}
+
+/* ---------- 敌军演习：创建 / 玩家状态 / 受击 / 干扰弹 / HUD ---------- */
+function enemyPlayerState() {
+  if (phase === 'ground' && ground?.active) {
+    const walking = ground.mode === 'walk';
+    const p = walking ? ground.character.position : ground.driven?.position;
+    if (!p) return null;
+    return {
+      flying: false, alive: true, pos: p, yaw: ground.yaw || 0, speed: ground.speed || 0, pitch: 0,
+      ground: true, onFoot: walking,
+      onFootPos: ground.character.position,
+      vehiclePos: walking ? null : (ground.driven?.position || null),
+      onFootAir: !!ground.airborne, onFootJumpY: ground.jumpY || 0
+    };
+  }
+  if (!flight) return null;
+  const onGround = !!flight.onGround;
+  return {
+    flying: true, alive: !crashed, pos: flight.pos, yaw: flight.yaw, speed: flight.speed, pitch: flight.pitch,
+    ground: onGround, onFoot: false, onFootPos: null,
+    vehiclePos: onGround ? flight.pos : null, onFootAir: false, onFootJumpY: 0
+  };
+}
+
+function flashDamage() {
+  const now = performance.now();
+  if (now - lastHitFlashAt < 120) return;
+  lastHitFlashAt = now;
+  const f = el('damage-flash');
+  if (!f) return;
+  f.classList.remove('show');
+  void f.offsetWidth;
+  f.classList.add('show');
+  clearTimeout(flashDamage._t);
+  flashDamage._t = setTimeout(() => f.classList.remove('show'), 320);
+}
+
+function disposeEnemy() {
+  if (enemy) {
+    try { enemy.dispose(); } catch (e) { console.warn('enemy dispose', e); }
+    enemy = null;
+  }
+  if (world) world.enemy = null;
+  enemyHudSig = '';
+}
+
+/** 在起始机位周边 190~290m 选一处避开跑道/停放设备的平坦地作为敌军营地，避免开局贴脸挨打 */
+function pickEnemyCamp(startPt) {
+  const sx = startPt?.x || 0, sz = startPt?.z || 0;
+  const gh = (x, z) => world.groundHeight(x, z);
+  const items = world.groundInteractables || [];
+  let best = null, bestScore = -Infinity;
+  for (const dist of [210, 245, 185, 280]) {
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2 + 0.18;
+      const x = sx + Math.cos(a) * dist, z = sz + Math.sin(a) * dist;
+      if (world.isOverRunway?.(x, z)) continue;
+      const y0 = gh(x, z);
+      let flat = 0;
+      for (const [dx, dz] of [[40, 0], [-40, 0], [0, 40], [0, -40], [60, 60], [-60, -60]]) {
+        flat = Math.max(flat, Math.abs(gh(x + dx, z + dz) - y0));
+      }
+      let nearItem = Infinity;
+      for (const it of items) {
+        const p = it.position;
+        if (p) nearItem = Math.min(nearItem, Math.hypot(p.x - x, p.z - z));
+      }
+      // 优先：平坦、离停放设备远、离跑道边缘远
+      const score = -flat * 2.5 + Math.min(nearItem, 120) * 0.35 - Math.abs(dist - 225) * 0.08;
+      if (score > bestScore) { bestScore = score; best = { x, y: y0, z }; }
+    }
+  }
+  return best || { x: sx + 210, y: gh(sx + 210, sz), z: sz };
+}
+
+/** 按首页敌军开关与难度创建 EnemySystem（camp = 远离起点的敌军营地，僚机在我方空域待命） */
+function setupEnemy(startPt) {
+  disposeEnemy();
+  if (!store.enemyEnabled) { updateEnemyHUD(); return; }
+  const level = ENEMY_LEVELS[store.enemyLevel] || ENEMY_LEVELS.normal;
+  const camp = pickEnemyCamp(startPt);
+  enemy = new EnemySystem({
+    scene, world, level, fx: world.damageFX, camp,
+    burst: (p, s) => missiles?.spawnBurst(p, s),
+    hooks: {
+      onPlayerHit: (info) => {
+        sfx.cue('impact');
+        flashDamage();
+        const src = info.source === 'enemy-missile' ? '导弹' : info.source === 'enemy-gun' ? '机炮' : '敌军';
+        showAlert(`💢 机体被${src}击中！剩余 ${info.hp}/${info.maxHp}`, 1300);
+        voice.subtitle(`机体受损，还剩 ${info.hp} 点`);
+        markEvent(flightLog, flightElapsed, `被${src}击中`);
+      },
+      onPlayerKilled: (source) => {
+        triggerCrash(source === 'enemy-missile' ? '被敌军导弹击落' : '被敌机击落');
+      },
+      onWingmanDown: (w, st) => {
+        sfx.explode();
+        showAlert(`💥 僚机 ${w.name} 被击落！稍后会有僚机来支援`, 1800);
+        voice.say('僚机被击落了，注意躲避', { force: true });
+        markEvent(flightLog, flightElapsed, `僚机 ${w.name} 被击落`);
+      },
+      onWingmanHit: (w, hp, max) => { voice.subtitle(`僚机 ${w.name} 受损 ${hp}/${max}`); },
+      onWingmanUp: (w) => { showAlert(`✈ 僚机 ${w.name} 重新归队`, 1500); },
+      onAllyKill: (ref) => {
+        store.stars += 1;
+        save(store);
+        renderMenu();
+        showAlert(`🎯 僚机击毁 ${ref.name}！ ★+1`, 1600);
+        markEvent(flightLog, flightElapsed, `僚机击毁 ${ref.name}`);
+      },
+      onExplosion: (pos, scale, type) => {
+        const now = performance.now();
+        if (now - lastExplodeSfx > 140) { lastExplodeSfx = now; sfx.explode(); }
+      },
+      onThreat: (info) => {
+        if (info.targetType !== 'player') return;
+        const now = performance.now();
+        if (now - threatVoiceAt > 5200) {
+          threatVoiceAt = now;
+          threatAlarmAt = now;
+          sfx.cue('alarm');
+          voice.say('导弹来袭！快按干扰弹，或者急转弯躲避', { force: true });
+        }
+      },
+      onFlareFired: () => { sfx.cue('flare'); },
+      onWingFire: () => {
+        const now = performance.now();
+        if (now - lastWingFireSfx > 900) { lastWingFireSfx = now; sfx.cue('missile'); }
+      },
+      onEnemyGun: () => {
+        const now = performance.now();
+        if (now - lastEnemyGunSfx > 90) { lastEnemyGunSfx = now; sfx.cue('rifle'); }
+      },
+      onGroundHit: (info) => handleGroundHit(info)
+    }
+  });
+  world.enemy = enemy;
+  threatVoiceAt = 0; threatAlarmAt = 0; nearWarnAt = 0;
+  showAlert(`⚔ 敌军演习开始 · ${level.icon} ${level.name}（战损比目标 ${level.targetRatio}）`, 2200);
+}
+
+/** 敌兵/敌机打中地面上的小机长或车辆 */
+function handleGroundHit(info) {
+  if (ground?.active) {
+    const r = ground.takeHit(info || {});
+    if (r?.down) {
+      showAlert('💥 被敌军击中！已经撤回飞机旁休息，体力恢复啦', 2400);
+      voice.say('被击中了，我们回到飞机旁边休息一下', { force: true });
+    } else if (r?.hit) {
+      flashDamage();
+      sfx.cue('impact');
+      showAlert(`💢 被敌军打中了！体力 ${r.hp}/${r.maxHp}`, 1200);
+      voice.subtitle(`被击中了，还剩 ${r.hp} 点体力`);
+    }
+    updateGroundHUD();
+    return;
+  }
+  if (enemy && phase === 'flying') enemy._damagePlayerPlane?.(info?.damage || 1, info?.source || 'soldier', info?.pos || null);
+}
+
+/** 相对机头方位角（0 正前，正数偏左）转成孩子能懂的方位词 */
+function dirLabel(rel) {
+  const a = Math.abs(rel);
+  if (a < 0.6) return '正前方';
+  if (a > Math.PI - 0.7) return '正后方';
+  const side = rel > 0 ? '左' : '右';
+  return a < 1.95 ? `${side}侧` : `${side}后方`;
+}
+
+function fireFlares() {
+  if (phase !== 'flying' || !flight || !enemy || crashed) return null;
+  const r = enemy.useFlares(flight);
+  if (!r.ok) {
+    if (r.reason === 'cooldown') voice.subtitle('干扰弹还在装填');
+    else { showAlert('干扰弹用完啦，等几秒会自动装填', 1300); voice.subtitle('干扰弹用完了'); }
+    return r;
+  }
+  if (r.decoyed > 0) {
+    showAlert(`✨ 干扰弹诱骗了 ${r.decoyed} 枚导弹！`, 1500);
+    voice.subtitle('干扰弹成功诱骗导弹');
+  } else if (r.total > 0) {
+    sfx.cue('warn');
+    showAlert('干扰弹发射！导弹没被骗到，快用摇杆急转！', 1600);
+    voice.subtitle('导弹没被骗到，快急转弯');
+  } else {
+    showAlert(`✨ 干扰弹发射 · 还剩 ${r.charges} 枚`, 1000);
+    voice.subtitle('发射干扰弹');
+  }
+  markEvent(flightLog, flightElapsed, '发射干扰弹');
+  updateEnemyHUD();
+  return r;
+}
+
+/** 敌军 HUD：左侧战况面板 + 顶部威胁警告条（导弹来袭 / 敌机接近 / 敌军接近） */
+function updateEnemyHUD() {
+  const panel = el('enemy-panel'), bar = el('threat-bar');
+  if (!panel || !bar) return;
+  const active = !!enemy && (phase === 'flying' || phase === 'ground');
+  panel.classList.toggle('hidden', !active);
+  if (!active) {
+    bar.classList.add('hidden');
+    bar.classList.remove('danger', 'near');
+    el('btn-flare')?.classList.add('hidden');
+    enemyHudSig = '';
+    return;
+  }
+  const st = enemy.getStats(enemyPlayerState());
+  const now = performance.now();
+  const threatTxt = st.threat ? `${dirLabel(st.threat.rel)} ${Math.round(st.threat.dist)}m` : '';
+
+  // 警告条在飞行时挂在通知栈里、地面时挂到地面 HUD（避免与横幅重叠）
+  const barHost = phase === 'ground' ? el('ground-hud') : el('hud-notices');
+  if (barHost && bar.parentElement !== barHost) barHost.appendChild(bar);
+
+  // ---- 威胁警告条 ----
+  let barTxt = '', barCls = '';
+  if (st.threat) {
+    barTxt = `🚀 导弹来袭 · ${threatTxt} · 发射干扰弹或急转躲避！`;
+    barCls = 'danger';
+    if (now - threatAlarmAt > 950) { threatAlarmAt = now; sfx.cue('alarm'); }
+  } else if (st.wingThreat) {
+    barTxt = `🚀 敌导弹追击僚机 ${st.wingThreat.name} · ${Math.round(st.wingThreat.dist)}m`;
+    barCls = 'danger';
+  } else if (st.near && st.near.kind === 'plane' && st.near.dist < 1500) {
+    barTxt = `⚠ 敌机接近 · ${st.near.name} ${Math.round(st.near.dist)}m`;
+    barCls = 'near';
+    if (now - nearWarnAt > 2600) { nearWarnAt = now; sfx.cue('warn'); }
+  } else if (st.near && st.near.kind === 'soldier' && st.near.dist < 140) {
+    barTxt = `⚠ 敌军接近 · ${Math.round(st.near.dist)}m · 按「打击」或「开枪」反击`;
+    barCls = 'near';
+    if (now - nearWarnAt > 2600) { nearWarnAt = now; sfx.cue('warn'); }
+  }
+  bar.classList.toggle('hidden', !barTxt);
+  bar.classList.toggle('danger', barCls === 'danger');
+  bar.classList.toggle('near', barCls === 'near');
+  el('threat-text').textContent = barTxt;
+
+  // ---- 战况面板（按特征串比对，变化才写 DOM） ----
+  const hpPct = Math.max(0, Math.min(100, Math.round(st.playerHp / st.playerMaxHp * 100)));
+  const flareDots = '●'.repeat(st.flareCharges) + '○'.repeat(Math.max(0, st.flareMax - st.flareCharges));
+  const sig = [st.levelId, st.kills, st.losses, st.playerHp, st.playerMaxHp, st.fightersAlive, st.fightersTotal, st.soldiersAlive, st.soldiersTotal,
+    st.barrelsAlive, st.barrelsTotal, st.wingmenAlive, st.wingmenTotal, st.flareCharges, st.flareMax].join('|');
+  if (sig !== enemyHudSig) {
+    enemyHudSig = sig;
+    el('ep-level').textContent = `${enemy.level.icon} 敌军 · ${st.levelName}`;
+    el('ep-ratio').textContent = `${st.kills} : ${st.losses}`;
+    el('ep-hp-fill').style.width = `${hpPct}%`;
+    el('ep-hp-fill').classList.toggle('low', hpPct <= 34);
+    el('ep-hp-val').textContent = `${st.playerHp}/${st.playerMaxHp}`;
+    el('ep-planes').textContent = `${st.fightersAlive}/${st.fightersTotal}`;
+    el('ep-wings').textContent = `${st.wingmenAlive}/${st.wingmenTotal}`;
+    el('ep-soldiers').textContent = `${st.soldiersAlive}/${st.soldiersTotal}`;
+    el('ep-barrels').textContent = `${st.barrelsAlive}/${st.barrelsTotal}`;
+    el('ep-flares').textContent = flareDots;
+    el('ep-flares').title = `干扰弹 ${st.flareCharges}/${st.flareMax}`;
+  }
+  // 干扰弹按钮状态（随冷却实时刷新）
+  const fb = el('btn-flare');
+  if (fb) {
+    const show = phase === 'flying' && !!flight && !ground?.active;
+    fb.classList.toggle('hidden', !show);
+    if (show) {
+      el('flare-val').textContent = st.flareCooldown > 0 ? 'CD' : `${st.flareCharges}/${st.flareMax}`;
+      fb.classList.toggle('warn', st.flareCharges <= 0 || st.playerHp <= 1);
+      fb.classList.toggle('active', st.flareCooldown <= 0 && st.flareCharges > 0);
+    }
   }
 }
 
@@ -1850,6 +2270,17 @@ function ensureGround() {
   ground = new GroundMode({
     scene, world, camera,
     getFlight: () => flight,
+    onEvent: (type, data) => {
+      if (type === 'explode') {
+        explosion.trigger(data.pos, data.scale || 0.5);
+        sfx.explode();
+      } else if (type === 'ignite') {
+        sfx.cue('molotov');
+      } else if (type === 'kill') {
+        const w = data.source === 'grenade' ? '手榴弹' : data.source === 'molotov' ? '燃烧瓶' : '攻击';
+        showAlert(`🎯 ${w}击毁 ${data.name}！`, 1500);
+      }
+    },
     onExit: () => {
       ground.stop();
       show('ground-hud', false);
@@ -1920,6 +2351,58 @@ el('ground-action').onclick = () => {
   if (msg) { showAlert(msg, 1200); voice.subtitle(msg); }
   updateGroundHUD();
 };
+/* 人物动作：跳跃 / 打击 / 开枪 / 燃烧瓶 / 手榴弹 */
+function groundAction(kind) {
+  if (!ground?.active || ground.mode !== 'walk') return null;
+  const r = ground.doAction(kind);
+  if (!r) return null;
+  if (r.msg) { showAlert(r.msg, 1200); voice.subtitle(r.msg); }
+  if (r.sfx) sfx.cue(r.sfx);
+  if (r.sfx2 === 'explode') sfx.explode(); else if (r.sfx2) sfx.cue(r.sfx2);
+  if (r.explode) {
+    explosion.trigger(r.explode, r.explodeScale || 0.45);
+    sfx.explode();
+  }
+  updateGroundHUD();
+  return r;
+}
+{
+  const btns = { 'btn-jump': 'jump', 'btn-melee': 'melee', 'btn-shoot': 'shoot', 'btn-molotov': 'molotov', 'btn-grenade': 'grenade' };
+  for (const [id, kind] of Object.entries(btns)) {
+    const b = el(id);
+    if (!b) continue;
+    b.addEventListener('pointerdown', (e) => {
+      e.preventDefault(); e.stopPropagation();
+      voice.unlock();
+      groundAction(kind);
+    });
+  }
+  // 开枪支持按住连发
+  let shootHold = null;
+  const stopShoot = () => { if (shootHold) { clearInterval(shootHold); shootHold = null; } };
+  const sb = el('btn-shoot');
+  if (sb) {
+    sb.addEventListener('pointerdown', () => {
+      stopShoot();
+      shootHold = setInterval(() => groundAction('shoot'), 240);
+    });
+    for (const t of ['pointerup', 'pointercancel', 'pointerleave']) sb.addEventListener(t, stopShoot);
+    window.addEventListener('blur', stopShoot);
+  }
+}
+// 桌面键盘快捷操作：飞行 F=干扰弹；地面 空格=跳 / Q=打击 / F=开枪 / G=手榴弹 / V=燃烧瓶
+window.addEventListener('keydown', (e) => {
+  if (e.repeat) return;
+  const k = e.key.toLowerCase();
+  if (phase === 'flying' && k === 'f') { fireFlares(); return; }
+  if (phase === 'ground' && ground?.active && ground.mode === 'walk') {
+    if (k === ' ') { e.preventDefault(); groundAction('jump'); }
+    else if (k === 'q' || k === 'j') groundAction('melee');
+    else if (k === 'f' || k === 'k') groundAction('shoot');
+    else if (k === 'g') groundAction('grenade');
+    else if (k === 'v' || k === 'b') groundAction('molotov');
+  }
+});
 /* 万向操纵杆：按住拖动，任意角度连续控制人物行走与车辆行驶 */
 {
   const stick = el('ground-stick');
@@ -1962,6 +2445,21 @@ function updateGroundHUD() {
   const btn = el('ground-action');
   btn.disabled = !ground.canAct;
   btn.textContent = ground.mode === 'vehicle' ? '🚶 下车' : '上车 / 登机';
+  // 人物体力条与动作按钮（步行时显示，乘车时隐藏）
+  const st = ground.getHudState?.();
+  if (st) {
+    const fill = el('ground-hp-fill'), val = el('ground-hp-val');
+    const pct = Math.max(0, Math.min(100, Math.round(st.hp / st.maxHp * 100)));
+    if (fill) { fill.style.width = `${pct}%`; fill.classList.toggle('low', st.hp <= 2); }
+    if (val) val.textContent = `${st.hp}/${st.maxHp}`;
+    const acts = el('ground-actions');
+    acts?.classList.toggle('hidden', ground.mode !== 'walk');
+    el('btn-jump')?.classList.toggle('cd', st.cd.jump > 0 || st.airborne);
+    el('btn-melee')?.classList.toggle('cd', st.cd.melee > 0);
+    el('btn-shoot')?.classList.toggle('cd', st.cd.shoot > 0);
+    el('btn-molotov')?.classList.toggle('cd', st.cd.molotov > 0);
+    el('btn-grenade')?.classList.toggle('cd', st.cd.grenade > 0);
+  }
 }
 
 /* ---------- 禁止 iOS 双击 / 捏合放大页面（保留画布内自有视角手势） ---------- */
@@ -2206,6 +2704,10 @@ function tick(now) {
     sfx.update(dt, flight);
     world.update(dt, flight.pos, camera.position);
     if (missiles) missiles.update(dt);
+    if (enemy) {
+      const ps = enemyPlayerState();
+      if (ps) { enemy.update(dt, ps); updateEnemyHUD(); }
+    }
     // 小地图：每 3 帧刷新一次即可（地图不随帧率抖动）
     if (minimap && !el('minimap-panel').classList.contains('hidden')) {
       minimapTick = (minimapTick + 1) % 3;
@@ -2216,6 +2718,10 @@ function tick(now) {
     updateGroundHUD();
     sfx.silence();
     world.update(dt, ground.character.position);
+    if (enemy) {
+      const ps = enemyPlayerState();
+      if (ps) { enemy.update(dt, ps); updateEnemyHUD(); }
+    }
   } else if (phase === 'replay' && flight) {
     updateReplay(dt);
   } else if (phase === 'paused' && flight) {
@@ -2720,4 +3226,84 @@ window.__tester = () => {
     landingZone: world.activeLandingZone,
     lockRange: missiles?.lastLock ? 'locked' : 'none'
   };
+};
+
+/* ---------- 敌军演习 / 三阶段伤害 / 地面战斗调试探针（本地验证用） ---------- */
+window.__enemyDebug = () => ({
+  enabled: !!enemy,
+  level: store.enemyLevel,
+  storeEnabled: store.enemyEnabled,
+  stats: enemy ? enemy.getStats(enemyPlayerState()) : null,
+  info: enemy ? enemy.debugInfo() : null,
+  fx: world?.damageFX?.debug() || null,
+  panelHidden: el('enemy-panel')?.classList.contains('hidden'),
+  threatText: el('threat-text')?.textContent || '',
+  flareHidden: el('btn-flare')?.classList.contains('hidden')
+});
+window.__enemyStep = (n = 30, dt = 1 / 30) => {
+  const ps = enemyPlayerState();
+  for (let i = 0; i < n && enemy && ps; i++) {
+    enemy.update(dt, ps);
+    world?.damageFX?.update(dt);
+    updateEnemyHUD();
+  }
+  return window.__enemyDebug();
+};
+window.__enemyToggle = (on = true, level = 'normal') => {
+  store.enemyEnabled = !!on;
+  store.enemyLevel = level;
+  renderMenu();
+  return { enabled: store.enemyEnabled, level: store.enemyLevel };
+};
+window.__enemyRestart = (on = true, level = 'normal') => {
+  store.enemyEnabled = !!on;
+  store.enemyLevel = level;
+  const pt = flight ? { x: flight.pos.x, y: world.groundHeight(flight.pos.x, flight.pos.z), z: flight.pos.z } : null;
+  setupEnemy(pt ? pickEnemyCamp(pt) : null);
+  updateBoostMissileHUD();
+  return window.__enemyDebug();
+};
+window.__enemyHit = (kind = 'plane', damage = 1, index = 0) => {
+  const e = enemy;
+  if (!e) return null;
+  const arr = kind === 'plane' || kind === 'fighter' ? e.fighters
+    : kind === 'soldier' ? e.soldiers
+      : kind === 'barrel' ? e.barrels
+        : kind === 'wingman' ? e.wingmen : [];
+  const ent = arr[index];
+  if (!ent) return null;
+  const t = ent.ref || ent;
+  const res = e.applyHit(t, damage, ent.pos, 'player');
+  return { id: ent.id, res, hp: ent.hp, stage: ent.stage, alive: ent.alive, fx: world?.damageFX?.debug().filter(x => x.id === ent.id) };
+};
+window.__enemyFlare = () => fireFlares();
+window.__enemyGroundAction = (kind) => {
+  const r = ground?.doAction(kind);
+  updateGroundHUD();
+  return { r, hud: ground?.getHudState?.(), pos: ground?.character?.position?.toArray().map(v => +v.toFixed(1)) };
+};
+window.__groundStep = (n = 30, dt = 1 / 30) => {
+  for (let i = 0; i < n && ground?.active; i++) ground.update(dt, performance.now() / 1000 + i * dt);
+  updateGroundHUD();
+  return { hud: ground?.getHudState?.(), pos: ground?.character?.position?.toArray().map(v => +v.toFixed(1)), projectiles: ground?.projectiles?.length, fires: ground?.fires?.length };
+};
+window.__enemyForceMissile = () => {
+  if (!enemy || !flight) return null;
+  const f = enemy.fighters.find(x => x.alive && x.spawnDelay <= 0) || enemy.fighters[0];
+  f.pos.set(flight.pos.x + 180, flight.pos.y + 40, flight.pos.z + 180);
+  f.spawnDelay = 0;
+  enemy._launchEnemyMissile(f, enemyPlayerState());
+  updateEnemyHUD();
+  return { missiles: enemy.enemyMissiles.length, threatText: el('threat-text')?.textContent };
+};
+window.__enemyForcePlayerMissile = () => {
+  if (!enemy || !flight) return null;
+  const f = enemy.fighters.find(x => x.alive && x.spawnDelay <= 0) || enemy.fighters[0];
+  const share = enemy.wingTargetShare;
+  enemy.wingTargetShare = 0;
+  f.spawnDelay = 0;
+  enemy._launchEnemyMissile(f, enemyPlayerState());
+  enemy.wingTargetShare = share;
+  updateEnemyHUD();
+  return { missiles: enemy.enemyMissiles.length, threatText: el('threat-text')?.textContent };
 };

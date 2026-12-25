@@ -15,13 +15,14 @@ const wrapPi = (a) => {
  *  - 全部使用世界坐标，位置与地形高度同源，不穿地
  */
 export class GroundMode {
-  constructor({ scene, world, camera, getFlight, onBoardPlane, onExit }) {
+  constructor({ scene, world, camera, getFlight, onBoardPlane, onExit, onEvent }) {
     this.scene = scene;
     this.world = world;
     this.camera = camera;
     this.getFlight = getFlight;
     this.onBoardPlane = onBoardPlane;
     this.onExit = onExit;
+    this.onEvent = onEvent || null;
     this.active = false;
     this.mode = 'walk'; // 'walk' | 'vehicle'
     this.driven = null;
@@ -37,9 +38,45 @@ export class GroundMode {
     this.walkPhase = 0;
     this.camPos = new THREE.Vector3();
     this.camLook = new THREE.Vector3();
+    // ---- 人物战斗状态 ----
+    this.maxHp = 5;
+    this.hp = this.maxHp;
+    this.invuln = 0;                                  // 受击后的短暂无敌
+    this.cd = { jump: 0, melee: 0, shoot: 0, molotov: 0, grenade: 0 };
+    this.airborne = false;                            // 跳跃中（大幅降低敌兵命中率）
+    this.vy = 0;
+    this.jumpY = 0;
+    this.armSwing = 0;                                // 近战挥臂计时
+    this.throwTimer = 0;                              // 投掷抬臂计时
+    this.shootKick = 0;                               // 开枪后坐力（枪口上跳）
+    this.projectiles = [];                            // 燃烧瓶 / 手榴弹
+    this.fires = [];                                  // 燃烧区域
+    this.blasts = [];                                 // 爆炸闪光
+    this.puffs = [];                                  // 尾烟
+    this.tracers = [];                                // 弹道曳光
+    this._initFx();
     this.character = this.buildCharacter();
     this.character.visible = false;
     scene.add(this.character);
+  }
+
+  /** 战斗特效共享几何 / 材质（一次性创建） */
+  _initFx() {
+    this.fx = {
+      flameGeo: new THREE.ConeGeometry(0.62, 2.1, 7),
+      glowGeo: new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2),
+      puffGeo: new THREE.SphereGeometry(0.42, 6, 5),
+      tracerGeo: new THREE.BoxGeometry(0.07, 0.07, 1),
+      projGeo: new THREE.SphereGeometry(0.17, 8, 6),
+      blastGeo: new THREE.SphereGeometry(1, 12, 10),
+      ringGeo: new THREE.RingGeometry(0.82, 1, 28).rotateX(-Math.PI / 2),
+      smokeMat: new THREE.MeshBasicMaterial({ color: '#d7dde3', transparent: true, opacity: 0.5, depthWrite: false }),
+      tracerMat: new THREE.MeshBasicMaterial({ color: '#ffe08a', transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
+      blastMat: new THREE.MeshBasicMaterial({ color: '#ffb347', transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
+      ringMat: new THREE.MeshBasicMaterial({ color: '#ffd9a0', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
+      molotovMat: new THREE.MeshStandardMaterial({ color: '#ffb347', emissive: '#ff6a00', emissiveIntensity: 0.8, roughness: 0.3 }),
+      grenadeMat: new THREE.MeshStandardMaterial({ color: '#33482f', roughness: 0.55, metalness: 0.45 })
+    };
   }
 
   buildCharacter() {
@@ -75,6 +112,19 @@ export class GroundMode {
     this.legR = makeLimb(0.16, 0.76, pants, 0.74);
     this.armL = makeLimb(-0.40, 1.42, uniform, 0.58);
     this.armR = makeLimb(0.40, 1.42, uniform, 0.58);
+    // 右手的水枪/玩具步枪：平时垂在身侧，开枪与投掷时抬起
+    const gunMat = new THREE.MeshStandardMaterial({ color: '#1d2530', roughness: 0.45, metalness: 0.5 });
+    const gunBody = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.74), gunMat);
+    gunBody.position.set(0, -0.62, -0.28); gunBody.castShadow = true;
+    const gunGrip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.24, 0.14), gunMat);
+    gunGrip.position.set(0, -0.56, -0.06);
+    const gunMuzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.2, 6), new THREE.MeshStandardMaterial({ color: '#ffb347', emissive: '#7a3c00', emissiveIntensity: 0.4 }));
+    gunMuzzle.rotation.x = Math.PI / 2; gunMuzzle.position.set(0, -0.62, -0.72);
+    this.armR.add(gunBody, gunGrip, gunMuzzle);
+    this.rifle = gunBody;
+    // 背包，让背影也更好认
+    const pack = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.5, 0.2), new THREE.MeshStandardMaterial({ color: '#ff8f43', roughness: 0.6 }));
+    pack.position.set(0, 1.16, 0.27); g.add(pack);
     return g;
   }
 
@@ -88,8 +138,23 @@ export class GroundMode {
     this.move = { dx: 0, dy: 0 };
     this.driven = null;
     this.driveOrig = null;
+    // 重置人物战斗状态
+    this.hp = this.maxHp;
+    this.invuln = 1.5;
+    this.airborne = false; this.vy = 0; this.jumpY = 0;
+    for (const k of Object.keys(this.cd)) this.cd[k] = 0;
+    this._clearCombatFx();
+    this._placeAtPlane(flight);
+    return true;
+  }
+
+  /** 把人物放到飞机右侧舱门旁（开局与受击撤回共用） */
+  _placeAtPlane(flight) {
     const cy = Math.cos(flight.yaw), sy = Math.sin(flight.yaw);
-    const side = flight.config.wingspan > 50 ? 3.4 : 2.6;
+    const span = flight.config.wingspan || 16;
+    // 放到机翼外侧（超过发动机短舱），避免人物与相机被发动机/机翼挡住
+    const side = Math.max(3.4, span * 0.36);
+    const camDist = Math.max(10, span * 0.22 + 4);
     // 右舷方向 = (cos(yaw), -sin(yaw))，机坪就在跑道右侧
     const x = flight.pos.x + side * cy;
     const z = flight.pos.z - side * sy;
@@ -98,13 +163,13 @@ export class GroundMode {
     this.yaw = flight.yaw - Math.PI / 2; // 朝右舷机坪
     // 相机放在人物右前方（机坪一侧），人物在前景、机身在背景，绝不被飞机遮挡
     this.camYaw = flight.yaw + Math.PI / 2;
+    this.camDist = camDist;
     this.character.rotation.y = this.yaw;
     this.character.visible = true;
-    this.camPos.set(x + Math.sin(this.camYaw) * 8.5, y + 5.2, z + Math.cos(this.camYaw) * 8.5);
+    this.camPos.set(x + Math.sin(this.camYaw) * camDist, y + 5.2, z + Math.cos(this.camYaw) * camDist);
     this.camLook.set(x, y + 1.5, z);
     this.snapCamera();
     this.updatePrompt();
-    return true;
   }
 
   /** 首页直接选车开局：把指定车辆挂到世界坐标并进入驾驶模式 */
@@ -112,6 +177,10 @@ export class GroundMode {
     if (!obj) return false;
     this.active = true;
     this.mode = 'vehicle';
+    this.hp = this.maxHp;
+    this.invuln = 1.0;
+    this.airborne = false; this.vy = 0; this.jumpY = 0;
+    for (const k of Object.keys(this.cd)) this.cd[k] = 0;
     this.character.visible = false;
     this.speed = 0;
     this.move = { dx: 0, dy: 0 };
@@ -146,6 +215,18 @@ export class GroundMode {
     this.prompt = '';
     this.canAct = false;
     this.nearest = null;
+    this.airborne = false; this.vy = 0; this.jumpY = 0;
+    this._clearCombatFx();
+  }
+
+  /** 清理投掷物 / 火焰 / 爆炸 / 曳光等临时特效 */
+  _clearCombatFx() {
+    for (const p of this.projectiles) this.scene.remove(p.mesh);
+    for (const f of this.fires) { this.scene.remove(f.group); f.mats.forEach(m => m.dispose()); }
+    for (const b of this.blasts) this.scene.remove(b.group);
+    for (const p of this.puffs) this.scene.remove(p.mesh);
+    for (const t of this.tracers) this.scene.remove(t.mesh);
+    this.projectiles = []; this.fires = []; this.blasts = []; this.puffs = []; this.tracers = [];
   }
 
   /** 万向摇杆输入：dx 右为正，dy 前为正，范围 [-1, 1] */
@@ -174,7 +255,7 @@ export class GroundMode {
     };
     const flight = this.getFlight();
     if (flight && this.mode === 'walk') {
-      consider(flight.groundRef || null, { kind: 'own-plane', name: '回到我的飞机' }, 22);
+      consider(flight.groundRef || null, { kind: 'own-plane', name: '回到我的飞机' }, 42);
     }
     for (const obj of this.world.groundInteractables || []) {
       const data = obj.userData.groundInteractable;
@@ -216,6 +297,293 @@ export class GroundMode {
       return `开始驾驶 ${n.name}`;
     }
     return null;
+  }
+
+  /* ================= 人物战斗动作：跳跃 / 打击 / 开枪 / 燃烧瓶 / 手榴弹 ================= */
+
+  getHudState() {
+    return { hp: this.hp, maxHp: this.maxHp, airborne: this.airborne, cd: { ...this.cd } };
+  }
+
+  /** 供 HUD / 调试 / 键盘调用的统一动作入口；返回 { kind, msg?, sfx?, sfx2? } */
+  doAction(kind) {
+    if (!this.active || this.mode !== 'walk' || !(kind in this.cd)) return null;
+    if (this.cd[kind] > 0) return null;
+    const enemy = this.world.enemy || null;
+    const p = this.character.position;
+    const gh = (x, z) => this.world.groundHeight(x, z);
+
+    if (kind === 'jump') {
+      if (this.airborne) return null;
+      this.airborne = true;
+      this.vy = 7.8;
+      this.jumpY = 0.01;
+      this.cd.jump = 0.35;
+      return { kind, msg: null };
+    }
+
+    if (kind === 'melee') {
+      this.cd.melee = 0.5;
+      this.armSwing = 0.32;
+      this._faceNearest(5.4, enemy);
+      const hit = enemy?.meleeHit?.(p, this.yaw, 4.0) || null;
+      if (!hit) return { kind, sfx: 'throw', msg: '挥拳！靠近敌兵或油桶再打' };
+      const name = hit.target?.name || '目标';
+      const msg = hit.res?.destroyed ? `👊 一拳击毁 ${name}！`
+        : hit.res?.stage === 2 ? `👊 打中 ${name}，着火啦！` : `👊 打中 ${name}，冒烟了！`;
+      return { kind, sfx: 'impact', msg };
+    }
+
+    if (kind === 'shoot') {
+      this.cd.shoot = 0.22;
+      this.shootKick = 0.12;
+      const target = this._faceNearest(60, enemy);
+      const m = this._muzzle();
+      const shot = enemy?.gunShot?.(m, this.yaw, 62) || null;
+      const end = shot?.pos ? shot.pos.clone() : new THREE.Vector3(m.x - Math.sin(this.yaw) * 46, m.y - 0.4, m.z - Math.cos(this.yaw) * 46);
+      this._spawnTracer(m, end);
+      if (!shot?.target) return { kind, sfx: 'rifle', msg: target ? `开枪！打 ${target.name}` : '砰！' };
+      const name = shot.target.name;
+      const msg = shot.res?.destroyed ? `🔫 击毁 ${name}！`
+        : shot.res?.stage === 2 ? `🔫 打中 ${name}，着火啦！` : `🔫 打中 ${name}，冒烟了！`;
+      return { kind, sfx: 'rifle', sfx2: shot.res?.destroyed ? 'explode' : 'impact', msg };
+    }
+
+    if (kind === 'molotov') {
+      this.cd.molotov = 1.15;
+      this.throwTimer = 0.34;
+      this._throw('molotov');
+      return { kind, sfx: 'throw', msg: '🔥 投出燃烧瓶！' };
+    }
+
+    if (kind === 'grenade') {
+      this.cd.grenade = 1.55;
+      this.throwTimer = 0.34;
+      this._throw('grenade');
+      return { kind, sfx: 'throw', msg: '💣 投出手榴弹！' };
+    }
+    return null;
+  }
+
+  /** 受击：扣体力；归零则撤回飞机旁并恢复（孩子不会卡死） */
+  takeHit(info = {}) {
+    if (!this.active) return { hit: false, hp: this.hp, maxHp: this.maxHp };
+    if (this.invuln > 0) return { hit: false, invuln: true, hp: this.hp, maxHp: this.maxHp };
+    const dmg = Math.max(1, info.damage || 1);
+    this.hp = Math.max(0, this.hp - dmg);
+    this.invuln = 1.1;
+    // 被击退一小步
+    if (info.from && this.mode === 'walk') {
+      const p = this.character.position;
+      const dx = p.x - info.from.x, dz = p.z - info.from.z;
+      const d = Math.hypot(dx, dz) || 1;
+      p.x += dx / d * 0.6; p.z += dz / d * 0.6;
+    }
+    if (this.hp <= 0) {
+      this._down();
+      return { hit: true, down: true, hp: this.hp, maxHp: this.maxHp };
+    }
+    return { hit: true, down: false, hp: this.hp, maxHp: this.maxHp };
+  }
+
+  /** 体力归零：退出车辆（若有）、清空来袭曳光，回到飞机旁恢复满血 */
+  _down() {
+    if (this.driven) this.exitVehicle();
+    const flight = this.getFlight();
+    this.mode = 'walk';
+    this.hp = this.maxHp;
+    this.invuln = 2.4;
+    this.airborne = false; this.vy = 0; this.jumpY = 0;
+    for (const k of Object.keys(this.cd)) this.cd[k] = 0;
+    if (flight) this._placeAtPlane(flight);
+  }
+
+  /** 辅助瞄准：把人物转向 maxDist 内最近的敌军地面目标 */
+  _faceNearest(maxDist, enemy) {
+    if (!enemy?.getGroundTargets || this.mode !== 'walk') return null;
+    const p = this.character.position;
+    let best = null, bestD = Infinity;
+    for (const t of enemy.getGroundTargets()) {
+      const tp = t.position;
+      const d = Math.hypot(tp.x - p.x, tp.z - p.z);
+      if (d < maxDist && d < bestD) { bestD = d; best = t; }
+    }
+    if (best) {
+      this.yaw = Math.atan2(-(best.position.x - p.x), -(best.position.z - p.z));
+      this.character.rotation.y = this.yaw;
+    }
+    return best;
+  }
+
+  _muzzle() {
+    const p = this.character.position;
+    return new THREE.Vector3(p.x - Math.sin(this.yaw) * 0.75, p.y + 1.32, p.z - Math.cos(this.yaw) * 0.75);
+  }
+
+  _spawnTracer(from, to) {
+    const dir = to.clone().sub(from);
+    const len = dir.length();
+    if (len < 0.4) return;
+    const mesh = new THREE.Mesh(this.fx.tracerGeo, this.fx.tracerMat);
+    mesh.position.copy(from).addScaledVector(dir, 0.5);
+    mesh.lookAt(to);
+    mesh.scale.z = len;
+    this.scene.add(mesh);
+    this.tracers.push({ mesh, age: 0, life: 0.09 });
+  }
+
+  /** 投出抛物线道具（燃烧瓶 / 手榴弹） */
+  _throw(kind) {
+    const p = this.character.position;
+    const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+    const mesh = new THREE.Mesh(this.fx.projGeo, kind === 'molotov' ? this.fx.molotovMat : this.fx.grenadeMat);
+    if (kind === 'grenade') mesh.scale.set(1.5, 1.8, 1.5);
+    const pos = new THREE.Vector3(p.x + fx * 0.7, p.y + 1.55, p.z + fz * 0.7);
+    mesh.position.copy(pos);
+    this.scene.add(mesh);
+    const speed = kind === 'molotov' ? 13.5 : 16.5;
+    const lift = kind === 'molotov' ? 5.0 : 6.4;
+    this.projectiles.push({
+      kind, mesh, pos, age: 0, trail: 0,
+      vel: new THREE.Vector3(fx * speed, lift, fz * speed)
+    });
+  }
+
+  /** 燃烧瓶落地：范围火焰 + 持续灼烧（每跳都调 EnemySystem.burnTick，三阶段照常生效） */
+  _ignite(pos, gy) {
+    const radius = 5.4;
+    const group = new THREE.Group();
+    const matO = new THREE.MeshBasicMaterial({ color: '#ff7a1c', transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    const matY = new THREE.MeshBasicMaterial({ color: '#ffd24a', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    const matG = new THREE.MeshBasicMaterial({ color: '#ff8a2a', transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
+    const glow = new THREE.Mesh(this.fx.glowGeo, matG);
+    glow.position.set(pos.x, gy + 0.07, pos.z);
+    glow.scale.setScalar(radius * 1.15);
+    group.add(glow);
+    const flames = [];
+    for (let i = 0; i < 6; i++) {
+      const a = i * 1.05, r = i === 0 ? 0 : radius * (0.28 + (i % 3) * 0.14);
+      const base = 0.8 + (i % 3) * 0.35;
+      const fm = new THREE.Mesh(this.fx.flameGeo, i % 2 ? matY : matO);
+      fm.position.set(pos.x + Math.cos(a) * r, gy + base * 0.95, pos.z + Math.sin(a) * r);
+      fm.scale.set(0.9 + (i % 2) * 0.4, base, 0.9 + (i % 2) * 0.4);
+      group.add(fm);
+      flames.push({ mesh: fm, base, phase: i * 1.7 });
+    }
+    this.scene.add(group);
+    this.fires.push({ group, mats: [matO, matY, matG], flames, x: pos.x, y: gy, z: pos.z, radius, age: 0, life: 6.5, tick: 0.05 });
+    this.onEvent?.('ignite', { pos: pos.clone(), radius });
+  }
+
+  /** 手榴弹落地：范围爆炸（中心高伤、边缘低伤），油桶会被连锁引爆 */
+  _blast(pos, gy) {
+    const radius = 9.5;
+    const enemy = this.world.enemy || null;
+    const hits = enemy?.explodeAt?.(pos, radius, 2, 'grenade') || [];
+    for (const h of hits) if (h.destroyed) this.onEvent?.('kill', { name: h.name, source: 'grenade' });
+    // 爆炸闪光 + 冲击环
+    const group = new THREE.Group();
+    const bm = this.fx.blastMat.clone(); bm.opacity = 0.95;
+    const rm = this.fx.ringMat.clone(); rm.opacity = 0.9;
+    const ball = new THREE.Mesh(this.fx.blastGeo, bm);
+    ball.position.set(pos.x, pos.y + 0.6, pos.z);
+    ball.scale.setScalar(1.4);
+    const ring = new THREE.Mesh(this.fx.ringGeo, rm);
+    ring.position.set(pos.x, gy + 0.12, pos.z);
+    ring.scale.setScalar(2);
+    group.add(ball, ring);
+    this.scene.add(group);
+    this.blasts.push({ group, mats: [bm, rm], age: 0, life: 0.42, radius });
+    this.onEvent?.('explode', { pos: new THREE.Vector3(pos.x, Math.max(pos.y, gy + 0.5), pos.z), scale: 0.5 });
+  }
+
+  _spawnPuff(pos) {
+    const mesh = new THREE.Mesh(this.fx.puffGeo, this.fx.smokeMat);
+    mesh.position.copy(pos);
+    mesh.scale.setScalar(0.35 + Math.random() * 0.25);
+    this.scene.add(mesh);
+    this.puffs.push({ mesh, age: 0, life: 0.55 });
+  }
+
+  /** 冷却、无敌时间、投掷物 / 火焰 / 爆炸 / 曳光的逐帧推进 */
+  _updateCombat(dt, gh) {
+    for (const k of Object.keys(this.cd)) if (this.cd[k] > 0) this.cd[k] = Math.max(0, this.cd[k] - dt);
+    if (this.invuln > 0) this.invuln = Math.max(0, this.invuln - dt);
+    if (this.armSwing > 0) this.armSwing = Math.max(0, this.armSwing - dt);
+    if (this.throwTimer > 0) this.throwTimer = Math.max(0, this.throwTimer - dt);
+    if (this.shootKick > 0) this.shootKick = Math.max(0, this.shootKick - dt);
+    const enemy = this.world.enemy || null;
+
+    for (let i = this.projectiles.length - 1; i >= 0; i--) {
+      const pr = this.projectiles[i];
+      pr.age += dt;
+      pr.vel.y -= 18 * dt;
+      pr.pos.addScaledVector(pr.vel, dt);
+      pr.mesh.position.copy(pr.pos);
+      pr.mesh.rotation.x += dt * 8; pr.mesh.rotation.z += dt * 5;
+      pr.trail += dt;
+      if (pr.trail >= 0.055) { pr.trail = 0; this._spawnPuff(pr.pos); }
+      const gy = gh(pr.pos.x, pr.pos.z);
+      if (pr.pos.y <= gy + 0.35 || pr.age > 3.4) {
+        pr.mesh.position.y = Math.max(pr.pos.y, gy + 0.25);
+        if (pr.kind === 'molotov') this._ignite(pr.pos, gy); else this._blast(pr.pos, gy);
+        this.scene.remove(pr.mesh);
+        this.projectiles.splice(i, 1);
+      }
+    }
+
+    for (let i = this.fires.length - 1; i >= 0; i--) {
+      const f = this.fires[i];
+      f.age += dt;
+      const fade = clamp((f.life - f.age) / 1.4, 0, 1);
+      f.mats[2].opacity = 0.42 * fade;
+      for (const fl of f.flames) {
+        const s = 1 + Math.sin(f.age * 17 + fl.phase) * 0.22;
+        fl.mesh.scale.y = fl.base * (0.8 + 0.35 * fade) * s;
+        fl.mesh.rotation.y += dt * 2.2;
+      }
+      f.tick -= dt;
+      if (f.tick <= 0) {
+        f.tick = 0.42;
+        const hits = enemy?.burnTick?.(new THREE.Vector3(f.x, f.y, f.z), f.radius, 1, 'molotov') || [];
+        for (const h of hits) if (h.destroyed) this.onEvent?.('kill', { name: h.name, source: 'molotov' });
+      }
+      if (f.age >= f.life) {
+        this.scene.remove(f.group);
+        f.mats.forEach(m => m.dispose());
+        this.fires.splice(i, 1);
+      }
+    }
+
+    for (let i = this.blasts.length - 1; i >= 0; i--) {
+      const b = this.blasts[i];
+      b.age += dt;
+      const k = clamp(b.age / b.life, 0, 1);
+      b.group.children[0].scale.setScalar(1.4 + k * b.radius * 0.55);
+      b.group.children[1].scale.setScalar(2 + k * b.radius);
+      b.mats[0].opacity = 0.95 * (1 - k);
+      b.mats[1].opacity = 0.9 * (1 - k);
+      if (b.age >= b.life) {
+        this.scene.remove(b.group);
+        b.mats.forEach(m => m.dispose());
+        this.blasts.splice(i, 1);
+      }
+    }
+
+    for (let i = this.puffs.length - 1; i >= 0; i--) {
+      const p = this.puffs[i];
+      p.age += dt;
+      p.mesh.scale.setScalar(0.35 + p.age * 1.6);
+      p.mesh.position.y += dt * 0.5;
+      if (p.age >= p.life) { this.scene.remove(p.mesh); this.puffs.splice(i, 1); }
+    }
+
+    for (let i = this.tracers.length - 1; i >= 0; i--) {
+      const t = this.tracers[i];
+      t.age += dt;
+      if (t.age >= t.life) { this.scene.remove(t.mesh); this.tracers.splice(i, 1); }
+      else t.mesh.scale.x = t.mesh.scale.y = 1 - t.age / t.life * 0.7;
+    }
   }
 
   enterVehicle(obj) {
@@ -310,6 +678,7 @@ export class GroundMode {
   update(dt, time) {
     if (!this.active) return;
     const gh = (x, z) => this.world.groundHeight(x, z);
+    this._updateCombat(dt, gh);
 
     if (this.mode === 'vehicle' && this.driven) {
       const cfg = this.vehicleCfg || {};
@@ -353,12 +722,11 @@ export class GroundMode {
         const rx = Math.cos(this.camYaw), rz = -Math.sin(this.camYaw);
         const mx = (fx * dy + rx * dx) / Math.max(mag, 1e-4);
         const mz = (fz * dy + rz * dx) / Math.max(mag, 1e-4);
-        const spd = 9.2 * mag;
+        const spd = (this.airborne ? 8.2 : 9.2) * mag;
         const p = this.character.position;
         p.x += mx * spd * dt;
         p.z += mz * spd * dt;
         this._avoidObstacles(p, 0.8);
-        p.y = gh(p.x, p.z);
         // 人物朝移动方向转身，相机只在「向前推」时缓慢跟到背后，避免转向打转
         const targetYaw = Math.atan2(-mx, -mz);
         this.yaw = wrapPi(this.yaw + clamp(wrapPi(targetYaw - this.yaw), -7 * dt, 7 * dt));
@@ -369,17 +737,37 @@ export class GroundMode {
       } else {
         this.walkPhase *= Math.max(0, 1 - 8 * dt);
       }
+      // 跳跃：重力抛物线（落地后恢复贴地）
+      if (this.airborne) {
+        this.vy -= 24 * dt;
+        this.jumpY += this.vy * dt;
+        if (this.jumpY <= 0) { this.jumpY = 0; this.airborne = false; this.vy = 0; }
+      }
       this.character.rotation.y = this.yaw;
-      const swing = Math.sin(this.walkPhase) * 0.55 * (moving ? 1 : 0);
-      this.legL.rotation.x = swing;
-      this.legR.rotation.x = -swing;
-      this.armL.rotation.x = -swing * 0.7;
-      this.armR.rotation.x = swing * 0.7;
       const p = this.character.position;
+      p.y = gh(p.x, p.z) + (this.airborne ? this.jumpY : 0);
+      const swing = Math.sin(this.walkPhase) * 0.55 * (moving ? 1 : 0);
+      if (this.airborne) {
+        // 腾空姿态：屈膝收腿、双臂张开
+        this.legL.rotation.x += (-0.65 - this.legL.rotation.x) * Math.min(1, dt * 12);
+        this.legR.rotation.x += (0.38 - this.legR.rotation.x) * Math.min(1, dt * 12);
+        this.armL.rotation.x += (-0.5 - this.armL.rotation.x) * Math.min(1, dt * 10);
+      } else {
+        this.legL.rotation.x = swing;
+        this.legR.rotation.x = -swing;
+        this.armL.rotation.x = -swing * 0.7;
+      }
+      // 右臂：投掷抬臂 > 近战挥臂 > 开枪抬枪 > 行走摆臂
+      let armTarget = swing * 0.7;
+      if (this.throwTimer > 0) armTarget = -2.5 + (1 - this.throwTimer / 0.34) * 1.2;
+      else if (this.armSwing > 0) armTarget = -1.9 + (1 - this.armSwing / 0.32) * 1.5;
+      else if (this.shootKick > 0) armTarget = -1.42 - this.shootKick * 2.2;
+      this.armR.rotation.x += (armTarget - this.armR.rotation.x) * Math.min(1, dt * (this.throwTimer > 0 || this.armSwing > 0 || this.shootKick > 0 ? 30 : 9));
+      const cd = this.camDist || 9.5;
       const wantPos = new THREE.Vector3(
-        p.x + Math.sin(this.camYaw) * 9.5,
+        p.x + Math.sin(this.camYaw) * cd,
         p.y + 4.4,
-        p.z + Math.cos(this.camYaw) * 9.5
+        p.z + Math.cos(this.camYaw) * cd
       );
       wantPos.y = Math.max(wantPos.y, gh(wantPos.x, wantPos.z) + 1.2);
       this.camPos.lerp(wantPos, Math.min(1, dt * 5));

@@ -280,11 +280,83 @@ export class SoundEngine {
     }
   }
 
-  /** 机械动作提示音：gear / flaps / brake */
+  /** 机械动作与战斗提示音：gear / flaps / brake / impact / rifle / alarm / flare / throw / molotov / grenade */
   cue(kind) {
     const ctx = this.ensure();
     if (!ctx || !this.master || this.muted) return;
     const t = ctx.currentTime;
+    const out = this.fx || this.master;
+    const noise = (type, f0, f1, q, gain, dur, delay = 0) => {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noiseBuffer;
+      const f = ctx.createBiquadFilter();
+      f.type = type; f.Q.value = q;
+      f.frequency.setValueAtTime(f0, t + delay);
+      f.frequency.exponentialRampToValueAtTime(Math.max(40, f1), t + delay + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + delay);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain * this.volume), t + delay + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + delay + dur);
+      src.connect(f).connect(g).connect(out);
+      src.start(t + delay); src.stop(t + delay + dur + 0.02);
+    };
+    const tone = (type, f0, f1, gain, dur, delay = 0) => {
+      const o = ctx.createOscillator();
+      o.type = type;
+      o.frequency.setValueAtTime(f0, t + delay);
+      o.frequency.exponentialRampToValueAtTime(Math.max(20, f1), t + delay + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + delay);
+      g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain * this.volume), t + delay + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + delay + dur);
+      o.connect(g).connect(out);
+      o.start(t + delay); o.stop(t + delay + dur + 0.02);
+    };
+
+    if (kind === 'impact') {
+      // 命中但未击毁：金属被击中的「铛」+ 短促爆裂
+      noise('bandpass', 2600, 700, 2.2, 0.16, 0.09);
+      tone('triangle', 520, 130, 0.1, 0.1);
+      return;
+    }
+    if (kind === 'rifle') {
+      // 单发步枪：枪口爆裂 + 低频后坐
+      noise('bandpass', 2400, 420, 0.8, 0.24, 0.1);
+      tone('sine', 190, 52, 0.16, 0.09);
+      return;
+    }
+    if (kind === 'alarm') {
+      // 导弹来袭告警：急促双音「滴嘟」
+      for (let k = 0; k < 2; k++) tone('square', k ? 660 : 940, k ? 660 : 940, 0.06, 0.11, k * 0.13);
+      return;
+    }
+    if (kind === 'flare') {
+      // 干扰弹：爆闪「噗」+ 高频火花嘶嘶
+      noise('highpass', 2200, 4200, 0.6, 0.18, 0.32);
+      noise('bandpass', 5200, 2600, 1.4, 0.1, 0.5, 0.04);
+      return;
+    }
+    if (kind === 'throw') {
+      // 投掷破空
+      noise('bandpass', 320, 1500, 1.2, 0.14, 0.26);
+      return;
+    }
+    if (kind === 'molotov') {
+      // 燃烧瓶：玻璃碎裂 + 火焰轰燃
+      noise('highpass', 3200, 5200, 0.8, 0.2, 0.12);
+      noise('lowpass', 900, 160, 0.7, 0.22, 0.9, 0.05);
+      tone('sine', 140, 46, 0.16, 0.3, 0.04);
+      return;
+    }
+    if (kind === 'grenade') {
+      this.explode(0.8);
+      return;
+    }
+    if (kind === 'warn') {
+      // 敌机接近提示：短促低鸣
+      tone('sine', 520, 380, 0.07, 0.2);
+      return;
+    }
 
     if (kind === 'boost') {
       // 加力点火：低频轰鸣抬升 + 气流呼啸
@@ -314,8 +386,6 @@ export class SoundEngine {
       src.start(t); src.stop(t + 0.98);
       return;
     }
-
-    const out = this.fx || this.master;
 
     if (kind === 'gun') {
       // 机炮扫射：4 连发低频炮口冲击 + 破空脆响 + 金属弹壳 + 空间回声

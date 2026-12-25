@@ -18,9 +18,9 @@
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
   --safe-r: env(safe-area-inset-right, 0px);
-  /* HUD 纵向分层：第一行顶栏(含 76px 姿态仪) / 第二行 ATC 与状态 / 第三行统一通知栈 */
+  /* HUD 纵向分层：第一行顶栏(含 76px 姿态仪，底边 88px) / 第二行 ATC 与快捷条 / 第三行统一通知栈 */
   --hud-row2: calc(98px + var(--safe-t));
-  --hud-notice-top: calc(172px + var(--safe-t));
+  --hud-notice-top: calc(136px + var(--safe-t));
 }
 
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -69,6 +69,13 @@ a, [role="button"] { touch-action: manipulation; }
   box-shadow: var(--shadow);
 }
 .brand-chip-text { font-size: 12px; font-weight: 600; letter-spacing: 1.6px; color: var(--cyan); }
+/* HUD 左上角精简为 XM 徽标 */
+.xm-chip { width: 44px; padding: 0; justify-content: center; border-radius: 10px; background: linear-gradient(155deg, rgba(22, 52, 78, 0.9), rgba(7, 20, 34, 0.92)); border-color: rgba(56, 214, 255, 0.4); }
+.xm-logo {
+  font-family: var(--mono); font-size: 17px; font-weight: 800; letter-spacing: 1px;
+  color: var(--cyan); text-shadow: 0 0 12px rgba(56, 214, 255, 0.45);
+  line-height: 1;
+}
 
 /* Overlay */
 .overlay {
@@ -255,7 +262,7 @@ a, [role="button"] { touch-action: manipulation; }
 .hud button, .hud .cockpit { pointer-events: auto; }
 .hud-top-left { position: absolute; top: calc(12px + var(--safe-t)); left: calc(12px + var(--safe-l)); display: flex; gap: 8px; align-items: center; }
 /* ATC 气泡独占第二行居中，避免与左右两组顶栏仪表抢同一行 */
-.hud-top-center { position: absolute; top: var(--hud-row2); left: 50%; transform: translateX(-50%); width: min(520px, 54vw); }
+.hud-top-center { position: absolute; top: var(--hud-row2); left: 50%; transform: translateX(-50%); width: min(420px, 38vw); }
 .hud-top-right { position: absolute; top: calc(12px + var(--safe-t)); right: calc(12px + var(--safe-r)); display: flex; gap: 8px; align-items: center; }
 .chip {
   background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
@@ -268,15 +275,20 @@ a, [role="button"] { touch-action: manipulation; }
 .mode-badge { background: var(--cyan-soft); color: var(--cyan); border: 1px solid var(--line); border-radius: 5px; padding: 3px 8px; font-size: 11px; font-weight: 600; font-family: var(--mono); }
 .plane-name { font-weight: 600; font-size: 13px; letter-spacing: 0.4px; }
 
+/* ATC 字幕：低透明度、播报后自动淡出，不遮挡前方视野 */
 .guide-bubble {
-  background: var(--panel); border: 1px solid var(--line); border-radius: 10px;
-  padding: 10px 14px; box-shadow: var(--shadow);
-  display: flex; align-items: center; gap: 12px;
-  font-size: 15px; font-weight: 500; line-height: 1.4; min-height: 48px;
+  background: rgba(6, 20, 36, 0.42); border: 1px solid rgba(56, 214, 255, 0.18); border-radius: 9px;
+  padding: 6px 11px; box-shadow: 0 4px 18px rgba(0, 8, 20, 0.16);
+  backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
+  display: flex; align-items: center; gap: 9px;
+  font-size: 12.5px; font-weight: 500; line-height: 1.35; min-height: 30px;
+  opacity: 0; transform: translateY(-4px); transition: opacity 0.5s, transform 0.35s;
+  pointer-events: none;
 }
+.hud-top-center.live .guide-bubble { opacity: 0.62; transform: translateY(0); }
 .atc-tag {
-  font-family: var(--mono); font-size: 11px; letter-spacing: 1px; color: #031320;
-  background: var(--cyan); padding: 4px 8px; border-radius: 4px; font-weight: 700;
+  font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.8px; color: #031320;
+  background: rgba(56, 214, 255, 0.82); padding: 2px 6px; border-radius: 4px; font-weight: 700;
   display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto;
 }
 .atc-dot { width: 6px; height: 6px; border-radius: 50%; background: #031320; animation: blink 1.3s infinite; }
@@ -312,14 +324,16 @@ a, [role="button"] { touch-action: manipulation; }
   width: min(620px, 78vw); pointer-events: none; z-index: 8;
 }
 .alert-banner {
-  background: rgba(255, 97, 115, 0.94); color: #140409;
-  padding: 8px 20px; border-radius: 6px; font-size: 15px; font-weight: 600; letter-spacing: 0.4px;
-  text-align: center; max-width: 100%;
+  background: rgba(255, 97, 115, 0.72); color: #140409;
+  padding: 6px 15px; border-radius: 6px; font-size: 13px; font-weight: 600; letter-spacing: 0.3px;
+  text-align: center; max-width: 100%; opacity: 0.82;
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
 }
 .phase-banner {
   position: absolute; top: var(--hud-row2); left: calc(16px + var(--safe-l));
-  background: var(--panel); color: var(--cyan); border: 1px solid var(--line);
-  padding: 6px 12px; border-radius: 6px; font-family: var(--mono); font-size: 11px; letter-spacing: 0.8px;
+  background: rgba(8, 22, 38, 0.58); color: rgba(56, 214, 255, 0.85); border: 1px solid rgba(56, 214, 255, 0.2);
+  padding: 4px 10px; border-radius: 6px; font-family: var(--mono); font-size: 10px; letter-spacing: 0.8px;
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
 }
 
 /* Cockpit */
@@ -340,11 +354,12 @@ a, [role="button"] { touch-action: manipulation; }
 .quick-land-btn:hover { background: rgba(16, 72, 56, 0.9); }
 .quick-land-btn.active { background: rgba(78, 242, 168, 0.9); color: #06251c; }
 /* 标题与开关必须纵向排列：否则 caption 会作为 flex 子项被挤成竖排 */
-.cockpit-center { flex: 1 1 auto; min-width: 0; max-width: 920px; margin: 0 auto; flex-direction: column; align-items: stretch; }
+.cockpit-center { flex: 1 1 auto; min-width: 0; max-width: 960px; margin: 0 auto; flex-direction: column; align-items: stretch; }
 .cockpit-center .panel-caption {
   align-self: center; text-align: center; white-space: nowrap;
-  background: var(--panel); border: 1px solid var(--line);
-  border-radius: 6px; padding: 3px 12px; margin-bottom: 6px;
+  background: rgba(6, 20, 36, 0.65); border: 1px solid rgba(56, 214, 255, 0.2);
+  border-radius: 6px; padding: 2px 11px; margin-bottom: 5px; font-size: 9px;
+  backdrop-filter: blur(5px); -webkit-backdrop-filter: blur(5px);
 }
 .panel-caption { font-family: var(--mono); font-size: 10px; letter-spacing: 1.4px; color: var(--cyan); margin-bottom: 8px; text-align: center; }
 .target-count {
@@ -355,13 +370,23 @@ a, [role="button"] { touch-action: manipulation; }
 .target-count.hidden { display: none; }
 @media (max-width: 900px) { .target-count { display: none !important; } }
 
-/* 扩展操纵面板：配平 / 方向舵 / 扰流板 / 着陆灯，支持多指并发 */
+/* 扩展操纵面板：默认收纳为单行胶囊，点击展开配平 / 方向舵 / 扰流板 / 着陆灯 */
 .aux-panel {
-  padding: 8px 10px 6px; border-radius: 10px;
-  background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow);
+  padding: 5px 7px; border-radius: 10px;
+  background: rgba(8, 22, 38, 0.72); border: 1px solid rgba(56, 214, 255, 0.2);
+  box-shadow: var(--shadow); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
   touch-action: none;
 }
-.aux-panel .panel-caption { margin-bottom: 6px; font-size: 9px; }
+.aux-toggle {
+  display: flex; align-items: center; gap: 6px; padding: 3px 5px; background: transparent;
+  font-size: 11px; font-weight: 600; color: var(--muted); white-space: nowrap;
+  font-family: var(--mono); letter-spacing: 0.3px;
+}
+.aux-toggle.active { color: var(--cyan); }
+.aux-toggle i { font-style: normal; font-size: 9px; transition: transform 0.18s; }
+.aux-panel.expanded .aux-toggle i { transform: rotate(180deg); }
+.aux-body { display: none; }
+.aux-panel.expanded .aux-body { display: block; padding-top: 6px; }
 .aux-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
 .aux-btn {
   min-width: 62px; min-height: 36px; padding: 4px 6px;
@@ -391,29 +416,32 @@ a, [role="button"] { touch-action: manipulation; }
   font-family: var(--mono); font-size: 9px; letter-spacing: 0.8px; color: var(--muted);
 }
 
-/* 用等宽网格铺满中间可用空间：按钮永不超出屏幕，战斗机 7 键自动排 2 行 */
+/* 飞行控制：单行紧凑质感按键，按可见键数动态铺满中间通道 */
 .switches {
   --sw-cols: 5;
   display: grid; grid-template-columns: repeat(var(--sw-cols), minmax(0, 1fr));
   gap: 6px; width: 100%;
 }
-.switches.fighter-mode { --sw-cols: 7; }
 .sw-btn {
-  min-width: 0; min-height: 86px; padding: 8px 5px; border-radius: 10px;
-  background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow);
-  color: var(--text); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px;
+  min-width: 0; min-height: 54px; padding: 6px 5px 5px; border-radius: 9px;
+  background: linear-gradient(165deg, rgba(22, 46, 70, 0.88), rgba(8, 20, 34, 0.92));
+  border: 1px solid rgba(56, 214, 255, 0.22);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 4px 14px rgba(0, 8, 20, 0.35);
+  color: var(--text); display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px;
   touch-action: none; position: relative; overflow: hidden;
+  transition: border-color 0.14s, background 0.14s, transform 0.08s;
 }
-.sw-led { width: 7px; height: 7px; border-radius: 50%; background: rgba(142, 168, 194, 0.45); position: absolute; top: 9px; right: 9px; }
+.sw-btn:active { transform: translateY(1px); }
+.sw-led { width: 5px; height: 5px; border-radius: 50%; background: rgba(142, 168, 194, 0.45); position: absolute; top: 6px; right: 6px; }
 .sw-btn.active .sw-led { background: var(--green); box-shadow: 0 0 8px var(--green); }
 .sw-btn.warn .sw-led { background: var(--amber); box-shadow: 0 0 8px var(--amber); }
 .sw-btn.active { border-color: var(--green); background: rgba(59, 232, 160, 0.1); }
 .sw-btn.warn { border-color: var(--amber); background: rgba(255, 181, 77, 0.12); }
 .sw-title {
-  font-family: var(--mono); font-size: 9.5px; letter-spacing: 0.2px; color: var(--muted);
-  white-space: normal; line-height: 1.2; text-align: center; max-width: 100%;
+  font-family: var(--mono); font-size: 8.5px; letter-spacing: 0; color: var(--muted);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; line-height: 1.15; text-align: center; max-width: 100%;
 }
-.sw-val { font-family: var(--mono); font-size: 17px; font-weight: 700; color: var(--cyan); letter-spacing: 1px; line-height: 1.1; }
+.sw-val { font-family: var(--mono); font-size: 13.5px; font-weight: 700; color: var(--cyan); letter-spacing: 0.5px; line-height: 1.1; text-shadow: 0 0 8px rgba(56, 214, 255, 0.28); }
 .sw-btn.active .sw-val { color: var(--green); }
 .sw-btn.warn .sw-val { color: var(--amber); }
 /* 超级加速与导弹发射 */
@@ -427,20 +455,21 @@ a, [role="button"] { touch-action: manipulation; }
 .sw-missile.hidden { display: none; }
 
 .throttle {
-  display: flex; flex-direction: column; align-items: center;
+  display: flex; flex-direction: column; align-items: stretch;
   padding: 10px 12px; border-radius: 10px;
   background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow);
   touch-action: none;
 }
-.throttle-body { display: flex; align-items: center; gap: 10px; }
+.throttle .panel-caption { text-align: left; margin-bottom: 8px; }
+.throttle-body { display: flex; align-items: center; justify-content: flex-end; gap: 14px; }
 .throttle-track { position: relative; width: 56px; height: 176px; border-radius: 5px; background: rgba(56, 214, 255, 0.08); border: 1px solid var(--line); }
 .throttle-fill { position: absolute; left: 0; right: 0; bottom: 0; height: 0%; background: linear-gradient(180deg, var(--amber), var(--cyan)); opacity: 0.85; }
 .throttle-handle {
-  position: absolute; left: -10px; width: 76px; height: 26px; bottom: 0; margin-bottom: -13px;
+  position: absolute; left: -8px; width: 72px; height: 26px; bottom: 0; margin-bottom: -13px;
   border-radius: 5px; background: #10263d; border: 2px solid var(--cyan);
   box-shadow: 0 0 10px rgba(56, 214, 255, 0.35);
 }
-.throttle-scale { display: flex; flex-direction: column; justify-content: space-between; height: 176px; font-family: var(--mono); font-size: 10px; color: var(--muted); }
+.throttle-scale { display: flex; flex-direction: column; justify-content: space-between; height: 176px; font-family: var(--mono); font-size: 10px; color: var(--muted); text-align: right; }
 
 /* Result & modals */
 .result-card, .modal-card {
@@ -466,17 +495,17 @@ a, [role="button"] { touch-action: manipulation; }
 .rest-card p { font-size: 15px; line-height: 1.7; color: var(--muted); margin-bottom: 22px; }
 
 @media (max-width: 900px), (orientation: portrait) {
+  .hud { --hud-row2: calc(78px + var(--safe-t)); --hud-notice-top: calc(114px + var(--safe-t)); }
   .hud-top-center { width: min(380px, 44vw); }
   .attitude { width: 58px; height: 58px; }
   .instruments .inst:nth-child(3) { display: none; }
   .yoke { width: 120px; height: 120px; }
-  .sw-btn { min-height: 68px; padding: 5px 3px; }
-  .switches { --sw-cols: 5; gap: 5px; }
-  .switches.fighter-mode { --sw-cols: 4; }
+  .sw-btn { min-height: 46px; padding: 4px 3px; }
+  .switches { gap: 4px; }
   .aux-btn { min-width: 52px; min-height: 32px; font-size: 9px; }
   .throttle-track, .throttle-scale { height: 140px; }
   .throttle-track { width: 48px; }
-  .throttle-handle { width: 68px; height: 24px; left: -10px; margin-bottom: -12px; }
+  .throttle-handle { width: 64px; height: 24px; left: -8px; margin-bottom: -12px; }
 }
 /* ============================================================
    新增：地图/天气/时间/视角选择 + HUD 快捷条 + 小地图
@@ -619,24 +648,37 @@ a, [role="button"] { touch-action: manipulation; }
   opacity: 0.85;
 }
 
-/* ---------- 修正：环境快捷条改为右上 2 列紧凑网格，不压油门杆 ---------- */
+/* ---------- 环境快捷条：常用键单行常驻，不常用键收纳到「更多」抽屉 ---------- */
 .hud-env {
   left: auto;
   right: calc(14px + var(--safe-r));
   top: var(--hud-row2);
   bottom: auto;
   transform: none;
-  display: grid;
-  grid-template-columns: repeat(2, auto);
-  justify-content: end;
+  display: flex;
+  justify-content: flex-end;
   align-items: center;
   gap: 6px;
 }
 .env-chip {
-  padding: 7px 10px; min-height: 36px; border-radius: 9px;
-  font-size: 12.5px; gap: 5px;
+  padding: 6px 10px; min-height: 34px; border-radius: 9px;
+  font-size: 12px; gap: 5px; white-space: nowrap;
+  background: rgba(8, 22, 38, 0.72);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
 }
-.env-chip .env-icon, .env-chip span:first-child { font-size: 14px; line-height: 1; }
+.env-chip .env-icon, .env-chip span:first-child { font-size: 13px; line-height: 1; }
+.env-more { border-color: rgba(56, 214, 255, 0.35); color: var(--cyan); }
+.env-more.active { background: var(--cyan-soft); border-color: var(--cyan); }
+.env-extra {
+  display: none;
+  position: absolute; right: 0; top: calc(100% + 6px);
+  padding: 6px; border-radius: 11px;
+  background: rgba(7, 19, 33, 0.92); border: 1px solid var(--line);
+  box-shadow: var(--shadow); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  grid-template-columns: repeat(2, auto); gap: 6px;
+  pointer-events: auto;
+}
+.hud-env.expanded .env-extra { display: grid; }
 /* 地面步行 / 驾驶车辆时隐藏「下飞机」入口，避免误触直接回到起始飞机 */
 body.in-ground #ground-toggle { display: none; }
 .env-chip.ground-chip {
@@ -653,27 +695,29 @@ body.in-ground #ground-toggle { display: none; }
 
 /* ---------- 中等宽度顶栏自适应：保证左右两组永不碰撞 ---------- */
 @media (max-width: 1180px) {
+  .hud { --hud-row2: calc(86px + var(--safe-t)); --hud-notice-top: calc(124px + var(--safe-t)); }
   .attitude { width: 64px; height: 64px; }
   .inst { min-width: 56px; padding: 5px 8px; }
   .inst-val { font-size: 17px; }
   .chip { min-height: 40px; padding: 0 10px; font-size: 12px; }
   .chip-icon { width: 40px; }
   .brand-chip-text { font-size: 11px; letter-spacing: 1px; }
-  .sw-btn { min-height: 78px; }
+  .sw-btn { min-height: 50px; }
 }
 @media (max-width: 1040px) {
   .hud-top-left .plane-name { display: none; }
-  .hud-top-center { width: min(440px, 46vw); }
-  .env-chip { padding: 6px 8px; min-height: 32px; font-size: 11.5px; }
+  .hud-top-center { width: min(360px, 36vw); }
+  .env-chip { padding: 5px 8px; min-height: 32px; font-size: 11.5px; }
 }
 @media (max-width: 780px) {
   .hud-top-left .chip-info { display: none; }
-  .hud-top-center { width: min(340px, 42vw); }
+  .hud-top-center { width: min(300px, 33vw); }
   .phase-banner { font-size: 9.5px; padding: 4px 8px; }
-  .env-chip { padding: 5px 7px; min-height: 30px; font-size: 10.5px; gap: 4px; }
+  .env-chip { padding: 4px 7px; min-height: 30px; font-size: 10.5px; gap: 4px; }
   .env-chip .env-icon, .env-chip span:first-child { font-size: 12px; }
   .hud-env { gap: 4px; }
-  .sw-title { font-size: 8.5px; }
+  .sw-title { font-size: 7.5px; }
+  .sw-val { font-size: 12px; }
 }
 
 /* 撞击瞬间的红色闪屏 */
@@ -906,19 +950,19 @@ body.in-ground #ground-toggle { display: none; }
   .aux-btn { min-width: 46px; min-height: 28px; font-size: 8.5px; }
   .yoke { width: 96px; height: 96px; }
   .yoke-label { font-size: 8px; bottom: 6px; }
-  .sw-btn { min-height: 52px; padding: 3px 2px; }
-  .sw-title { font-size: 8.5px; }
-  .sw-val { font-size: 12px; }
-  .sw-boost .sw-val { font-size: 11px; }
-  .switches { gap: 4px; }
+  .sw-btn { min-height: 40px; padding: 3px 2px; }
+  .sw-title { font-size: 7.5px; }
+  .sw-val { font-size: 11px; }
+  .sw-boost .sw-val { font-size: 10px; }
+  .switches { gap: 3px; }
   .throttle-track, .throttle-scale { height: 118px; }
   .throttle-track { width: 46px; }
-  .throttle-handle { width: 62px; height: 24px; left: -9px; margin-bottom: -12px; }
+  .throttle-handle { width: 60px; height: 24px; left: -8px; margin-bottom: -12px; }
   .throttle .panel-caption { margin-bottom: 4px; }
-  /* 手机横屏：收紧纵向分层，右上 2 列快捷网格不压油门杆 */
-  .hud { --hud-row2: calc(78px + var(--safe-t)); --hud-notice-top: calc(122px + var(--safe-t)); }
-  .hud-top-center { width: min(420px, 48vw); }
-  .guide-bubble { padding: 6px 10px; font-size: 12px; min-height: 34px; gap: 8px; }
+  /* 手机横屏：收紧纵向分层，右上快捷胶囊与仪表/中间通道互不重叠 */
+  .hud { --hud-row2: calc(76px + var(--safe-t)); --hud-notice-top: calc(112px + var(--safe-t)); }
+  .hud-top-center { width: min(300px, 33vw); }
+  .guide-bubble { padding: 4px 8px; font-size: 11px; min-height: 28px; gap: 6px; }
   .atc-tag { font-size: 10px; padding: 3px 6px; }
   .phase-banner { font-size: 9.5px; padding: 4px 8px; }
   .alert-banner, .stall-warn { font-size: 12px; padding: 5px 12px; }
@@ -944,19 +988,21 @@ body.in-ground #ground-toggle { display: none; }
   .minimap-caption { display: none; }
   .throttle-track, .throttle-scale { height: 100px; }
   .rev-btn { padding: 6px 8px; }
-  .sw-btn { min-height: 46px; }
-  .sw-title { font-size: 8px; }
-  .sw-val { font-size: 11px; }
+  .sw-btn { min-height: 36px; }
+  .sw-title { font-size: 7.5px; }
+  .sw-val { font-size: 10px; }
   .aux-btn { min-width: 44px; }
   .throttle { padding: 8px; }
 }
 @media (max-width: 780px) and (max-height: 500px) and (orientation: landscape) {
   .hud-notices { width: 38vw; }
-  .hud-top-center { width: 46vw; }
+  .hud-top-center { width: 30vw; }
+  .env-chip { padding: 3px 5px; min-height: 26px; font-size: 9.5px; gap: 3px; }
+  .hud-env { gap: 3px; }
   .sw-btn { padding: 2px 1px; }
   .switches { gap: 2px; }
-  .sw-title { font-size: 7px; }
-  .sw-val { font-size: 9.5px; }
+  .sw-title { font-size: 6.5px; }
+  .sw-val { font-size: 9px; }
   .sw-boost .sw-val { font-size: 8.5px; }
   .aux-btn { min-width: 40px; }
   .throttle { padding: 6px; }
@@ -1082,9 +1128,9 @@ body.in-ground #ground-toggle { display: none; }
 .nav-status {
   display: flex; align-items: center; gap: 10px; pointer-events: auto;
   padding: 5px 8px 5px 14px; border-radius: 8px; max-width: 100%;
-  background: rgba(6, 26, 44, 0.94); border: 1px solid var(--cyan);
+  background: rgba(6, 26, 44, 0.62); border: 1px solid rgba(56, 214, 255, 0.55);
   font-family: var(--mono); font-size: 11px; color: var(--cyan);
-  box-shadow: 0 0 16px rgba(56, 214, 255, 0.2);
+  box-shadow: 0 0 12px rgba(56, 214, 255, 0.12); backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
 }
 .nav-status button {
   background: rgba(255, 97, 115, 0.2); color: var(--red);
@@ -1377,3 +1423,198 @@ body[data-menu-tab]:not([data-menu-tab="planes"]) #livery-row { display: none; }
 .briefing-grid div { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
 .briefing-grid span { font-size: 11px; color: var(--muted); white-space: nowrap; }
 .briefing-grid b { font-size: 12px; font-weight: 600; color: var(--text); }
+
+/* ============================================================
+   敌军演习：战况面板 / 威胁警告 / 干扰弹 / 地面战斗 / 首页敌方 Tab
+   ============================================================ */
+.enemy-panel {
+  position: absolute;
+  left: calc(14px + var(--safe-l));
+  top: calc(344px + var(--safe-t));
+  width: 194px;
+  z-index: 6;
+  padding: 8px 10px 9px;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 97, 115, 0.36);
+  background: linear-gradient(160deg, rgba(42, 14, 22, 0.88), rgba(7, 16, 28, 0.92));
+  box-shadow: var(--shadow);
+  backdrop-filter: blur(8px);
+  -webkit-backdrop-filter: blur(8px);
+  pointer-events: none;
+}
+.ep-head { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.ep-level { font-size: 11.5px; font-weight: 700; color: #ff9aa5; white-space: nowrap; }
+.ep-ratio-wrap { display: inline-flex; align-items: baseline; gap: 4px; white-space: nowrap; }
+.ep-ratio-wrap i { font-style: normal; font-size: 9px; color: var(--muted); }
+.ep-ratio-wrap b { font-family: var(--mono); font-size: 13px; color: var(--amber); }
+.ep-hp { display: flex; align-items: center; gap: 6px; margin-top: 7px; }
+.ep-hp-label { font-size: 10px; color: var(--muted); }
+.ep-hp-bar { flex: 1 1 auto; height: 6px; border-radius: 3px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.ep-hp-fill { height: 100%; width: 100%; border-radius: 3px; background: linear-gradient(90deg, #3be8a0, #38d6ff); transition: width 0.2s; }
+.ep-hp-fill.low { background: linear-gradient(90deg, #ff6173, #ff9a5a); }
+.ep-hp-val { font-family: var(--mono); font-size: 10px; color: var(--text); }
+.ep-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 3px 8px; margin-top: 7px; }
+.ep-grid span { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
+.ep-grid b { font-family: var(--mono); font-weight: 600; color: var(--text); margin-left: 3px; }
+.ep-flare-row {
+  display: flex; align-items: center; justify-content: space-between;
+  margin-top: 7px; padding-top: 6px; border-top: 1px dashed rgba(255, 255, 255, 0.12);
+  font-size: 10px; color: var(--muted);
+}
+.ep-flares { color: #ffd24a; font-size: 11px; letter-spacing: 1px; }
+
+/* 威胁警告条：飞行时位于顶部通知栈首位，地面时挂到地面 HUD */
+.threat-bar {
+  display: flex; align-items: center; justify-content: center;
+  align-self: center;
+  padding: 7px 16px; border-radius: 999px;
+  font-size: 13px; font-weight: 700; letter-spacing: 0.3px;
+  color: #2a1500; white-space: nowrap; max-width: 100%;
+  background: rgba(255, 181, 77, 0.95);
+  border: 1px solid #ffe2a8;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+}
+.threat-bar.danger {
+  color: #fff;
+  background: linear-gradient(90deg, #d92a3c, #ff6173);
+  border-color: #ffd0d5;
+  animation: threat-pulse 0.6s ease-in-out infinite alternate;
+}
+.ground-hud .threat-bar {
+  position: absolute; top: calc(98px + var(--safe-t));
+  left: 0; right: 0; margin: 0 auto; width: fit-content; max-width: 92vw; z-index: 9;
+}
+@keyframes threat-pulse {
+  from { box-shadow: 0 0 0 0 rgba(255, 97, 115, 0.55), 0 6px 20px rgba(0, 0, 0, 0.35); }
+  to { box-shadow: 0 0 0 10px rgba(255, 97, 115, 0), 0 6px 20px rgba(0, 0, 0, 0.35); }
+}
+
+/* 受击闪屏 */
+.damage-flash {
+  position: fixed; inset: 0; z-index: 20; pointer-events: none; opacity: 0;
+  background: radial-gradient(ellipse at center, rgba(255, 40, 60, 0) 40%, rgba(255, 40, 60, 0.58) 100%);
+  transition: opacity 0.16s;
+}
+.damage-flash.show { opacity: 1; transition: opacity 0.03s; }
+
+/* 干扰弹开关 */
+.sw-flare.active { border-color: rgba(255, 210, 74, 0.75); background: rgba(255, 210, 74, 0.12); }
+.sw-flare.active .sw-led { background: #ffd24a; box-shadow: 0 0 8px #ffd24a; }
+.sw-flare.active .sw-val { color: #ffd24a; }
+.sw-flare.warn { border-color: rgba(255, 97, 115, 0.6); }
+.sw-flare.warn .sw-val { color: var(--red); }
+
+/* 地面人物体力 + 动作按钮 */
+.ground-vitals {
+  position: absolute; top: calc(68px + var(--safe-t)); left: 50%; transform: translateX(-50%);
+  z-index: 7;
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 12px; border-radius: 999px;
+  background: var(--panel-strong); border: 1px solid var(--line); box-shadow: var(--shadow);
+  font-size: 11px; color: var(--muted); white-space: nowrap;
+}
+.gv-bar { width: 112px; height: 7px; border-radius: 4px; background: rgba(255, 255, 255, 0.14); overflow: hidden; }
+.gv-fill { height: 100%; width: 100%; border-radius: 4px; background: linear-gradient(90deg, #3be8a0, #38d6ff); transition: width 0.18s; }
+.gv-fill.low { background: linear-gradient(90deg, #ff6173, #ff9a5a); }
+.gv-val { font-family: var(--mono); font-size: 11px; color: var(--text); }
+.ground-actions {
+  position: absolute; right: calc(16px + var(--safe-r)); bottom: calc(22px + var(--safe-b));
+  display: flex; flex-direction: column; gap: 8px; align-items: stretch;
+  pointer-events: auto; z-index: 3;
+}
+.g-act {
+  display: flex; align-items: center; gap: 8px;
+  min-width: 116px; min-height: 46px; padding: 8px 14px;
+  border-radius: 12px; font-size: 13.5px; font-weight: 600; color: var(--text);
+  background: var(--panel-strong); border: 1px solid var(--line);
+  box-shadow: var(--shadow); backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  transition: transform 0.08s, border-color 0.12s, background 0.12s;
+}
+.g-act-ico { font-size: 18px; line-height: 1; }
+.g-act:active { transform: scale(0.96); background: var(--cyan-soft); border-color: var(--cyan); }
+.g-act.cd { opacity: 0.45; }
+#btn-grenade { border-color: rgba(255, 181, 77, 0.5); }
+#btn-molotov { border-color: rgba(255, 120, 60, 0.5); }
+
+/* 首页「敌方」Tab */
+.enemy-toggle {
+  display: flex; align-items: center; gap: 12px; width: 100%;
+  padding: 12px 14px; border-radius: 12px; text-align: left;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(56, 214, 255, 0.16);
+  color: var(--muted);
+  transition: border-color 0.16s, background 0.16s;
+}
+.enemy-toggle .et-dot {
+  width: 14px; height: 14px; border-radius: 50%; flex: 0 0 auto;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 0 0 2px rgba(255, 255, 255, 0.14);
+}
+.enemy-toggle.active {
+  border-color: rgba(255, 97, 115, 0.62);
+  background: linear-gradient(100deg, rgba(255, 97, 115, 0.22), rgba(255, 181, 77, 0.06));
+  color: var(--text);
+}
+.enemy-toggle.active .et-dot { background: #ff6173; box-shadow: 0 0 12px #ff6173; }
+.enemy-toggle .et-text { flex: 1 1 auto; display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.enemy-toggle .et-text b { font-size: 14px; color: var(--text); }
+.enemy-toggle .et-text small { font-size: 10.5px; color: var(--muted); }
+.enemy-toggle .et-state { font-family: var(--mono); font-size: 11px; letter-spacing: 1px; color: var(--muted); }
+.enemy-toggle.active .et-state { color: #ffb0b8; }
+.enemy-level-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; margin-top: 12px; }
+.enemy-level-grid .pick-card {
+  min-width: 0; padding: 11px 12px;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+}
+.enemy-level-grid .title { font-size: 14px; }
+.enemy-level-grid .sub { font-size: 10px; }
+.enemy-level-stats { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+.enemy-level-stats i {
+  font-style: normal; font-family: var(--mono); font-size: 9.5px;
+  padding: 2px 6px; border-radius: 4px; white-space: nowrap;
+  background: rgba(56, 214, 255, 0.08); border: 1px solid rgba(56, 214, 255, 0.18); color: var(--muted);
+}
+.enemy-level-stats i.ratio { color: #ffb0b8; border-color: rgba(255, 97, 115, 0.4); background: rgba(255, 97, 115, 0.12); }
+.enemy-rules-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 14px; }
+.enemy-rules-grid div {
+  display: flex; flex-direction: column; gap: 3px; padding: 9px 11px; border-radius: 10px;
+  background: var(--panel-soft); border: 1px solid rgba(56, 214, 255, 0.1);
+}
+.enemy-rules-grid span { font-size: 11.5px; font-weight: 600; color: var(--text); }
+.enemy-rules-grid b { font-size: 10.5px; font-weight: 400; line-height: 1.5; color: var(--muted); }
+
+/* 中等宽度：小地图缩到 120px，战况面板跟随下移 */
+@media (max-width: 900px) {
+  .enemy-panel { top: calc(300px + var(--safe-t)); width: 168px; padding: 6px 8px 7px; }
+  .ep-level { font-size: 10px; }
+  .ep-ratio-wrap b { font-size: 12px; }
+  .ep-grid span { font-size: 9.5px; }
+}
+/* 矮屏横屏：小地图移到中间通道，战况面板收进左侧空档并压缩 */
+@media (max-height: 500px) and (orientation: landscape) {
+  .enemy-panel {
+    left: calc(10px + var(--safe-l)); top: calc(92px + var(--safe-t));
+    width: 148px; padding: 5px 7px 6px; border-radius: 9px;
+  }
+  .ep-level { font-size: 9.5px; }
+  .ep-ratio-wrap i { display: none; }
+  .ep-ratio-wrap b { font-size: 11px; }
+  .ep-hp { margin-top: 4px; }
+  .ep-grid { margin-top: 4px; gap: 1px 6px; }
+  .ep-grid span { font-size: 8.5px; }
+  .ep-flare-row { display: none; }
+  .threat-bar { font-size: 10.5px; padding: 4px 10px; }
+  .ground-banner { gap: 6px; padding: 5px 8px; }
+  .ground-banner .ground-prompt { display: none; }
+  #ground-mode-label, .ground-action, .ground-exit { font-size: 10.5px; padding: 4px 7px; }
+  .ground-vitals { top: calc(52px + var(--safe-t)); padding: 3px 9px; font-size: 10px; }
+  .gv-bar { width: 76px; height: 6px; }
+  .ground-actions { flex-direction: row; flex-wrap: wrap-reverse; justify-content: flex-end; gap: 5px; max-width: 44vw; bottom: calc(12px + var(--safe-b)); }
+  .g-act { min-width: 0; min-height: 40px; padding: 6px 10px; font-size: 11.5px; gap: 5px; }
+  .g-act-ico { font-size: 15px; }
+  .ground-hud .threat-bar { top: calc(78px + var(--safe-t)); }
+  .enemy-level-grid { gap: 6px; }
+  .enemy-level-grid .pick-card { padding: 7px 8px; }
+  .enemy-rules-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; }
+  .enemy-rules-grid b { font-size: 9px; }
+}

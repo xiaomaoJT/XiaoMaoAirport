@@ -46,11 +46,8 @@
 
   <div id="hud" class="hud hidden">
     <div class="hud-top-left">
-      <div class="brand-chip">
-        <span class="brand-mark mini" aria-hidden="true">
-          <svg viewBox="0 0 48 48" width="22" height="22"><path d="M24 3 43 12 43 32 24 45 5 32 5 12Z" fill="none" stroke="currentColor" stroke-width="3"/><path d="M10 27 24 17 38 27" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><path d="M15 32 24 25 33 32" fill="none" stroke="#ffb54d" stroke-width="2.8" stroke-linecap="round"/></svg>
-        </span>
-        <span class="brand-chip-text">XIAOMAO AIRPORT</span>
+      <div class="brand-chip xm-chip" aria-label="XiaoMao Airport">
+        <span class="xm-logo">XM</span>
       </div>
       <div class="chip chip-info">
         <span id="hud-mode" class="mode-badge">L1 小小副驾</span>
@@ -61,7 +58,7 @@
       </button>
     </div>
 
-    <div class="hud-top-center">
+    <div id="hud-top-center" class="hud-top-center">
       <div id="guide-bubble" class="guide-bubble">
         <span class="atc-tag">ATC<span class="atc-dot"></span></span>
         <span id="guide-text">塔台就位，准备起飞</span>
@@ -92,7 +89,7 @@
       </button>
     </div>
 
-    <div class="hud-env">
+    <div id="hud-env" class="hud-env">
       <button id="pause-btn" class="env-chip" aria-label="暂停">
         <span class="env-icon">⏸</span><span>暂停</span>
       </button>
@@ -102,24 +99,29 @@
       <button id="view-cycle" class="env-chip" aria-label="切换视角">
         <span id="view-chip-icon">▶</span><span id="view-chip-name">追尾</span>
       </button>
-      <button id="view-reset" class="env-chip hidden" aria-label="视角回正">
-        <span class="env-icon">↺</span><span>回正</span>
+      <button id="env-more" class="env-chip env-more" aria-label="展开更多工具" aria-expanded="false">
+        <span class="env-icon">⚙</span><span>更多</span>
       </button>
-      <button id="weather-cycle" class="env-chip" aria-label="切换天气">
-        <span id="weather-chip-icon">☀</span><span id="weather-chip-name">晴</span>
-      </button>
-      <button id="hour-cycle" class="env-chip" aria-label="切换时间">
-        <span id="hour-chip-icon">🌤</span><span id="hour-chip-name">上午</span>
-      </button>
-      <button id="minimap-toggle" class="env-chip" aria-label="小地图">
-        <span class="env-icon">🗺</span><span id="minimap-chip-name">地图</span>
-      </button>
-      <button id="adv-toggle" class="env-chip" aria-label="进阶仪表">
-        <span class="env-icon">🛰</span><span>进阶</span>
-      </button>
-      <button id="nav-toggle" class="env-chip" aria-label="自动导航">
-        <span class="env-icon">🧭</span><span>导航</span>
-      </button>
+      <div id="env-extra" class="env-extra">
+        <button id="view-reset" class="env-chip hidden" aria-label="视角回正">
+          <span class="env-icon">↺</span><span>回正</span>
+        </button>
+        <button id="weather-cycle" class="env-chip" aria-label="切换天气">
+          <span id="weather-chip-icon">☀</span><span id="weather-chip-name">晴</span>
+        </button>
+        <button id="hour-cycle" class="env-chip" aria-label="切换时间">
+          <span id="hour-chip-icon">🌤</span><span id="hour-chip-name">上午</span>
+        </button>
+        <button id="minimap-toggle" class="env-chip" aria-label="小地图">
+          <span class="env-icon">🗺</span><span id="minimap-chip-name">地图</span>
+        </button>
+        <button id="adv-toggle" class="env-chip" aria-label="进阶仪表">
+          <span class="env-icon">🛰</span><span>进阶</span>
+        </button>
+        <button id="nav-toggle" class="env-chip" aria-label="自动导航">
+          <span class="env-icon">🧭</span><span>导航</span>
+        </button>
+      </div>
     </div>
 
     <div id="minimap-panel" class="minimap-panel hidden">
@@ -127,7 +129,28 @@
       <div class="minimap-caption" id="minimap-caption">XiaoMao 领空</div>
     </div>
 
+    <!-- 敌军演习战况面板：战损比 / 机体 / 兵力 / 干扰弹 -->
+    <div id="enemy-panel" class="enemy-panel hidden">
+      <div class="ep-head">
+        <span id="ep-level" class="ep-level">⚔ 敌军 · 标准</span>
+        <span class="ep-ratio-wrap"><i>战损比</i><b id="ep-ratio">0 : 0</b></span>
+      </div>
+      <div class="ep-hp">
+        <span class="ep-hp-label">机体</span>
+        <div class="ep-hp-bar"><div id="ep-hp-fill" class="ep-hp-fill"></div></div>
+        <span id="ep-hp-val" class="ep-hp-val">4/4</span>
+      </div>
+      <div class="ep-grid">
+        <span>敌机 <b id="ep-planes">0/0</b></span>
+        <span>僚机 <b id="ep-wings">0/0</b></span>
+        <span>敌兵 <b id="ep-soldiers">0/0</b></span>
+        <span>油桶 <b id="ep-barrels">0/0</b></span>
+      </div>
+      <div class="ep-flare-row"><span>干扰弹</span><b id="ep-flares" class="ep-flares">●●●</b></div>
+    </div>
+
     <div id="hud-notices" class="hud-notices">
+      <div id="threat-bar" class="threat-bar hidden"><span id="threat-text"></span></div>
       <div id="alert-banner" class="alert-banner hidden"></div>
       <div id="stall-warn" class="stall-warn hidden">STALL · 失速</div>
       <div id="nav-status" class="nav-status hidden"><span id="nav-status-text">导航中</span><button id="nav-cancel" aria-label="取消导航">✕</button></div>
@@ -137,7 +160,8 @@
     <div id="cockpit" class="cockpit">
       <div class="cockpit-left">
         <div id="aux-panel" class="aux-panel">
-          <div class="panel-caption">扩展操纵 · AUX</div>
+          <button id="aux-toggle" class="aux-toggle" aria-expanded="false"><span>🎛</span><span>扩展操纵</span><i>▾</i></button>
+          <div class="aux-body">
           <div class="aux-grid">
             <button id="btn-trim-up" class="aux-btn" aria-label="抬头配平">配平 ▲</button>
             <button id="btn-trim-dn" class="aux-btn" aria-label="低头配平">配平 ▼</button>
@@ -147,6 +171,7 @@
             <button id="btn-light" class="aux-btn" aria-label="着陆灯">着陆灯</button>
           </div>
           <div id="trim-val" class="aux-status">配平 0</div>
+          </div>
         </div>
         <div id="adv-panel" class="adv-panel hidden">
           <div class="adv-row">
@@ -219,6 +244,11 @@
             <span class="sw-title">🔫 机枪扫射</span>
             <span class="sw-val">HOLD</span>
           </button>
+          <button id="btn-flare" class="sw-btn sw-flare hidden" aria-label="发射干扰弹">
+            <span class="sw-led"></span>
+            <span class="sw-title">✨ 干扰弹</span>
+            <span id="flare-val" class="sw-val">6/6</span>
+          </button>
         </div>
       </div>
 
@@ -227,11 +257,11 @@
         <div id="throttle" class="throttle" aria-label="推力杆">
           <div class="panel-caption">手动油门 · THRUST</div>
           <div class="throttle-body">
+            <div class="throttle-scale"><span>100</span><span>50</span><span>IDLE</span></div>
             <div class="throttle-track">
               <div id="throttle-fill" class="throttle-fill"></div>
               <div id="throttle-handle" class="throttle-handle"></div>
             </div>
-            <div class="throttle-scale"><span>100</span><span>50</span><span>IDLE</span></div>
           </div>
           <button id="btn-rev" class="rev-btn" aria-label="发动机反推，长按开启">
             <span class="rev-hold" aria-hidden="true"></span>
@@ -251,6 +281,19 @@
       <button id="ground-action" class="ground-action" disabled>上车 / 登机</button>
       <button id="ground-exit" class="ground-exit">✕ 返回飞行</button>
     </div>
+    <div class="ground-vitals">
+      <span class="gv-label">体力</span>
+      <div class="gv-bar"><div id="ground-hp-fill" class="gv-fill"></div></div>
+      <span id="ground-hp-val" class="gv-val">5/5</span>
+    </div>
+    <!-- 人物动作：跳跃 / 打击 / 开枪 / 燃烧瓶 / 手榴弹 -->
+    <div id="ground-actions" class="ground-actions">
+      <button id="btn-jump" class="g-act" aria-label="跳跃"><span class="g-act-ico">🦘</span><span>跳跃</span></button>
+      <button id="btn-melee" class="g-act" aria-label="打击"><span class="g-act-ico">👊</span><span>打击</span></button>
+      <button id="btn-shoot" class="g-act" aria-label="开枪"><span class="g-act-ico">🔫</span><span>开枪</span></button>
+      <button id="btn-molotov" class="g-act" aria-label="投掷燃烧瓶"><span class="g-act-ico">🔥</span><span>燃烧瓶</span></button>
+      <button id="btn-grenade" class="g-act" aria-label="投掷手榴弹"><span class="g-act-ico">💣</span><span>手榴弹</span></button>
+    </div>
     <div id="ground-stick" class="ground-stick" aria-label="万向操纵杆">
       <div class="ground-stick-ring"></div>
       <div class="ground-stick-cross"></div>
@@ -258,6 +301,9 @@
       <span class="ground-stick-cap">万向操纵</span>
     </div>
   </div>
+
+  <!-- 受击闪屏（敌机导弹 / 敌兵命中时一闪） -->
+  <div id="damage-flash" class="damage-flash" aria-hidden="true"></div>
 
   <div id="menu" class="overlay menu">
     <div class="menu-panel">
@@ -279,6 +325,7 @@
             <button class="menu-tab active" data-tab="planes" role="tab"><span class="tab-ico">✈</span><span>飞机</span></button>
             <button class="menu-tab" data-tab="vehicles" role="tab"><span class="tab-ico">🚗</span><span>汽车</span></button>
             <button class="menu-tab" data-tab="missions" role="tab"><span class="tab-ico">🎯</span><span>任务</span></button>
+            <button class="menu-tab" data-tab="enemy" role="tab"><span class="tab-ico">⚔</span><span>敌方</span></button>
             <button class="menu-tab" data-tab="maps" role="tab"><span class="tab-ico">🗺</span><span>地图</span></button>
             <button class="menu-tab" data-tab="weather" role="tab"><span class="tab-ico">🌤</span><span>天气</span></button>
             <button class="menu-tab" data-tab="view" role="tab"><span class="tab-ico">🎥</span><span>视角</span></button>
@@ -339,6 +386,24 @@
                 <div><span>操纵档位</span><b id="brief-mode">—</b></div>
                 <div><span>基础操作</span><b>左摇杆转向 · 右油门 · 长按反推</b></div>
                 <div><span>进阶玩法</span><b>超级加速 · 导弹机枪 · 自动导航 · 地面探索</b></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="menu-tab-pane" data-tab="enemy">
+            <div class="menu-section">
+              <h2>敌军演习 <span>ENEMY COMBAT · 开关与难度</span></h2>
+              <button id="enemy-toggle" class="enemy-toggle" aria-pressed="false"></button>
+              <div id="enemy-level-list" class="enemy-level-grid"></div>
+              <p id="enemy-brief" class="env-hint"></p>
+            </div>
+            <div class="menu-section">
+              <h2>玩法说明 <span>HOW TO PLAY</span></h2>
+              <div class="enemy-rules-grid">
+                <div><span>⚔ 相互打击</span><b>敌机发射导弹与机炮；我方可导弹、机枪还击，目标三阶段冒烟→着火→爆炸</b></div>
+                <div><span>🕹 摇杆躲避</span><b>看清警告条上的方位，用万向摇杆急转弯甩开导弹</b></div>
+                <div><span>✨ 干扰弹</span><b>导弹接近时按「干扰弹」诱骗来袭导弹，用完自动装填</b></div>
+                <div><span>✈ 僚机护航</span><b>开启敌军后僚机自动伴飞护航，被击落后稍等会有僚机补班</b></div>
               </div>
             </div>
           </div>

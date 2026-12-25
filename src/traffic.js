@@ -1,16 +1,18 @@
 import * as THREE from 'three';
 import { createAircraft } from './aircraft.js';
 import { PLANES } from './config.js';
+import { stageFromHp } from './damage.js';
 
 /**
  * AI 空中交通：复用已有机型 GLB，在机场周边生成等待航线、城际巡航与低空过场航班。
- * 支持与玩家碰撞，以及被战斗机导弹锁定击落；被击落后 25 秒自动补班，天空始终有航班。
+ * 支持与玩家碰撞，以及被战斗机导弹/机炮三阶段击毁（冒烟→着火→爆炸）；被击毁后数秒自动补班。
  */
 export class TrafficSystem {
-  constructor(scene, map, getHeight) {
+  constructor(scene, map, getHeight, fx = null) {
     this.scene = scene;
     this.map = map;
     this.getHeight = getHeight;
+    this.fx = fx;
     this.root = new THREE.Group();
     this.root.name = 'ai-traffic';
     scene.add(this.root);
@@ -209,14 +211,22 @@ export class TrafficSystem {
         alive: true,
         respawnAt: 0,
         radius: Math.max(14, (cfg.wingspan || 35) * 0.55),
+        hp: 3,
+        maxHp: 3,
+        stage: 0,
         ref: null
       };
       p.ref = {
         id: `traffic-${i}`,
         name: names[i % names.length],
+        kind: 'traffic',
         radius: p.radius,
         position: holder.position,
         alive: true,
+        faction: 'neutral',
+        hp: p.hp,
+        maxHp: p.maxHp,
+        stage: 0,
         provider: this
       };
       this.planes.push(p);
@@ -264,10 +274,27 @@ export class TrafficSystem {
     return null;
   }
 
+  /** 三阶段受击：冒烟 → 着火 → 爆炸击毁；返回 { destroyed, stage, hp, maxHp } */
+  applyHit(target, damage = 1, pos = null, source = 'player') {
+    const p = this.planes.find(x => x.ref === target || x === target);
+    if (!p || !p.alive) return { destroyed: false, stage: 0, hp: 0, maxHp: 3, skipped: true };
+    p.hp = Math.max(0, p.hp - Math.max(0.5, damage));
+    if (p.hp <= 0) {
+      this.destroy(target);
+      return { destroyed: true, stage: 3, hp: 0, maxHp: p.maxHp };
+    }
+    p.stage = stageFromHp(p.hp, p.maxHp);
+    p.ref.hp = p.hp;
+    p.ref.stage = p.stage;
+    this.fx?.setStage(p.ref, p.holder, p.stage, { y: 2.2, scale: 1.7 });
+    return { destroyed: false, stage: p.stage, hp: p.hp, maxHp: p.maxHp };
+  }
+
   /** 击落/撞毁一架 AI 航班，5 秒后自动补班 */
   destroy(target) {
     const p = this.planes.find(x => x.ref === target || x === target);
     if (!p || !p.alive) return false;
+    this.fx?.remove(p.ref.id);
     p.alive = false;
     p.ref.alive = false;
     p.holder.visible = false;
@@ -283,6 +310,10 @@ export class TrafficSystem {
         if (this.clock >= p.respawnAt) {
           p.alive = true;
           p.ref.alive = true;
+          p.hp = p.maxHp;
+          p.stage = 0;
+          p.ref.hp = p.hp;
+          p.ref.stage = 0;
           p.initialized = false;
         } else continue;
       }

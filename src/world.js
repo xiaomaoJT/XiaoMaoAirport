@@ -7,6 +7,7 @@ import { VEHICLES, PLANES } from './config.js';
 import { createAircraft } from './aircraft.js';
 import { normalizeProp } from './preview.js';
 import { WorldLifeSystem } from './worldlife.js';
+import { DamageFX } from './damage.js';
 
 /* ============================================================
    常量
@@ -283,7 +284,9 @@ export class World {
     this.buildFarScenery();
     this.buildEasterEggs();
     this.clock = 0;
-    this.traffic = new TrafficSystem(scene, map, (x, z) => this.groundHeight(x, z));
+    // 三阶段打击持续特效（冒烟/着火）挂在目标上，交通、自由世界生命与敌军共用
+    this.damageFX = new DamageFX(scene);
+    this.traffic = new TrafficSystem(scene, map, (x, z) => this.groundHeight(x, z), this.damageFX);
     trackReady(this.traffic.ready);
     // 自由世界动态生命：车流、列车、航运、行人、可打击地标（真实 GLB 渐进替换）
     this.life = new WorldLifeSystem(this, scene);
@@ -1887,6 +1890,7 @@ export class World {
     // AI 空中交通与自由世界动态生命
     if (this.traffic) this.traffic.update(dt, planePos);
     if (this.life) this.life.update(dt, lifeFocus || planePos);
+    if (this.damageFX) this.damageFX.update(dt);
     if (!planePos) return;
 
     // 天空穹顶跟随（永远看不到边界），云层保持世界坐标
@@ -2328,6 +2332,7 @@ export class World {
     this.explorerRings = [];
     if (this.life) { this.life.dispose(); this.life = null; }
     if (this.traffic) { this.traffic.dispose(); this.traffic = null; }
+    if (this.damageFX) { this.damageFX.dispose(); this.damageFX = null; }
     if (this._envCache) {
       for (const tex of this._envCache.values()) tex.dispose();
       this._envCache.clear();
