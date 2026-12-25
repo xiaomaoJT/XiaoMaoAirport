@@ -2353,9 +2353,14 @@ function ensureGround() {
         sfx.cue('land');
       } else if (type === 'board') {
         sfx.cue('board');
+      } else if (type === 'hit') {
+        if (data.stage === 1) sfx.cue('smoke');
+        else if (data.stage === 2) sfx.cue('fire');
+        voice.subtitle(data.stage === 2 ? `${data.name} 着火啦` : `${data.name} 冒烟了`);
       } else if (type === 'kill') {
         const w = data.source === 'grenade' ? '手榴弹' : data.source === 'molotov' ? '燃烧瓶' : '攻击';
         showAlert(`🎯 ${w}击毁 ${data.name}！`, 1500);
+        voice.subtitle(`${w}击毁 ${data.name}`);
       }
     },
     onExit: () => {
@@ -2376,6 +2381,8 @@ function ensureGround() {
       const data = obj.userData.groundInteractable || {};
       const planeId = data.planeId || null;
       if (planeId) { store.plane = planeId; save(store); }
+      // 移除那架停放飞机，避免与即将生成的玩家飞机重叠成两架
+      world.removeParkedPlane?.(obj);
       clearMoveKeys();
       ground.stop();
       show('ground-hud', false);
@@ -3501,3 +3508,33 @@ window.__moveKeysDebug = () => ({
   ground: window.__groundKeyState?.() || null,
   pos: ground?.active ? ground.character.position.toArray().map(v => +v.toFixed(2)) : null
 });
+window.__lifeTargetsDebug = () => ({
+  parkedPlanes: world?.parkedPlanes?.length || 0,
+  interactables: world?.groundInteractables?.length || 0,
+  cars: (world?.life?.entities || []).filter(e => e.kind === 'car').slice(0, 4).map(e => ({
+    id: e.ref.id, name: e.name, hp: e.hp, stage: e.stage, alive: e.alive,
+    pos: e.holder.position.toArray().map(v => +v.toFixed(1))
+  })),
+  parked: (world?.life?.entities || []).filter(e => e.kind === 'parked-plane').map(e => ({
+    id: e.ref.id, name: e.name, hp: e.hp, stage: e.stage, alive: e.alive,
+    pos: e.holder.position.toArray().map(v => +v.toFixed(1))
+  })),
+  startCars: (world?.life?.entities || []).filter(e => e.kind === 'parked-car').map(e => ({
+    id: e.ref.id, name: e.name, hp: e.hp, stage: e.stage, alive: e.alive,
+    pos: e.holder.position.toArray().map(v => +v.toFixed(1))
+  })),
+  fx: world?.damageFX?.debug() || []
+});
+window.__groundAimAt = (kind = 'car', idx = 0) => {
+  const e = (world?.life?.entities || []).filter(x => x.kind === kind && x.alive)[idx];
+  if (!e || !ground?.active) return null;
+  const p = e.holder.position;
+  const x = p.x + 5, z = p.z + 5;
+  ground.character.position.set(x, world.groundHeight(x, z), z);
+  ground.yaw = Math.atan2(-(p.x - x), -(p.z - z));
+  ground.character.rotation.y = ground.yaw;
+  ground.setMove(0, 0);
+  ground.updatePrompt();
+  updateGroundHUD();
+  return { id: e.ref.id, name: e.name, dist: +Math.hypot(x - p.x, z - p.z).toFixed(1) };
+};

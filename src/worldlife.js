@@ -600,6 +600,53 @@ export class WorldLifeSystem {
     }
   }
 
+  /** 注册外部已建好的静态可打击物（如机坪停放飞机），纳入统一三阶段目标池 */
+  registerStatic(opts) {
+    const e = {
+      name: opts.name,
+      kind: opts.kind || 'parked-plane',
+      radius: opts.radius || 12,
+      x: opts.x, y: opts.y, z: opts.z,
+      holder: opts.holder,
+      visual: null,
+      alive: true,
+      respawnAt: 0,
+      respawnDelay: opts.respawnDelay ?? 28,
+      baseT: 0, yaw: 0, bob: 0,
+      collider: null,
+      hp: 3, maxHp: 3, stage: 0,
+      external: true
+    };
+    e.ref = {
+      id: `life-static-${this.entities.length}`,
+      name: e.name,
+      kind: e.kind,
+      radius: e.radius,
+      position: e.holder.position,
+      alive: true,
+      faction: 'neutral',
+      hp: e.hp, maxHp: e.maxHp, stage: 0,
+      provider: this,
+      entity: e
+    };
+    this.entities.push(e);
+    this.counts[e.kind] = (this.counts[e.kind] || 0) + 1;
+    return e;
+  }
+
+  /** 移除外部静态目标（如停放飞机被登上后，避免与玩家飞机重复） */
+  removeStatic(holder) {
+    const i = this.entities.findIndex(x => x.external && x.holder === holder);
+    if (i < 0) return false;
+    const e = this.entities[i];
+    this.world.damageFX?.remove(e.ref.id);
+    e.alive = false;
+    e.ref.alive = false;
+    this.entities.splice(i, 1);
+    this.counts[e.kind] = Math.max(0, (this.counts[e.kind] || 1) - 1);
+    return true;
+  }
+
   /* ---------- 统一目标接口 ---------- */
 
   getTargets() {
@@ -631,6 +678,8 @@ export class WorldLifeSystem {
       case 'train': return 3.4;
       case 'ship': return 13;
       case 'landmark': return (e.height || 30) * 0.82;
+      case 'parked-plane': return 4.5;
+      case 'parked-car': return 1.8;
       default: return 2;
     }
   }
@@ -642,6 +691,8 @@ export class WorldLifeSystem {
       case 'train': return 1.35;
       case 'ship': return 2.6;
       case 'landmark': return Math.max(2.0, (e.width || e.radius * 2 || 30) * 0.085);
+      case 'parked-plane': return 3.8;
+      case 'parked-car': return 1.0;
       default: return 1;
     }
   }
@@ -730,7 +781,8 @@ export class WorldLifeSystem {
           e.holder.position.y += Math.abs(Math.sin(this.clock * 5 + e.bob)) * 0.08;
         }
       }
-      // 距离剔除：远处不参与渲染
+      // 距离剔除：外部静态目标（停放飞机）常驻可见，由 alive 控制显隐
+      if (e.external) { e.holder.visible = e.alive; continue; }
       const d = focus ? Math.hypot(e.holder.position.x - focus.x, e.holder.position.z - focus.z) : 0;
       e.holder.visible = d < (e.cullDist || this.cullDist);
       // 风车叶轮缓慢转动（用整个模型绕 Y 转不合适，改由 placeholder 之外的叶片节点驱动）

@@ -290,6 +290,26 @@ export class World {
     trackReady(this.traffic.ready);
     // 自由世界动态生命：车流、列车、航运、行人、可打击地标（真实 GLB 渐进替换）
     this.life = new WorldLifeSystem(this, scene);
+    // 起始机坪的可登机停放飞机在 life 创建前已生成，此处补纳入统一三阶段目标池
+    for (const holder of this.parkedPlanes || []) {
+      const data = holder.userData.groundInteractable;
+      if (!data) continue;
+      this.life.registerStatic({
+        name: data.name, kind: 'parked-plane', radius: 15,
+        x: holder.position.x, y: holder.position.y, z: holder.position.z,
+        holder, respawnDelay: 28
+      });
+    }
+    // 起始机坪的可驾驶车辆同样纳入统一三阶段目标池
+    for (const car of Object.values(this.startVehicles || {})) {
+      const data = car.userData.groundInteractable;
+      if (!data) continue;
+      this.life.registerStatic({
+        name: data.name, kind: 'parked-car', radius: 4.5,
+        x: car.position.x, y: car.position.y, z: car.position.z,
+        holder: car, respawnDelay: 18
+      });
+    }
   }
 
   /* ---------- 地图彩蛋：「小宇仔」等专属地标 ---------- */
@@ -1227,6 +1247,23 @@ export class World {
     });
 
     return g;
+  }
+
+  /** 登机时移除那架停放飞机，避免与玩家驾驶的飞机同时出现两架 */
+  removeParkedPlane(obj) {
+    if (!obj) return false;
+    let removed = false;
+    for (const arr of [this.groundInteractables, this.parkedPlanes]) {
+      if (!arr) continue;
+      const i = arr.indexOf(obj);
+      if (i >= 0) { arr.splice(i, 1); removed = true; }
+    }
+    if (this.life?.removeStatic?.(obj)) removed = true;
+    if (removed) {
+      obj.visible = false;
+      obj.parent?.remove(obj);
+    }
+    return removed;
   }
 
   /** 生成一辆可驾驶的地服车辆（有车身、驾驶舱、车轮、车灯与条纹） */

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { applyTargetDamage } from './damage.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const wrapPi = (a) => {
@@ -247,7 +248,7 @@ export class GroundMode {
       : this.character.position;
     let best = null, bestD = Infinity;
     const consider = (obj, data, maxDist) => {
-      if (!obj || obj === this.driven) return;
+      if (!obj || obj === this.driven || obj.visible === false) return;
       const wp = new THREE.Vector3();
       obj.getWorldPosition(wp);
       const d = Math.hypot(wp.x - p.x, wp.z - p.z);
@@ -309,9 +310,7 @@ export class GroundMode {
   doAction(kind) {
     if (!this.active || this.mode !== 'walk' || !(kind in this.cd)) return null;
     if (this.cd[kind] > 0) return null;
-    const enemy = this.world.enemy || null;
     const p = this.character.position;
-    const gh = (x, z) => this.world.groundHeight(x, z);
 
     if (kind === 'jump') {
       if (this.airborne) return null;
@@ -325,9 +324,9 @@ export class GroundMode {
     if (kind === 'melee') {
       this.cd.melee = 0.5;
       this.armSwing = 0.32;
-      this._faceNearest(5.4, enemy);
-      const hit = enemy?.meleeHit?.(p, this.yaw, 4.0) || null;
-      if (!hit) return { kind, sfx: 'throw', msg: '挥拳！靠近敌兵或油桶再打' };
+      this._faceNearest(5.4);
+      const hit = this._meleeTargets(p, this.yaw, 4.0);
+      if (!hit) return { kind, sfx: 'throw', msg: '挥拳！靠近目标再打' };
       const name = hit.target?.name || '目标';
       const msg = hit.res?.destroyed ? `👊 一拳击毁 ${name}！`
         : hit.res?.stage === 2 ? `👊 打中 ${name}，着火啦！` : `👊 打中 ${name}，冒烟了！`;
@@ -337,12 +336,12 @@ export class GroundMode {
     if (kind === 'shoot') {
       this.cd.shoot = 0.22;
       this.shootKick = 0.12;
-      const target = this._faceNearest(60, enemy);
+      this._faceNearest(60);
       const m = this._muzzle();
-      const shot = enemy?.gunShot?.(m, this.yaw, 62) || null;
+      const shot = this._gunTargets(m, this.yaw, 62);
       const end = shot?.pos ? shot.pos.clone() : new THREE.Vector3(m.x - Math.sin(this.yaw) * 46, m.y - 0.4, m.z - Math.cos(this.yaw) * 46);
       this._spawnTracer(m, end);
-      if (!shot?.target) return { kind, sfx: 'rifle', msg: target ? `开枪！打 ${target.name}` : '砰！' };
+      if (!shot?.target) return { kind, sfx: 'rifle', msg: '砰！' };
       const name = shot.target.name;
       const msg = shot.res?.destroyed ? `🔫 击毁 ${name}！`
         : shot.res?.stage === 2 ? `🔫 打中 ${name}，着火啦！` : `🔫 打中 ${name}，冒烟了！`;
@@ -402,13 +401,81 @@ export class GroundMode {
     if (flight) this._placeAtPlane(flight);
   }
 
-  /** 辅助瞄准：把人物转向 maxDist 内最近的敌军地面目标 */
-  _faceNearest(maxDist, enemy) {
-    if (!enemy?.getGroundTargets || this.mode !== 'walk') return null;
+  /** 地面可打击统一目标池：敌军士兵/油桶 + 自由世界车辆/行人/地标/停放飞机 */
+  _targetPool() {
+    const out = [], seen = new Set();
+    const add = (t) => {
+      if (!t || t.alive === false || seen.has(t.id)) return;
+      seen.add(t.id);
+      out.push(t);
+    };
+    for (const t of this.world.life?.getTargets?.() || []) add(t);
+    for (const t of this.world.enemy?.getGroundTargets?.() || []) add(t);
+    return out;
+  }
+
+  /** 范围伤害：所有地面目标统一走三阶段（每次 1 点，第 3 次爆炸） */
+  _aoeTargets(pos, radius, damage, source) {
+    const hits = [];
+    for (const t of this._targetPool()) {
+      const tp = t.position;
+      if (!tp) continue;
+      const dh = Math.hypot(tp.x - pos.x, tp.z - pos.z);
+      if (dh > radius + (t.radius || 1) * 0.5) continue;
+      if (Math.abs(tp.y - pos.y) > 14) continue;
+      const res = applyTargetDamage(t, damage, pos, source);
+      if (!res || res.skipped) continue;
+      hits.push({ name: t.name, target: t, destroyed: res.destroyed, stage: res.stage, hp: res.hp });
+    }
+    return hits;
+  }
+
+  /** 近战扇形：面朝方向内最近目标，扣 1 点 */
+  _meleeTargets(origin, yaw, range = 3.8) {
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    let best = null, bestD = Infinity;
+    for (const t of this._targetPool()) {
+      const tp = t.position;
+      if (!tp) continue;
+      const dx = tp.x - origin.x, dz = tp.z - origin.z;
+      const d = Math.hypot(dx, dz);
+      if (d > range + (t.radius || 1) * 0.6 || d < 0.001) continue;
+      if ((dx * fx + dz * fz) / d < 0.25) continue;
+      if (d < bestD) { bestD = d; best = t; }
+    }
+    if (!best) return null;
+    const res = applyTargetDamage(best, 1, best.position, 'melee');
+    return { target: best, res, pos: best.position.clone() };
+  }
+
+  /** 开枪辅助瞄准锥：最近目标扣 1 点，近距放宽锥角 */
+  _gunTargets(origin, yaw, range = 62, coneCos = 0.976) {
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    let best = null, bestD = Infinity;
+    for (const t of this._targetPool()) {
+      const tp = t.position;
+      if (!tp) continue;
+      const dx = tp.x - origin.x, dz = tp.z - origin.z;
+      const dh = Math.hypot(dx, dz);
+      const d = Math.hypot(dx, (tp.y - origin.y) * 0.4, dz);
+      if (d > range || d < 0.4) continue;
+      const cos = (dx * fx + dz * fz) / Math.max(dh, 1e-4);
+      if (cos < (d < 12 ? 0.72 : coneCos)) continue;
+      if (d < bestD) { bestD = d; best = t; }
+    }
+    if (!best) return null;
+    const res = applyTargetDamage(best, 1, best.position, 'gun');
+    return { target: best, res, pos: best.position.clone() };
+  }
+
+  /** 辅助瞄准：把人物转向 maxDist 内最近的地面可打击目标 */
+  _faceNearest(maxDist) {
+    if (this.mode !== 'walk') return null;
     const p = this.character.position;
     let best = null, bestD = Infinity;
-    for (const t of enemy.getGroundTargets()) {
+    for (const t of this._targetPool()) {
       const tp = t.position;
+      if (!tp) continue;
       const d = Math.hypot(tp.x - p.x, tp.z - p.z);
       if (d < maxDist && d < bestD) { bestD = d; best = t; }
     }
@@ -475,16 +542,15 @@ export class GroundMode {
       flames.push({ mesh: fm, base, phase: i * 1.7 });
     }
     this.scene.add(group);
-    this.fires.push({ group, mats: [matO, matY, matG], flames, x: pos.x, y: gy, z: pos.z, radius, age: 0, life: 6.5, tick: 0.05 });
+    this.fires.push({ group, mats: [matO, matY, matG], flames, x: pos.x, y: gy, z: pos.z, radius, age: 0, life: 6.5, tick: 0.05, hitAt: new Map() });
     this.onEvent?.('ignite', { pos: pos.clone(), radius });
   }
 
-  /** 手榴弹落地：范围爆炸（中心高伤、边缘低伤），油桶会被连锁引爆 */
+  /** 手榴弹落地：范围爆炸，所有地面目标统一按 1 点/次计（第 3 次爆炸），油桶连锁引爆 */
   _blast(pos, gy) {
     const radius = 9.5;
-    const enemy = this.world.enemy || null;
-    const hits = enemy?.explodeAt?.(pos, radius, 2, 'grenade') || [];
-    for (const h of hits) if (h.destroyed) this.onEvent?.('kill', { name: h.name, source: 'grenade' });
+    const hits = this._aoeTargets(pos, radius, 1, 'grenade');
+    for (const h of hits) this.onEvent?.(h.destroyed ? 'kill' : 'hit', { name: h.name, stage: h.stage, source: 'grenade' });
     // 爆炸闪光 + 冲击环
     const group = new THREE.Group();
     const bm = this.fx.blastMat.clone(); bm.opacity = 0.95;
@@ -516,7 +582,6 @@ export class GroundMode {
     if (this.armSwing > 0) this.armSwing = Math.max(0, this.armSwing - dt);
     if (this.throwTimer > 0) this.throwTimer = Math.max(0, this.throwTimer - dt);
     if (this.shootKick > 0) this.shootKick = Math.max(0, this.shootKick - dt);
-    const enemy = this.world.enemy || null;
 
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const pr = this.projectiles[i];
@@ -548,9 +613,15 @@ export class GroundMode {
       }
       f.tick -= dt;
       if (f.tick <= 0) {
-        f.tick = 0.42;
-        const hits = enemy?.burnTick?.(new THREE.Vector3(f.x, f.y, f.z), f.radius, 1, 'molotov') || [];
-        for (const h of hits) if (h.destroyed) this.onEvent?.('kill', { name: h.name, source: 'molotov' });
+        f.tick = 0.36;
+        const hits = this._aoeTargets(new THREE.Vector3(f.x, f.y, f.z), f.radius, 1, 'molotov');
+        for (const h of hits) {
+          // 每个目标每 1.35s 才扣 1 点，让「冒烟 → 着火 → 爆炸」三个阶段清晰可见
+          const last = f.hitAt.get(h.target.id) ?? -99;
+          if (f.age - last < 1.35) continue;
+          f.hitAt.set(h.target.id, f.age);
+          this.onEvent?.(h.destroyed ? 'kill' : 'hit', { name: h.name, stage: h.stage, source: 'molotov' });
+        }
       }
       if (f.age >= f.life) {
         this.scene.remove(f.group);
