@@ -3,8 +3,8 @@ import { createAircraft } from './aircraft.js';
 import { PLANES } from './config.js';
 
 /**
- * AI 空中交通：复用已有机型 GLB，在机场周边生成等待航线与城际巡航航班。
- * 只做观景与开放世界氛围，不参与玩家碰撞（避免低龄玩家被莫名撞毁）。
+ * AI 空中交通：复用已有机型 GLB，在机场周边生成等待航线、城际巡航与低空过场航班。
+ * 支持与玩家碰撞，以及被战斗机导弹锁定击落；被击落后 25 秒自动补班，天空始终有航班。
  */
 export class TrafficSystem {
   constructor(scene, map, getHeight) {
@@ -23,21 +23,23 @@ export class TrafficSystem {
   _buildRoutes() {
     const aps = this.map.airports;
     const routes = [];
-    // 每个机场一条盘旋等待航线（高度 850~1600m，远离跑道起降走廊）
+    // 每个机场两条盘旋等待航线（不同高度层，远离跑道起降走廊）
     for (let i = 0; i < Math.min(aps.length, 4); i++) {
       const ap = aps[i];
-      const a = ap.heading + 0.6;
-      routes.push({
-        type: 'ellipse',
-        cx: ap.x + Math.cos(a) * 6400,
-        cz: ap.z + Math.sin(a) * 6400,
-        rx: 4400 + (i % 2) * 1300,
-        rz: 3200 + (i % 3) * 900,
-        rot: ap.heading,
-        alt: 900 + i * 190,
-        speed: 0.036 + (i % 3) * 0.006,
-        phase: i * 1.65
-      });
+      for (let k = 0; k < 2; k++) {
+        const a = ap.heading + 0.6 + k * 1.1;
+        routes.push({
+          type: 'ellipse',
+          cx: ap.x + Math.cos(a) * (5800 + k * 1800),
+          cz: ap.z + Math.sin(a) * (5800 + k * 1800),
+          rx: 3800 + (i % 2) * 1200 + k * 900,
+          rz: 2800 + (i % 3) * 800 + k * 600,
+          rot: ap.heading + k * 0.4,
+          alt: 850 + i * 190 + k * 430,
+          speed: 0.036 + (i % 3) * 0.006 + k * 0.009,
+          phase: i * 1.65 + k * 2.4
+        });
+      }
     }
     // 相邻机场之间的往返巡航航班
     for (let i = 0; i + 1 < Math.min(aps.length, 3); i++) {
@@ -50,7 +52,119 @@ export class TrafficSystem {
         phase: i * 0.9
       });
     }
+    // 主机场周边低空/中空过场航班：起飞后很快就能看到多个可锁定目标
+    const ap0 = aps[0];
+    const near = [
+      { dx: -3600, dz: -4200, ex: 3600, ez: -2000, alt: 380, speed: 0.075, phase: 0.4 },
+      { dx: 4200, dz: -3600, ex: -3800, ez: -2600, alt: 560, speed: 0.062, phase: 2.2 },
+      { dx: -5200, dz: 2200, ex: 4800, ez: -1200, alt: 740, speed: 0.055, phase: 4.1 },
+      { dx: -4400, dz: 4600, ex: 4400, ez: 2400, alt: 920, speed: 0.068, phase: 1.1 },
+      { dx: 5400, dz: 2800, ex: -4600, ez: 3800, alt: 1080, speed: 0.058, phase: 3.5 },
+      { dx: -2600, dz: -5600, ex: 2800, ez: 5200, alt: 650, speed: 0.049, phase: 5.0 },
+      { dx: 2600, dz: -5400, ex: -2800, ez: 5400, alt: 830, speed: 0.052, phase: 0.8 },
+      { dx: -6200, dz: -1200, ex: 6200, ez: 1600, alt: 1180, speed: 0.064, phase: 2.9 }
+    ];
+    for (const n of near) {
+      routes.push({
+        type: 'shuttle',
+        from: { x: ap0.x + n.dx, z: ap0.z + n.dz },
+        to: { x: ap0.x + n.ex, z: ap0.z + n.ez },
+        alt: n.alt,
+        speed: n.speed,
+        phase: n.phase
+      });
+    }
+    // 机场近场靶机航线：高度低、速度慢，方便小朋友练习锁定与扫射
+    for (let k = 0; k < 10; k++) {
+      const a = ap0.heading + 0.4 + k * 0.63;
+      routes.push({
+        type: 'ellipse',
+        cx: ap0.x + Math.cos(a) * (2100 + (k % 5) * 420),
+        cz: ap0.z + Math.sin(a) * (2100 + (k % 5) * 420),
+        rx: 1300 + (k % 4) * 260,
+        rz: 1050 + (k % 3) * 220,
+        rot: a,
+        alt: 480 + k * 95,
+        speed: 0.060 + (k % 4) * 0.008,
+        phase: k * 1.7
+      });
+    }
+    // 高密度中空进离场走廊：让起飞后抬头就能看到成群的在航航班
+    for (let k = 0; k < 4; k++) {
+      const a = ap0.heading + 0.25 + k * 1.55;
+      routes.push({
+        type: 'ellipse',
+        cx: ap0.x + Math.cos(a) * (7200 + k * 900),
+        cz: ap0.z + Math.sin(a) * (7200 + k * 900),
+        rx: 4600 + k * 400,
+        rz: 3400 + k * 300,
+        rot: a + 0.3,
+        alt: 1250 + k * 260,
+        speed: 0.042 + k * 0.005,
+        phase: k * 2.1
+      });
+    }
+    // 更多近场穿梭航线（覆盖不同方位与高度层，可打击目标明显增多）
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2;
+      const dist = 4200 + (k % 3) * 1400;
+      const span = 3000 + (k % 4) * 650;
+      routes.push({
+        type: 'shuttle',
+        from: { x: ap0.x + Math.cos(a) * dist - Math.sin(a) * span, z: ap0.z + Math.sin(a) * dist + Math.cos(a) * span },
+        to: { x: ap0.x + Math.cos(a) * dist + Math.sin(a) * span, z: ap0.z + Math.sin(a) * dist - Math.cos(a) * span },
+        alt: 360 + k * 105,
+        speed: 0.048 + (k % 5) * 0.007,
+        phase: k * 0.83
+      });
+    }
+    // 高空航路层（1800~4200m）：爬升到巡航高度后抬头仍能看到成群的航班
+    for (let k = 0; k < 20; k++) {
+      const a = (k / 20) * Math.PI * 2 + 0.21;
+      const dist = 2800 + (k % 5) * 1100;
+      routes.push({
+        type: 'ellipse',
+        cx: ap0.x + Math.cos(a) * dist,
+        cz: ap0.z + Math.sin(a) * dist,
+        rx: 2200 + (k % 4) * 700,
+        rz: 1800 + (k % 3) * 600,
+        rot: a + 0.5,
+        alt: 1750 + k * 120,
+        speed: 0.045 + (k % 5) * 0.006,
+        phase: k * 1.13
+      });
+    }
+    // 高空交叉航道：更多可锁定靶标
+    for (let k = 0; k < 12; k++) {
+      const a = (k / 12) * Math.PI * 2 + 0.4;
+      const dist = 3600 + (k % 3) * 1500;
+      const span = 4200 + (k % 4) * 700;
+      routes.push({
+        type: 'shuttle',
+        from: { x: ap0.x + Math.cos(a) * dist - Math.sin(a) * span, z: ap0.z + Math.sin(a) * dist + Math.cos(a) * span },
+        to: { x: ap0.x + Math.cos(a) * dist + Math.sin(a) * span, z: ap0.z + Math.sin(a) * dist - Math.cos(a) * span },
+        alt: 1900 + k * 165,
+        speed: 0.055 + (k % 4) * 0.008,
+        phase: k * 0.71
+      });
+    }
     this.routes = routes;
+  }
+
+  /** 把可击落航班染成醒目的高对比靶标色，并加顶部光点，便于远距离识别 */
+  _tintTarget(root, tint) {
+    const c = new THREE.Color(tint);
+    root.traverse(o => {
+      if (!o.isMesh || !o.material) return;
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      const cloned = mats.map(m => {
+        const n = m.clone();
+        if (n.color) n.color.copy(c);
+        if (n.emissive) { n.emissive.copy(c).multiplyScalar(0.35); n.emissiveIntensity = 0.7; }
+        return n;
+      });
+      o.material = Array.isArray(o.material) ? cloned : cloned[0];
+    });
   }
 
   async _loadModels() {
@@ -60,23 +174,52 @@ export class TrafficSystem {
       PLANES.find(p => p.id === 'mint-private') || PLANES[0]
     ];
     const models = [];
-    for (const cfg of kinds.slice(0, 2)) {
+    for (const cfg of kinds) {
       try { models.push((await createAircraft(cfg)).root); } catch (_) { /* 离线降级 */ }
     }
     if (!models.length) return;
+    const names = [
+      'XM102 空客 A320', 'XM218 波音 737', 'XM306 湾流公务机',
+      'XM415 波音 747', 'XM520 空客 A380', 'XM618 货运航班',
+      'XM704 训练靶机', 'XM809 巡航客机'
+    ];
+    const tints = ['#ff5a2b', '#ffd23f', '#ff3f7a'];
     for (let i = 0; i < this.routes.length; i++) {
       const holder = new THREE.Group();
       const model = models[i % models.length].clone(true);
+      const tint = tints[i % tints.length];
+      this._tintTarget(model, tint);
       holder.add(model);
+      const box = new THREE.Box3().setFromObject(holder);
+      const beacon = new THREE.Mesh(
+        new THREE.SphereGeometry(3.2, 8, 6),
+        new THREE.MeshBasicMaterial({ color: tint, toneMapped: false })
+      );
+      beacon.position.set(0, Math.max(14, box.max.y + 6), 0);
+      holder.add(beacon);
       holder.visible = false;
       this.root.add(holder);
-      this.planes.push({
+      const cfg = kinds[i % models.length];
+      const p = {
         holder,
         route: this.routes[i],
         y: this.routes[i].alt,
         yaw: 0,
-        initialized: false
-      });
+        initialized: false,
+        alive: true,
+        respawnAt: 0,
+        radius: Math.max(14, (cfg.wingspan || 35) * 0.55),
+        ref: null
+      };
+      p.ref = {
+        id: `traffic-${i}`,
+        name: names[i % names.length],
+        radius: p.radius,
+        position: holder.position,
+        alive: true,
+        provider: this
+      };
+      this.planes.push(p);
     }
   }
 
@@ -106,9 +249,43 @@ export class TrafficSystem {
     };
   }
 
+  /** 当前仍存活的航班目标（供导弹锁定与 HUD 显示） */
+  getTargets() {
+    return this.planes.filter(p => p.alive).map(p => p.ref);
+  }
+
+  /** 检测 worldPos 附近是否有可命中的航班，返回目标引用或 null */
+  checkHit(worldPos, radius = 0) {
+    for (const p of this.planes) {
+      if (!p.alive) continue;
+      const d = p.holder.position.distanceTo(worldPos);
+      if (d < p.radius + radius) return p.ref;
+    }
+    return null;
+  }
+
+  /** 击落/撞毁一架 AI 航班，5 秒后自动补班 */
+  destroy(target) {
+    const p = this.planes.find(x => x.ref === target || x === target);
+    if (!p || !p.alive) return false;
+    p.alive = false;
+    p.ref.alive = false;
+    p.holder.visible = false;
+    p.respawnAt = this.clock + 5;
+    p.initialized = false;
+    return true;
+  }
+
   update(dt, focus) {
     this.clock += dt;
     for (const p of this.planes) {
+      if (!p.alive) {
+        if (this.clock >= p.respawnAt) {
+          p.alive = true;
+          p.ref.alive = true;
+          p.initialized = false;
+        } else continue;
+      }
       const s = this._sample(p.route, this.clock);
       const ground = this.getHeight ? this.getHeight(s.x, s.z) : 0;
       const targetY = Math.max(p.route.alt, ground + 420);
@@ -123,7 +300,7 @@ export class TrafficSystem {
       p.holder.rotation.set(0, p.yaw, bank, 'YXZ');
       p.initialized = true;
       // 远处不渲染，省 drawCalls；航线逻辑仍继续推进
-      const visible = !focus || Math.hypot(s.x - focus.x, s.z - focus.z) < 16000;
+      const visible = !focus || Math.hypot(s.x - focus.x, s.z - focus.z) < 24000;
       p.holder.visible = visible;
     }
   }

@@ -3,6 +3,10 @@ import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { createField, makeNoise2D } from './maps.js';
 import { TrafficSystem } from './traffic.js';
 import { QUALITY_PRESET, IS_PHONE } from './device.js';
+import { VEHICLES, PLANES } from './config.js';
+import { createAircraft } from './aircraft.js';
+import { normalizeProp } from './preview.js';
+import { WorldLifeSystem } from './worldlife.js';
 
 /* ============================================================
    常量
@@ -28,6 +32,17 @@ export const GRID_CURVE = 3;
    ============================================================ */
 
 /** 确定性伪随机（保证每次生成一致） */
+function makePath(points, closed = false) {
+  if (closed && points.length > 2) points = [...points, points[0]];
+  const cum = [0];
+  let total = 0;
+  for (let i = 0; i + 1 < points.length; i++) {
+    total += Math.hypot(points[i + 1].x - points[i].x, points[i + 1].z - points[i].z);
+    cum.push(total);
+  }
+  return { points, total, closed, cum };
+}
+
 function mulberry32(seed) {
   return function () {
     seed |= 0; seed = (seed + 0x6D2B79F5) | 0;
@@ -95,6 +110,11 @@ function makeWaterNormalMap(repeat = 1) {
   const tex = new THREE.DataTexture(data, N, N, THREE.RGBAFormat);
   tex.wrapS = tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(repeat, repeat);
+  // DataTexture 默认 NearestFilter，不开启线性+mipmap 会出现大块方格水纹
+  tex.magFilter = THREE.LinearFilter;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.generateMipmaps = true;
+  tex.anisotropy = QUALITY_PRESET.aniso;
   tex.needsUpdate = true;
   return tex;
 }
@@ -242,6 +262,7 @@ export class World {
     this.explorerRings = [];
     this.loadedScenery = new Set();
     this.supportHolders = [];
+    this.groundInteractables = [];
     resetWorldReady();
 
     // 高度场与植被场来自当前地图档案
@@ -264,6 +285,8 @@ export class World {
     this.clock = 0;
     this.traffic = new TrafficSystem(scene, map, (x, z) => this.groundHeight(x, z));
     trackReady(this.traffic.ready);
+    // 自由世界动态生命：车流、列车、航运、行人、可打击地标（真实 GLB 渐进替换）
+    this.life = new WorldLifeSystem(this, scene);
   }
 
   /* ---------- 地图彩蛋：「小宇仔」等专属地标 ---------- */
@@ -533,7 +556,7 @@ export class World {
     // 海洋位于世界外围，用一个巨大的平面覆盖，地形边缘会沉入其中
     const geo = new THREE.PlaneGeometry(this.map.size * 3.4, this.map.size * 3.4, 1, 1);
     geo.rotateX(-Math.PI / 2);
-    const norm = makeWaterNormalMap(180);
+    const norm = makeWaterNormalMap(720);
     this.waterNormals = this.waterNormals || [];
     this.waterNormals.push(norm);
     const mat = new THREE.MeshStandardMaterial({
@@ -541,7 +564,7 @@ export class World {
       roughness: 0.13,
       metalness: 0.62,
       normalMap: norm,
-      normalScale: new THREE.Vector2(0.42, 0.42),
+      normalScale: new THREE.Vector2(0.22, 0.22),
       transparent: true,
       opacity: 0.95
     });
@@ -555,68 +578,117 @@ export class World {
   /* ---------- 机场 ---------- */
   buildAirports() {
     this.airportGroups = [];
-    for (const ap of this.map.airports) {
-      const g = this.buildOneAirport(ap);
+    this.buildingColliders = [];
+    this.map.airports.forEach((ap, idx) => {
+      const g = this.buildOneAirport(ap, idx === 0);
       this.root.add(g);
       this.airportGroups.push(g);
-    }
+      // 收集机场建筑世界包围盒，用于撞击爆炸判定
+      g.updateMatrixWorld(true);
+      g.traverse(o => {
+        const name = o.userData?.collideBuilding;
+        if (!name || !o.isMesh) return;
+        const b = new THREE.Box3().setFromObject(o);
+        this.buildingColliders.push({
+          name, minX: b.min.x, maxX: b.max.x,
+          minY: b.min.y, maxY: b.max.y,
+          minZ: b.min.z, maxZ: b.max.z
+        });
+      });
+    });
   }
 
-  buildOneAirport(ap) {
+  /** 检测飞机是否撞上航站楼 / 塔台 / 机库，返回建筑名或 null */
+  checkBuildingHit(pos, radius = 12) {
+    for (const b of this.buildingColliders || []) {
+      if (pos.y + radius < b.minY || pos.y - radius > b.maxY) continue;
+      const cx = Math.max(b.minX, Math.min(pos.x, b.maxX));
+      const cz = Math.max(b.minZ, Math.min(pos.z, b.maxZ));
+      const dx = pos.x - cx, dz = pos.z - cz;
+      if (dx * dx + dz * dz < radius * radius) return b.name;
+    }
+    return null;
+  }
+
+  buildOneAirport(ap, withStartRamp = false) {
     const group = new THREE.Group();
     group.position.set(ap.x, 0, ap.z);
     group.rotation.y = ap.heading;
 
     const asphalt = loadTextureSet('./textures/asphalt_01', 26);
     const concrete = loadTextureSet('./textures/concrete', 12);
+    const asphaltMat = new THREE.MeshStandardMaterial({
+      map: asphalt.map, normalMap: asphalt.normalMap,
+      roughnessMap: asphalt.roughnessMap, roughness: 0.94
+    });
+    const runwayTex = this.makeRunwayTexture();
+    const runwayMat = new THREE.MeshStandardMaterial({
+      map: runwayTex,
+      roughnessMap: asphalt.roughnessMap,
+      normalMap: asphalt.normalMap,
+      normalScale: new THREE.Vector2(0.25, 0.25),
+      roughness: 0.92,
+      metalness: 0.02
+    });
+    const shoulderMat = new THREE.MeshStandardMaterial({
+      map: asphalt.map, normalMap: asphalt.normalMap,
+      roughnessMap: asphalt.roughnessMap, roughness: 0.95
+    });
 
     const y = ap.elevation + 0.4;
+    const rws = ap.runways?.length ? ap.runways : [
+      { name: '主跑道', heading: 0, offsetX: 0, offsetZ: 0, length: ap.runwayLength, width: ap.runwayWidth }
+    ];
+    const primary = rws[0];
+    const rw = primary.length || ap.runwayLength;
+    const rwid = primary.width || ap.runwayWidth;
 
-    // 跑道（带程序化标线纹理）
-    const rw = ap.runwayLength, rwid = ap.runwayWidth;
-    const runway = new THREE.Mesh(
-      new THREE.PlaneGeometry(rwid, rw),
-      new THREE.MeshStandardMaterial({
-        map: this.makeRunwayTexture(),
-        roughnessMap: asphalt.roughnessMap,
-        normalMap: asphalt.normalMap,
-        normalScale: new THREE.Vector2(0.25, 0.25),
-        roughness: 0.92,
-        metalness: 0.02
-      })
-    );
-    runway.rotation.x = -Math.PI / 2;
-    runway.position.y = y;
-    runway.receiveShadow = true;
-    group.add(runway);
+    // 逐条渲染跑道（含平行跑道、道肩、灯光、PAPI 与进近灯）
+    for (const r of rws) {
+      const sub = new THREE.Group();
+      sub.position.set(r.offsetX || 0, 0, r.offsetZ || 0);
+      sub.rotation.y = r.heading || 0;
+      const len = r.length || rw, wid = r.width || rwid;
 
-    // 跑道两侧沥青道肩
-    for (const s of [-1, 1]) {
-      const shoulder = new THREE.Mesh(
-        new THREE.PlaneGeometry(14, rw + 120),
-        new THREE.MeshStandardMaterial({
-          map: asphalt.map, normalMap: asphalt.normalMap,
-          roughnessMap: asphalt.roughnessMap, roughness: 0.95
-        })
-      );
-      shoulder.rotation.x = -Math.PI / 2;
-      shoulder.position.set(s * (rwid / 2 + 7), y - 0.05, 0);
-      shoulder.receiveShadow = true;
-      group.add(shoulder);
+      const runway = new THREE.Mesh(new THREE.PlaneGeometry(wid, len), runwayMat);
+      runway.rotation.x = -Math.PI / 2;
+      runway.position.y = y;
+      runway.receiveShadow = true;
+      sub.add(runway);
+
+      for (const s of [-1, 1]) {
+        const shoulder = new THREE.Mesh(new THREE.PlaneGeometry(14, len + 120), shoulderMat);
+        shoulder.rotation.x = -Math.PI / 2;
+        shoulder.position.set(s * (wid / 2 + 7), y - 0.05, 0);
+        shoulder.receiveShadow = true;
+        sub.add(shoulder);
+      }
+      sub.add(this.buildRunwayLights(r, y));
+      group.add(sub);
     }
 
-    // 平行滑行道
-    const taxi = new THREE.Mesh(
-      new THREE.PlaneGeometry(24, rw * 0.72),
-      new THREE.MeshStandardMaterial({
-        map: asphalt.map, normalMap: asphalt.normalMap,
-        roughnessMap: asphalt.roughnessMap, roughness: 0.94
-      })
-    );
+    // 平行滑行道（主跑道右侧）与快速脱离道，连接各条平行跑道
+    const taxi = new THREE.Mesh(new THREE.PlaneGeometry(24, rw * 0.78), asphaltMat);
     taxi.rotation.x = -Math.PI / 2;
-    taxi.position.set(rwid / 2 + 46, y - 0.02, rw * 0.1);
+    taxi.position.set(rwid / 2 + 46, y - 0.02, rw * 0.06);
     taxi.receiveShadow = true;
     group.add(taxi);
+    for (const r of rws) {
+      if (Math.abs(r.offsetX || 0) < 1) continue;
+      const ox = r.offsetX || 0;
+      const leftTaxi = new THREE.Mesh(new THREE.PlaneGeometry(22, (r.length || rw) * 0.72), asphaltMat);
+      leftTaxi.rotation.x = -Math.PI / 2;
+      leftTaxi.position.set(ox - (r.width || rwid) / 2 - 40, y - 0.03, (r.offsetZ || 0) + (r.length || rw) * 0.06);
+      leftTaxi.receiveShadow = true;
+      group.add(leftTaxi);
+      for (const z of [-(r.length || rw) * 0.32, (r.length || rw) * 0.32]) {
+        const link = new THREE.Mesh(new THREE.PlaneGeometry(Math.abs(ox) + 120, 22), asphaltMat);
+        link.rotation.x = -Math.PI / 2;
+        link.position.set(ox / 2 + rwid / 2 + 8, y - 0.035, (r.offsetZ || 0) + z);
+        link.receiveShadow = true;
+        group.add(link);
+      }
+    }
 
     // 停机坪
     const apron = new THREE.Mesh(
@@ -631,9 +703,9 @@ export class World {
     apron.receiveShadow = true;
     group.add(apron);
 
-    group.add(this.buildRunwayLights(ap, y));
     group.add(this.buildAirportBuildings(ap, y, rwid, rw));
     group.add(this.buildParkedAircraft(ap, y, rwid, rw));
+    if (withStartRamp) group.add(this.buildStartRamp(ap, y, rwid, rw));
 
     group.userData.airport = ap;
     return group;
@@ -702,8 +774,9 @@ export class World {
     return tex;
   }
 
-  buildRunwayLights(ap, y) {
+  buildRunwayLights(rw, y) {
     const g = new THREE.Group();
+    const len = rw.length || 3000, wid = rw.width || 60;
     const bulb = new THREE.SphereGeometry(0.75, 6, 5);
     // 用 MeshStandard + emissive，夜里可调亮度，白天几乎不可见
     const white = new THREE.MeshStandardMaterial({
@@ -716,13 +789,13 @@ export class World {
     const m = new THREE.Matrix4();
 
     // 跑道边灯
-    const half = ap.runwayLength / 2;
+    const half = len / 2;
     const step = 60;
-    const n = Math.floor(ap.runwayLength / step);
+    const n = Math.floor(len / step);
     const edge = new THREE.InstancedMesh(bulb, white, (n + 1) * 2);
     let i = 0;
     for (let z = -half; z <= half; z += step) {
-      for (const x of [-ap.runwayWidth / 2 - 2.5, ap.runwayWidth / 2 + 2.5]) {
+      for (const x of [-wid / 2 - 2.5, wid / 2 + 2.5]) {
         m.makeTranslation(x, y + 1.0, z);
         edge.setMatrixAt(i++, m);
       }
@@ -735,29 +808,35 @@ export class World {
     // 入口绿灯 / 末端红灯
     const thr = new THREE.InstancedMesh(bulb, green, 14);
     for (let k = 0; k < 14; k++) {
-      m.makeTranslation(-ap.runwayWidth / 2 + 5 + k * (ap.runwayWidth / 13), y + 1.0, -half + 10);
+      m.makeTranslation(-wid / 2 + 5 + k * (wid / 13), y + 1.0, -half + 10);
       thr.setMatrixAt(k, m);
     }
     g.add(thr);
     const end = new THREE.InstancedMesh(bulb, red, 14);
     for (let k = 0; k < 14; k++) {
-      m.makeTranslation(-ap.runwayWidth / 2 + 5 + k * (ap.runwayWidth / 13), y + 1.0, half - 10);
+      m.makeTranslation(-wid / 2 + 5 + k * (wid / 13), y + 1.0, half - 10);
       end.setMatrixAt(k, m);
     }
     g.add(end);
 
-    // 进近灯光阵列
+    // 进近灯光阵列 + PAPI 四点下滑道灯
     const approach = new THREE.InstancedMesh(bulb, amber, 26);
     for (let k = 0; k < 26; k++) {
       m.makeTranslation(0, y + 1.4 + k * 0.06, -half - 60 - k * 45);
       approach.setMatrixAt(k, m);
     }
     g.add(approach);
+    const papi = new THREE.InstancedMesh(bulb, white, 4);
+    for (let k = 0; k < 4; k++) {
+      m.makeTranslation(-wid / 2 - 20 - k * 6, y + 1.2, -half + 220);
+      papi.setMatrixAt(k, m);
+    }
+    g.add(papi);
 
     // 滑行道蓝灯
     const taxi = new THREE.InstancedMesh(bulb, blue, 40);
     for (let k = 0; k < 40; k++) {
-      m.makeTranslation(ap.runwayWidth / 2 + 34, y + 0.9, -ap.runwayLength * 0.3 + k * (ap.runwayLength * 0.6 / 39));
+      m.makeTranslation(wid / 2 + 34, y + 0.9, -len * 0.3 + k * (len * 0.6 / 39));
       taxi.setMatrixAt(k, m);
     }
     g.add(taxi);
@@ -784,6 +863,7 @@ export class World {
     const shell = new THREE.Mesh(new THREE.BoxGeometry(termW, termH, termD), wallMat);
     shell.position.set(0, termH / 2, 0);
     shell.castShadow = true; shell.receiveShadow = true;
+    shell.userData.collideBuilding = '航站楼';
     term.add(shell);
     const glass = new THREE.Mesh(new THREE.BoxGeometry(termW - 6, termH * 0.62, termD + 0.6), glassMat);
     glass.position.set(0, termH * 0.58, 0);
@@ -800,9 +880,11 @@ export class World {
     const tower = new THREE.Group();
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 6.2, 52, 14), wallMat);
     shaft.position.y = 26; shaft.castShadow = true;
+    shaft.userData.collideBuilding = '塔台';
     tower.add(shaft);
     const cab = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 8.2, 10, 14), glassMat);
     cab.position.y = 57;
+    cab.userData.collideBuilding = '塔台';
     tower.add(cab);
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 10.5, 2.2, 14), roofMat);
     cap.position.y = 63;
@@ -821,6 +903,7 @@ export class World {
       const hangar = new THREE.Group();
       const body = new THREE.Mesh(new THREE.BoxGeometry(84, 22, 58), wallMat);
       body.position.y = 11; body.castShadow = true;
+      body.userData.collideBuilding = '机库';
       hangar.add(body);
       const arch = new THREE.Mesh(new THREE.CylinderGeometry(29, 29, 84, 14, 1, false, 0, Math.PI), roofMat);
       arch.rotation.z = Math.PI / 2;
@@ -859,12 +942,12 @@ export class World {
 
     const items = [
       { url: './models/Scene-airport-jet-bridge.glb', scale: 0.05, off: [-52, 0, -46], ry: 0.15, y: 0 },
-      { url: './models/Scene-airport-passenger-stairs-truck.glb', scale: 0.045, off: [-46, 0, 4], ry: -0.1, y: 0 },
-      { url: './models/Scene-airport-baggage-cart.glb', scale: 0.05, off: [-60, 0, 26], ry: 0.9, y: 0 },
-      { url: './models/Scene-aircraft-fuel-tanker-truck.glb', scale: 0.05, off: [-44, 0, 46], ry: 1.7, y: 0 },
-      { url: './models/Scene-aircraft-tow-tug.glb', scale: 0.05, off: [-30, 0, -14], ry: -0.5, y: 0 },
-      { url: './models/Scene-aircraft-cargo-loader.glb', scale: 0.045, off: [-56, 0, -22], ry: 0.4, y: 0 },
-      { url: './models/Scene-airport-catering-truck.glb', scale: 0.045, off: [-48, 0, 38], ry: 2.4, y: 0 }
+      { url: './models/Scene-airport-passenger-stairs-truck.glb', scale: 0.045, off: [-46, 0, 4], ry: -0.1, y: 0, name: '客梯车', drive: true },
+      { url: './models/Scene-airport-baggage-cart.glb', scale: 0.05, off: [-60, 0, 26], ry: 0.9, y: 0, name: '行李拖车', drive: true },
+      { url: './models/Scene-aircraft-fuel-tanker-truck.glb', scale: 0.05, off: [-44, 0, 46], ry: 1.7, y: 0, name: '加油车', drive: true },
+      { url: './models/Scene-aircraft-tow-tug.glb', scale: 0.05, off: [-30, 0, -14], ry: -0.5, y: 0, name: '牵引车', drive: true },
+      { url: './models/Scene-aircraft-cargo-loader.glb', scale: 0.045, off: [-56, 0, -22], ry: 0.4, y: 0, name: '货运装载车', drive: true },
+      { url: './models/Scene-airport-catering-truck.glb', scale: 0.045, off: [-48, 0, 38], ry: 2.4, y: 0, name: '配餐车', drive: true }
     ];
 
     // 3 辆地服车沿停机坪巡回行驶（行李拖车 / 加油车 / 拖车），让机场动起来
@@ -884,6 +967,10 @@ export class World {
       holder.rotation.y = baseRy;
       holder.userData.modelUrl = it.url;
       holder.userData.modelScale = it.scale;
+      if (it.drive) {
+        holder.userData.groundInteractable = { kind: 'vehicle', name: it.name || '地服车辆' };
+        this.groundInteractables.push(holder);
+      }
       holder.visible = false; // 由 update() 按与飞机的距离开启，远处机场不渲染
       g.add(holder);
       this.supportHolders = this.supportHolders || [];
@@ -902,6 +989,37 @@ export class World {
         });
       }
     });
+
+    // 两辆程序化机场引导车（即使 GLB 未加载也一定可驾驶）
+    const makeCar = (name, color, ox, oz, ry) => {
+      const car = new THREE.Group();
+      const body = new THREE.Mesh(
+        new THREE.BoxGeometry(2.4, 1.3, 5.4),
+        new THREE.MeshStandardMaterial({ color, roughness: 0.35, metalness: 0.35 })
+      );
+      body.position.y = 1.05; body.castShadow = true; car.add(body);
+      const cab = new THREE.Mesh(
+        new THREE.BoxGeometry(2.2, 1.0, 2.4),
+        new THREE.MeshStandardMaterial({ color: '#1b354a', roughness: 0.1, metalness: 0.7 })
+      );
+      cab.position.set(0, 2.1, -0.3); cab.castShadow = true; car.add(cab);
+      const wheelGeo = new THREE.CylinderGeometry(0.55, 0.55, 0.36, 12);
+      const wheelMat = new THREE.MeshStandardMaterial({ color: '#1d2228', roughness: 0.9 });
+      for (const wx of [-1.2, 1.2]) for (const wz of [-1.7, 1.7]) {
+        const w = new THREE.Mesh(wheelGeo, wheelMat);
+        w.rotation.z = Math.PI / 2;
+        w.position.set(wx, 0.55, wz);
+        car.add(w);
+      }
+      car.position.set(apronX + ox, y, apronZ + oz);
+      car.rotation.y = ry;
+      car.userData.groundInteractable = { kind: 'vehicle', name };
+      this.groundInteractables.push(car);
+      g.add(car);
+      return car;
+    };
+    makeCar('机场引导车', '#ffd43b', -12, -62, 0.4);
+    makeCar('地勤巡逻车', '#38d6ff', 10, -68, -0.6);
 
     // 异步载入并归一化尺寸；加入世界就绪追踪，避免进入游戏时地服仍是空的
     trackReady(this.loadSupportModels(g));
@@ -1004,9 +1122,141 @@ export class World {
       p.add(hstab);
       p.position.set(dx, y, dz);
       p.rotation.y = ry;
+      p.userData.groundInteractable = { kind: 'parked-plane', name: '停放客机', planeId: 'grab3d-a320' };
+      this.groundInteractables.push(p);
       g.add(p);
     }
     return g;
+  }
+
+  /**
+   * 跑道起飞端旁的「起始机坪」：开局第一眼就能看到的停放飞机与可驾驶车辆。
+   * 与跑道以滑行道相连，全部注册为地面可交互目标。
+   */
+  buildStartRamp(ap, y, rwid, rw) {
+    const g = new THREE.Group();
+    g.name = 'start-ramp';
+    const rampX = rwid / 2 + 82;
+    const rampZ = rw / 2 - 290;
+    const concrete = loadTextureSet('./textures/concrete', 12);
+    const asphalt = loadTextureSet('./textures/asphalt_01', 26);
+    this.startVehicles = this.startVehicles || {};
+
+    const apronMat = new THREE.MeshStandardMaterial({
+      map: concrete.map, normalMap: concrete.normalMap,
+      roughnessMap: concrete.roughnessMap, roughness: 0.88
+    });
+    const taxiMat = new THREE.MeshStandardMaterial({
+      map: asphalt.map, normalMap: asphalt.normalMap,
+      roughnessMap: asphalt.roughnessMap, roughness: 0.94
+    });
+
+    // 连接跑道与起始机坪的快速脱离滑行道
+    const link = new THREE.Mesh(new THREE.PlaneGeometry(rwid / 2 + 130, 30), taxiMat);
+    link.rotation.x = -Math.PI / 2;
+    link.position.set(rwid / 2 + 65, y - 0.03, rampZ + 42);
+    link.receiveShadow = true;
+    g.add(link);
+
+    // 起始机坪混凝土板
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(190, 175), apronMat);
+    apron.rotation.x = -Math.PI / 2;
+    apron.position.set(rampX + 36, y - 0.01, rampZ);
+    apron.receiveShadow = true;
+    g.add(apron);
+
+    // 机坪黄色引导线与机位标线
+    const lineMat = new THREE.MeshBasicMaterial({ color: '#ffd24d' });
+    const guide = new THREE.Mesh(new THREE.PlaneGeometry(135, 1.2), lineMat);
+    guide.rotation.x = -Math.PI / 2;
+    guide.position.set(rampX + 20, y + 0.06, rampZ + 42);
+    g.add(guide);
+    for (const [px, pz] of [[rampX + 12, rampZ - 40], [rampX + 64, rampZ - 40]]) {
+      const stand = new THREE.Mesh(new THREE.PlaneGeometry(1.2, 44), lineMat);
+      stand.rotation.x = -Math.PI / 2;
+      stand.position.set(px, y + 0.06, pz);
+      g.add(stand);
+    }
+
+    // 两架真实 GLB 停放客机：走上前可直接登机，驾驶的是该停放机型
+    const parkedDefs = [
+      { planeId: 'grab3d-a320', dx: rampX + 12, dz: rampZ - 40, ry: 0.12 },
+      { planeId: 'zuujis-b744', dx: rampX + 66, dz: rampZ - 40, ry: -0.15 }
+    ];
+    this.parkedPlanes = this.parkedPlanes || [];
+    for (const def of parkedDefs) {
+      const cfg = PLANES.find(p => p.id === def.planeId) || PLANES[0];
+      const holder = new THREE.Group();
+      holder.position.set(def.dx, y, def.dz);
+      holder.rotation.y = def.ry;
+      holder.userData.groundInteractable = { kind: 'parked-plane', name: cfg.name, planeId: cfg.id };
+      this.groundInteractables.push(holder);
+      this.parkedPlanes.push(holder);
+      g.add(holder);
+      // 异步载入真实机型 GLB，加入世界就绪追踪，避免进入游戏时停机坪还是空的
+      trackReady(createAircraft(cfg).then((ac) => {
+        const box = new THREE.Box3().setFromObject(ac.root);
+        ac.root.position.y -= box.min.y;
+        holder.add(ac.root);
+      }).catch(() => {}));
+    }
+
+    // 把首页可选的 6 种真实模型车辆全部摆到起始机坪
+    const vehicleSpots = [
+      [-34, 14, 0.35], [-6, 20, -0.25], [22, 16, 0.5],
+      [46, 24, -0.4], [-24, 56, 0.9], [12, 58, -0.8]
+    ];
+    VEHICLES.forEach((v, i) => {
+      const [ox, oz, ry] = vehicleSpots[i % vehicleSpots.length];
+      const car = this.makeDrivableCar(v);
+      car.position.set(rampX + ox, y, rampZ + oz);
+      car.rotation.y = ry;
+      car.userData.groundInteractable = { kind: 'vehicle', name: v.name, vehicleId: v.id };
+      car.userData.vehicleConfig = v;
+      this.groundInteractables.push(car);
+      this.startVehicles[v.id] = car;
+      g.add(car);
+      // 现成 CC0 GLB 模型加载完成后替换程序化占位车身
+      trackReady(normalizeProp(v.model, 9.5, v.yawOffset).then((model) => {
+        car.clear();
+        car.add(model);
+      }).catch(() => {}));
+    });
+
+    return g;
+  }
+
+  /** 生成一辆可驾驶的地服车辆（有车身、驾驶舱、车轮、车灯与条纹） */
+  makeDrivableCar(v) {
+    const car = new THREE.Group();
+    const paint = new THREE.MeshStandardMaterial({ color: v.color, roughness: 0.32, metalness: 0.35 });
+    const cabinMat = new THREE.MeshStandardMaterial({ color: v.cabin || '#1b354a', roughness: 0.1, metalness: 0.7 });
+    const wheelGeo = new THREE.CylinderGeometry(0.58, 0.58, 0.38, 12);
+    const wheelMat = new THREE.MeshStandardMaterial({ color: '#1d2228', roughness: 0.9 });
+    const lampMat = new THREE.MeshBasicMaterial({ color: '#fff3c4' });
+
+    const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.35, 5.6), paint);
+    body.position.y = 1.1; body.castShadow = true; car.add(body);
+    const cab = new THREE.Mesh(new THREE.BoxGeometry(2.35, 1.05, 2.5), cabinMat);
+    cab.position.set(0, 2.25, -0.3); cab.castShadow = true; car.add(cab);
+    const stripe = new THREE.Mesh(new THREE.BoxGeometry(2.66, 0.18, 5.62), cabinMat);
+    stripe.position.y = 1.28; car.add(stripe);
+    const beacon = new THREE.Mesh(
+      new THREE.CylinderGeometry(0.18, 0.18, 0.26, 8),
+      new THREE.MeshBasicMaterial({ color: '#ffb43d' })
+    );
+    beacon.position.set(0, 2.92, -0.3); car.add(beacon);
+    for (const sx of [-0.85, 0.85]) {
+      const lamp = new THREE.Mesh(new THREE.BoxGeometry(0.5, 0.28, 0.12), lampMat);
+      lamp.position.set(sx, 1.15, -2.84); car.add(lamp);
+    }
+    for (const wx of [-1.28, 1.28]) for (const wz of [-1.75, 1.75]) {
+      const w = new THREE.Mesh(wheelGeo, wheelMat);
+      w.rotation.z = Math.PI / 2;
+      w.position.set(wx, 0.58, wz);
+      car.add(w);
+    }
+    return car;
   }
 
   /* ---------- 云 ---------- */
@@ -1279,15 +1529,16 @@ export class World {
   /* ---------- 河流 ---------- */
   buildRivers() {
     // 河流用弯曲的带状网格，贴着地形高度
-    const riverNorm = makeWaterNormalMap(1);
+    const riverNorm = makeWaterNormalMap(16);
     this.waterNormals = this.waterNormals || [];
     this.waterNormals.push(riverNorm);
     const waterMat = new THREE.MeshStandardMaterial({
       color: '#2b7fa8', roughness: 0.12, metalness: 0.6,
-      normalMap: riverNorm, normalScale: new THREE.Vector2(0.35, 0.35),
+      normalMap: riverNorm, normalScale: new THREE.Vector2(0.22, 0.22),
       transparent: true, opacity: 0.9
     });
     const rand = mulberry32(3311);
+    this.riverPaths = [];
 
     const rivers = [
       { from: [-16000, -12000], to: [16000, 6000], width: 260, bend: 5 },
@@ -1330,7 +1581,7 @@ export class World {
       }
       for (let i = 0; i < N; i++) {
         const a = i * 2, b = i * 2 + 1, c = i * 2 + 2, d = i * 2 + 3;
-        indices.push(a, c, b, b, c, d);
+        indices.push(a, b, c, b, d, c);
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -1340,6 +1591,10 @@ export class World {
       const mesh = new THREE.Mesh(geo, waterMat);
       mesh.receiveShadow = true;
       this.root.add(mesh);
+      // 供内河船只沿真实河道航行
+      this.riverPaths.push(makePath(pts.map(v => ({
+        x: v.x, z: v.y, y: terrainHeight(v.x, v.y) + 3.2
+      })), false));
     }
   }
 
@@ -1351,6 +1606,7 @@ export class World {
       roughnessMap: asphalt.roughnessMap, roughness: 0.9, metalness: 0.02
     });
     const rand = mulberry32(6161);
+    this.roadPaths = [];
 
     // 连接所有机场的公路网（全连接，保证每座机场都能开车到其它机场）
     const aps = this.map.airports;
@@ -1364,6 +1620,7 @@ export class World {
       const positions = [];
       const indices = [];
       const uvs = [];
+      const centerPts = [];
       const halfW = 16;
       for (let i = 0; i <= N; i++) {
         const t = i / N;
@@ -1375,16 +1632,20 @@ export class World {
         const tx = x2 - x, tz = z2 - z;
         const tl = Math.hypot(tx, tz) || 1;
         const px = -tz / tl, pz = tx / tl;
+        // 路面中心高度取两侧顶点的平均，保证车流贴着真实沥青而非嵌入/悬空
+        const sideHeights = [-1, 1].map(side => terrainHeight(x + px * halfW * side, z + pz * halfW * side) + 1.25);
+        centerPts.push({ x, z, y: (sideHeights[0] + sideHeights[1]) * 0.5 });
         for (const side of [-1, 1]) {
           const rx = x + px * halfW * side;
           const rz = z + pz * halfW * side;
-          positions.push(rx, terrainHeight(rx, rz) + 1.2, rz);
+          positions.push(rx, terrainHeight(rx, rz) + 1.25, rz);
           uvs.push(side > 0 ? 1 : 0, t * 60);
         }
       }
       for (let i = 0; i < N; i++) {
         const p0 = i * 2, p1 = i * 2 + 1, p2 = i * 2 + 2, p3 = i * 2 + 3;
-        indices.push(p0, p2, p1, p1, p2, p3);
+        // 法线朝上（逆时针），否则单面材质从空中看会整条公路消失
+        indices.push(p0, p1, p2, p1, p3, p2);
       }
       const geo = new THREE.BufferGeometry();
       geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
@@ -1394,6 +1655,8 @@ export class World {
       const mesh = new THREE.Mesh(geo, roadMat);
       mesh.receiveShadow = true;
       this.root.add(mesh);
+      // 供自由世界车流沿真实沥青路面行驶
+      this.roadPaths.push(makePath(centerPts, false));
     }
   }
 
@@ -1580,7 +1843,7 @@ export class World {
   }
 
   /* ---------- 每帧更新 ---------- */
-  update(dt, planePos) {
+  update(dt, planePos, lifeFocus = planePos) {
     this.clock = (this.clock || 0) + dt;
     for (const a of this.animated) {
       if (a.type === 'spin') a.obj.rotation.z += dt * 0.85;
@@ -1591,9 +1854,10 @@ export class World {
         v.obj.visible = Math.hypot(v.apron.x - planePos.x, v.apron.z - planePos.z) < 6500;
       }
     }
-    // 地服车辆巡回
+    // 地服车辆巡回（被玩家驾驶时暂停自动巡回）
     if (this.groundVehicles) {
       for (const v of this.groundVehicles) {
+        if (v.obj.userData.groundDriven) continue;
         const a = this.clock * v.speed + v.phase;
         const dx = -Math.sin(a) * v.ampX;
         const dz = Math.cos(a) * v.ampZ;
@@ -1620,8 +1884,9 @@ export class World {
         n.offset.y = this.clock * 0.008 + Math.sin(this.clock * 0.11) * 0.04;
       }
     }
-    // AI 空中交通
+    // AI 空中交通与自由世界动态生命
     if (this.traffic) this.traffic.update(dt, planePos);
+    if (this.life) this.life.update(dt, lifeFocus || planePos);
     if (!planePos) return;
 
     // 天空穹顶跟随（永远看不到边界），云层保持世界坐标
@@ -1680,17 +1945,117 @@ export class World {
    *  2) 用解析高度判断 → 与渲染网格有偏差，飞机贴着山面却判定还在空中
    * 用同一张高度表，两者永远不会脱节。
    */
-  /** 判断坐标是否位于任一机场跑道范围（接地判定用于区分正常着陆与撞山） */
+  /** 判断坐标是否位于任一机场的任一条跑道范围（接地判定用于区分正常着陆与撞山） */
   isOverRunway(x, z) {
     for (const ap of this.map.airports) {
       const dx = x - ap.x, dz = z - ap.z;
-      const c = Math.cos(-ap.heading), sn = Math.sin(-ap.heading);
-      const lx = dx * c + dz * sn;
-      const lz = -dx * sn + dz * c;
-      if (Math.abs(lx) <= (ap.runwayWidth || 60) * 0.5 + 22 &&
-          Math.abs(lz) <= (ap.runwayLength || 3000) * 0.5 + 60) return true;
+      const c = Math.cos(ap.heading || 0), sn = Math.sin(ap.heading || 0);
+      const ax = dx * c - dz * sn;
+      const az = dx * sn + dz * c;
+      const rws = ap.runways || [{ offsetX: 0, offsetZ: 0, length: ap.runwayLength, width: ap.runwayWidth }];
+      for (const rw of rws) {
+        const rx = ax - (rw.offsetX || 0), rz = az - (rw.offsetZ || 0);
+        const rc = Math.cos(rw.heading || 0), rs = Math.sin(rw.heading || 0);
+        const lx = rx * rc - rz * rs;
+        const lz = rx * rs + rz * rc;
+        if (Math.abs(lx) <= (rw.width || ap.runwayWidth || 60) * 0.5 + 22 &&
+            Math.abs(lz) <= (rw.length || ap.runwayLength || 3000) * 0.5 + 60) return true;
+      }
     }
     return false;
+  }
+
+  /** 一键降落生成的临时平坦安全区 */
+  isOverLandingZone(x, z) {
+    const z0 = this.activeLandingZone;
+    if (!z0) return false;
+    return Math.hypot(x - z0.x, z - z0.z) <= z0.radius;
+  }
+
+  /** 检查某点周围是否足够平坦、无建筑、不是海面 */
+  _isFlatSpot(x, z, spreadLimit = 5, allowLow = false) {
+    const heights = [];
+    for (const dx of [-110, 0, 110]) {
+      for (const dz of [-110, 0, 110]) heights.push(this.groundHeight(x + dx, z + dz));
+    }
+    const min = Math.min(...heights), max = Math.max(...heights);
+    if (max - min > spreadLimit) return false;
+    if (!allowLow && max < 1.5) return false; // 海面不可降落（跑道低海拔除外）
+    for (const b of this.buildingColliders || []) {
+      const cx = Math.max(b.minX, Math.min(x, b.maxX));
+      const cz = Math.max(b.minZ, Math.min(z, b.maxZ));
+      if (Math.hypot(x - cx, z - cz) < 140) return false;
+    }
+    return { y: (min + max) / 2, spread: max - min };
+  }
+
+  /** 搜索离飞机最近的平坦降落点：优先跑道，其次真正平坦的地面 */
+  findFlatLandingSpot(pos, yaw) {
+    const fwdX = -Math.sin(yaw || 0), fwdZ = -Math.cos(yaw || 0);
+    const candidates = [];
+    // 候选 1：所有机场跑道中心（最安全，给予距离优惠）
+    for (const ap of this.map.airports) {
+      const h = ap.heading || 0;
+      const c = Math.cos(h), s = Math.sin(h);
+      const rws = ap.runways?.length ? ap.runways : [{ offsetX: 0, offsetZ: 0 }];
+      for (const rw of rws) {
+        const x = ap.x + (rw.offsetX || 0) * c + (rw.offsetZ || 0) * s;
+        const z = ap.z - (rw.offsetX || 0) * s + (rw.offsetZ || 0) * c;
+        const f = this._isFlatSpot(x, z, 8, true);
+        if (f) candidates.push({ x, z, y: f.y, name: `${ap.code || ap.id} ${rw.name || '跑道'}`, isRunway: true, spread: f.spread });
+      }
+    }
+    // 候选 2：以飞机为中心的环形平坦探测
+    for (const dist of [350, 700, 1200, 1900, 2800, 4000, 5600, 7500]) {
+      for (let k = 0; k < 12; k++) {
+        const a = (k / 12) * Math.PI * 2;
+        const x = pos.x + Math.cos(a) * dist;
+        const z = pos.z + Math.sin(a) * dist;
+        const f = this._isFlatSpot(x, z, 4.5);
+        if (f) candidates.push({ x, z, y: f.y, name: '就近平坦地带', isRunway: false, spread: f.spread });
+      }
+    }
+    if (!candidates.length) return null;
+    let best = null, bestScore = Infinity;
+    for (const c of candidates) {
+      const dx = c.x - pos.x, dz = c.z - pos.z;
+      const dist = Math.hypot(dx, dz);
+      const ahead = (dx * fwdX + dz * fwdZ) / Math.max(1, dist);
+      const score = dist + (ahead < 0.2 ? 950 : 0) + c.spread * 25 - (c.isRunway ? 1400 : 0);
+      if (score < bestScore) { bestScore = score; best = c; }
+    }
+    return best;
+  }
+
+  /** 在世界中点亮临时降落区（绿色发光圆环 + 中线） */
+  showLandingZone(spot) {
+    this.clearLandingZone();
+    if (!spot) return;
+    spot.radius = spot.radius || 380;
+    this.activeLandingZone = spot;
+    const g = new THREE.Group();
+    g.position.set(spot.x, spot.y + 0.6, spot.z);
+    const ring = new THREE.Mesh(
+      new THREE.RingGeometry(spot.radius * 0.42, spot.radius * 0.45, 48),
+      new THREE.MeshBasicMaterial({ color: '#4ef2a8', transparent: true, opacity: 0.85, side: THREE.DoubleSide, toneMapped: false })
+    );
+    ring.rotation.x = -Math.PI / 2; g.add(ring);
+    const bar = new THREE.Mesh(
+      new THREE.PlaneGeometry(12, spot.radius * 0.82),
+      new THREE.MeshBasicMaterial({ color: '#4ef2a8', transparent: true, opacity: 0.45, side: THREE.DoubleSide, toneMapped: false })
+    );
+    bar.rotation.x = -Math.PI / 2; g.add(bar);
+    this.root.add(g);
+    this.landingZoneMesh = g;
+  }
+
+  clearLandingZone() {
+    this.activeLandingZone = null;
+    if (this.landingZoneMesh) {
+      this.root.remove(this.landingZoneMesh);
+      this.landingZoneMesh.traverse(o => { if (o.material) o.material.dispose(); if (o.geometry) o.geometry.dispose(); });
+      this.landingZoneMesh = null;
+    }
   }
 
   /**
@@ -1961,6 +2326,7 @@ export class World {
     this.bridges = [];
     this.waterNormals = [];
     this.explorerRings = [];
+    if (this.life) { this.life.dispose(); this.life = null; }
     if (this.traffic) { this.traffic.dispose(); this.traffic = null; }
     if (this._envCache) {
       for (const tex of this._envCache.values()) tex.dispose();

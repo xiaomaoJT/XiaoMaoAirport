@@ -1,8 +1,9 @@
 import * as THREE from 'three';
-import { applyLiveryToRoot } from './aircraft.js';
+import { applyLiveryToRoot, addLiveryDecals } from './aircraft.js';
 import { HDRLoader } from 'three/examples/jsm/loaders/HDRLoader.js';
 import { createGLTFLoader } from './gltf-loader.js';
 import { QUALITY_PRESET } from './device.js';
+import { buildPreview } from './preview.js';
 
 /**
  * 机库 360° 全景预览
@@ -98,6 +99,7 @@ export class Hangar {
     this.scene.add(rim);
 
     this.scene.add(new THREE.HemisphereLight('#bfe0ff', '#3a4350', 0.7));
+    this.hemi = this.scene.children[this.scene.children.length - 1];
 
     // 转台
     const disc = new THREE.Mesh(
@@ -137,6 +139,9 @@ export class Hangar {
     this.lastY = 0;
     this.active = false;
     this.current = null;
+    this.previewKind = 'planes';
+    this.previewAnim = null;
+    this.baseKeyIntensity = 3.0;
     this.pinchStart = 0;
 
     this.bind();
@@ -275,7 +280,69 @@ export class Hangar {
    * @param {object} planeConfig 机型配置
    * @param {THREE.Object3D} normalizedRoot 已归一化的模型根节点
    */
+  /** 还原机库默认灯光与透明背景 */
+  resetEnvironment() {
+    if (!this.renderer) return;
+    this.scene.background = null;
+    this.scene.fog = null;
+    this.key.intensity = 3.0;
+    this.baseKeyIntensity = 3.0;
+    if (this.hemi) this.hemi.intensity = 0.7;
+    this.renderer.toneMappingExposure = 1.05;
+  }
+
+  /** 首页中央模拟展示：汽车 / 地图 / 天气 / 视角共用同一块 3D 舞台 */
+  async showPreview(kind, data = {}) {
+    const token = (this._previewToken = (this._previewToken || 0) + 1);
+    this.previewKind = kind;
+    this.previewAnim = null;
+    this.resetEnvironment();
+    let built;
+    try { built = await buildPreview(kind, data); } catch (e) { console.error('模拟展示加载失败', e); return false; }
+    if (token !== this._previewToken || !this.renderer) return false;
+
+    this.planeHolder.clear();
+    // 沙盘底面抬高 8cm，避免与转台顶面共面产生 Z-fighting 屏闪
+    built.group.position.y = 0.08;
+    this.planeHolder.add(built.group);
+    this.discR = this.baseDiscR;
+    this.disc.scale.set(1, 1, 1);
+    this.ring.scale.set(1, 1, 1);
+    this.key.shadow.camera.left = -24;
+    this.key.shadow.camera.right = 24;
+    this.key.shadow.camera.top = 24;
+    this.key.shadow.camera.bottom = -24;
+    this.key.shadow.camera.updateProjectionMatrix();
+
+    const box = new THREE.Box3().setFromObject(this.planeHolder);
+    const s = box.getSize(new THREE.Vector3());
+    this.targetY = Math.max(1.6, s.y * 0.42);
+    this.samples = this.collectSamples();
+    this.fit = { halfH: s.y * 0.5, span: Math.max(s.x, s.z) };
+    this.theta = built.viewAngle ? built.viewAngle.theta : Math.PI * 0.5;
+    this.phi = built.viewAngle ? built.viewAngle.phi : 0.32;
+    this.zoom = 1;
+    this.autoRotate = built.viewAngle ? !built.viewAngle.autoRotate : true;
+    this.idleTime = 0;
+    this.baseDist = null;
+    this.framePlane();
+
+    if (built.env) {
+      this.scene.background = new THREE.Color(built.env.sky);
+      this.scene.fog = built.env.fog ? new THREE.FogExp2(built.env.sky, built.env.fog) : null;
+      this.key.intensity = built.env.key;
+      this.baseKeyIntensity = built.env.key;
+      if (this.hemi) this.hemi.intensity = built.env.hemi;
+      this.renderer.toneMappingExposure = built.env.key < 1 ? 1.2 : 1.05;
+    }
+    this.previewAnim = built.animate || null;
+    return true;
+  }
+
   async setPlane(planeConfig, normalizedRoot) {
+    this.previewKind = 'planes';
+    this.previewAnim = null;
+    this.resetEnvironment();
     this.current = planeConfig;
     if (this.planeHolder.children.length) {
       this.planeHolder.clear();
@@ -388,21 +455,35 @@ export class Hangar {
    * 直接从 GLB 加载并展示（用于机库列表即时预览）
    */
   async showModel(url, planeConfig) {
+    // 请求序号防竞态：连续快速点选机型时，只接受最后一次点击
+    const token = (this._loadToken = (this._loadToken || 0) + 1);
     try {
       const raw = await loadGLB(url);
+      if (token !== this._loadToken || !this.renderer) return false;
       // 归一化到真实米制：按翼展缩放，机头朝 -Z，底面贴转台
       const normalized = this.normalizeForHangar(raw, planeConfig);
+      const holder = new THREE.Group();
+      holder.add(normalized);
+      const b = new THREE.Box3().setFromObject(normalized);
+      addLiveryDecals(holder, {
+        wingspan: planeConfig?.wingspan || 36,
+        length: planeConfig?.length || 40,
+        height: b.max.y - b.min.y,
+        role: planeConfig?.role
+      });
       if (this.livery) {
         // setPlane 内部会设置 this.planeHolder
         const prev = this.livery;
         this.livery = null;
-        this.setPlane(planeConfig, normalized);
+        this.setPlane(planeConfig, holder);
         this.setLivery(prev);
       } else {
-        this.setPlane(planeConfig, normalized);
+        this.setPlane(planeConfig, holder);
       }
+      return true;
     } catch (e) {
       console.error('机库预览加载失败', e);
+      return false;
     }
   }
 
@@ -482,6 +563,13 @@ export class Hangar {
     const z = Math.cos(this.phi) * Math.cos(this.theta) * r;
     this.camera.position.set(x, y, z);
     this.camera.lookAt(0, this.targetY, 0);
+
+    // 天气模拟动画（雨雪下落、闪电）
+    if (this.previewAnim) {
+      this.key.intensity = this.baseKeyIntensity;
+      const extra = this.previewAnim(dt, performance.now() / 1000);
+      if (extra && extra.key) this.key.intensity = extra.key;
+    }
 
     // 转台发光呼吸
     const pulse = 0.55 + Math.sin(performance.now() * 0.0022) * 0.35;

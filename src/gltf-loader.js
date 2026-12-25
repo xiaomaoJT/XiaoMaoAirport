@@ -11,3 +11,14 @@ export function createGLTFLoader() {
   loader.setMeshoptDecoder(MeshoptDecoder);
   return loader;
 }
+
+const sharedLoader = createGLTFLoader();
+const glbCache = new Map();
+
+/** 统一 GLB 加载（带场景缓存与 Meshopt 解码），返回克隆场景 */
+export function loadGLB(url) {
+  if (!glbCache.has(url)) {
+    glbCache.set(url, sharedLoader.loadAsync(url).then(g => g.scene));
+  }
+  return glbCache.get(url).then(scene => scene.clone(true));
+}

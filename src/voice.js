@@ -3,6 +3,8 @@ export class VoiceGuide {
     this.enabled = 'speechSynthesis' in window;
     this.muted = false;
     this.volume = 0.8;
+    this.rate = 1.18;
+    this.pitch = 0.96;
     this.lastText = '';
     this.lastTime = 0;
     this.subtitleEl = document.getElementById('guide-text');
@@ -21,23 +23,32 @@ export class VoiceGuide {
     } catch (_) { /* 忽略不支持的环境 */ }
   }
 
-  say(text, { force = false, priority = false } = {}) {
+  /** 仅显示字幕，不发声（用于高频按钮反馈，避免误播报与刷屏） */
+  subtitle(text) {
+    if (this.subtitleEl) this.subtitleEl.textContent = text;
+  }
+
+  say(text, { force = false, priority = false, subtitleOnly = false } = {}) {
     if (!text) return;
     const now = performance.now();
-    if (!force && text === this.lastText && now - this.lastTime < 3500) return;
+    if (!force && text === this.lastText && now - this.lastTime < 4000) return;
     this.lastText = text;
     this.lastTime = now;
-    if (this.subtitleEl) this.subtitleEl.textContent = text;
-    if (!this.enabled || this.muted || this.volume <= 0) return;
+    this.subtitle(text);
+    if (subtitleOnly || !this.enabled || this.muted || this.volume <= 0) return;
     try {
-      if (priority) speechSynthesis.cancel();
+      // 每次新播报先取消旧队列，避免多条提示叠加造成误听
+      speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(text);
       u.lang = 'zh-CN';
-      u.rate = 0.98;
-      u.pitch = 1.06;
-      u.volume = this.volume;
+      u.rate = this.rate;
+      u.pitch = this.pitch;
+      u.volume = Math.min(1, this.volume);
       const voices = speechSynthesis.getVoices();
-      const zh = voices.find(v => /zh[-_]?CN/i.test(v.lang)) || voices.find(v => /^zh/i.test(v.lang));
+      const zh = voices.find(v => /zh[-_]?CN/i.test(v.lang) &&
+        /Ting[- ]?Ting|Yunxi|Yunyang|Xiaoxiao|Google 普通话|Huihui|Yaoyao/i.test(v.name))
+        || voices.find(v => /zh[-_]?CN/i.test(v.lang))
+        || voices.find(v => /^zh/i.test(v.lang));
       if (zh) u.voice = zh;
       speechSynthesis.speak(u);
     } catch (_) { /* 仅显示字幕 */ }

@@ -25,6 +25,11 @@
 | `public/models/B747-400.glb` | B747-400 女王 | https://github.com/zuujis-cc0/free-game-assets-aircraft | Zuujis | **CC0 1.0** | 原 `b744.glb`，经 gltf-transform Meshopt + WebP 压缩；已按实机比例归一化 |
 | `public/models/G650.glb` | G650 公务机 | 同上 | Zuujis | **CC0 1.0** | 原 `g650.glb`，同上压缩与归一化 |
 | `public/models/Concorde.glb` | 协和号超音速 | 同上 | Zuujis | **CC0 1.0** | 原 `concorde.glb`，同上压缩与归一化 |
+| `public/models/F16.glb` | F-16 战隼 | 同上 | Zuujis | **CC0 1.0** | 原 `models/f16/F16.glb`，已按实机比例归一化 |
+| `public/models/F22.glb` | F-22 猛禽 | 同上 | Zuujis | **CC0 1.0** | 原 `models/f22/f22.glb`，同上 |
+| `public/models/F35.glb` | F-35 闪电 II | 同上 | Zuujis | **CC0 1.0** | 原 `models/f35/f35.glb`，同上 |
+| `public/models/FA18.glb` | F/A-18 大黄蜂 | 同上 | Zuujis | **CC0 1.0** | 原 `models/fa18/fa18.glb`，同上 |
+| `public/models/Typhoon.glb` | 台风战斗机 | 同上 | Zuujis | **CC0 1.0** | 原 `models/typhoon/typhoon.glb`，同上 |
 
 amvlab 许可全文见 `public/models/AMVLAB-LICENSE.txt`。
 Zuujis CC0 仓库声明为 CC0 1.0 Universal（public domain dedication），免署名、可修改、可商用；本项目仅做格式压缩与尺寸归一化，未改变几何与配色。
@@ -41,8 +46,39 @@ Mint 模型均为 CC0 1.0 Universal（public domain dedication），可商用、
 | `public/models/Scene-aircraft-fuel-tanker-truck.glb` | 加油车 | 同上 | Mint | CC0 1.0 | 同上 |
 | `public/models/Scene-aircraft-cargo-loader.glb` | 货运装载机 | 同上 | Mint | CC0 1.0 | 同上 |
 | `public/models/Scene-aircraft-tow-tug.glb` | 飞机拖车 | 同上 | Mint | CC0 1.0 | 同上 |
+| `public/models/pickup-truck.glb` | 机场引导车（可驾驶） | https://mint.gg/free-3d-models/download/pickup-truck | Mint | CC0 1.0 | Meshopt + WebP 压缩，约 532 KB |
+| `public/models/police-car.glb` | 地勤巡逻车（可驾驶） | https://mint.gg/free-3d-models/download/police-car | Mint | CC0 1.0 | 同上，约 534 KB |
+| `public/models/airport-fire-truck.glb` | 机场消防车（可驾驶） | https://mint.gg/free-3d-models/download/airport-fire-truck | Mint | CC0 1.0 | 同上，约 499 KB |
+| `public/models/forklift.glb` | 叉车（备选） | https://mint.gg/free-3d-models/download/forklift | Mint | CC0 1.0 | 同上，约 493 KB，备用未接入 |
 | `public/models/Scene-oak-tree.glb` | 橡树（备用） | 同上 | Mint | CC0 1.0 | 备用未接入（当前树木为程序化生成） |
 | `public/models/Scene-pine-tree.glb` | 松树（备用） | 同上 | Mint | CC0 1.0 | 备用未接入 |
+
+### 1.2b 自由世界动态生命与地标模型（Mint CC0 1.0）
+
+来源：https://mint.gg/free-3d-models 与 https://github.com/mintdotgg/free-3d-models（`catalog.json`），全部 **CC0 1.0 Universal**，免署名可商用；本项目仅做 Meshopt + WebP（512px 上限）压缩与尺寸归一化。
+
+| 文件 | 用途 | 原始模型 |
+|---|---|---|
+| `public/models/train-locomotive.glb` | 铁路机车 | Blue Freight Diesel Locomotive |
+| `public/models/train-coach.glb` | 客运车厢 | Modern Passenger Train Coach |
+| `public/models/ship-cargo.glb` | 远洋集装箱货轮 | Cargo Container Ship |
+| `public/models/ship-tanker.glb` | 原油轮 | Oil Tanker Ship |
+| `public/models/ship-ferry.glb` | 高速双体渡轮 | High Speed Catamaran Ferry |
+| `public/models/ship-tugboat.glb` | 港口拖轮 / 内河船 | Harbor Tugboat |
+| `public/models/bus-shuttle.glb` | 机场摆渡车 | Airport Shuttle Bus |
+| `public/models/truck-container.glb` | 集装箱卡车 | Container Truck |
+| `public/models/car-taxi.glb` | 城市出租车 | Black City Taxi |
+| `public/models/car-suv.glb` | 城市 SUV | Black Crossover SUV |
+| `public/models/person-man.glb` | 行人（男） | Walking Pedestrian Man |
+| `public/models/person-woman.glb` | 行人（女） | Walking Pedestrian Woman |
+| `public/models/wind-turbine.glb` | 风电场地标 | Wind Turbine |
+| `public/models/landmark-tower.glb` | 地标观光塔 | Airport Control Tower |
+| `public/models/port-terminal.glb` | 集装箱码头 | Container Port Terminal |
+| `public/models/office-glass.glb` | 玻璃商务中心 | Glass Office Building |
+| `public/models/gas-station.glb` | 公路加油站 | Modern Gas Station |
+| `public/models/port-crane.glb` | 港口起重机 | Crawler Crane |
+| `public/models/stadium.glb` | 城市体育场 | Football Stadium |
+| `public/models/bridge.glb` | 悬索桥（备用池） | Red Suspension Bridge |
 
 ### 1.3 已下载但未接入（备选池）
 
@@ -68,7 +104,7 @@ Mint 模型均为 CC0 1.0 Universal（public domain dedication），可商用、
 
 ## 三、程序化生成（无外部授权）
 
-天空穹顶、地形高度场与顶点色、植被密度场、树木（阔叶 + 针叶，低多边形实例化）、岩石、云层（积云 + 卷云）、海洋、跑道标线纹理、机场灯牌、塔台、航站楼、机库、停机坪飞机剪影、城市楼群与玻璃幕墙、河流、公路网、探索航标环、襟翼 / 升降舵 / 方向舵 / 起落架等可动部件、引擎喷流与航行灯——全部由代码实时生成，无外部素材依赖。
+天空穹顶、地形高度场与顶点色、植被密度场、树木（阔叶 + 针叶，低多边形实例化）、岩石、云层（积云 + 卷云）、海洋、跑道标线纹理、机场灯牌、塔台、航站楼、机库、停机坪飞机剪影、城市楼群与玻璃幕墙、河流、公路网、铁路轨道与枕木、海面深水航线与动态车流/列车/航运/行人调度、探索航标环、襟翼 / 升降舵 / 方向舵 / 起落架等可动部件、引擎喷流与航行灯——全部由代码实时生成，无外部素材依赖。
 
 ## 四、待补充 / 需确认
 

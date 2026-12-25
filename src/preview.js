@@ -1,0 +1,336 @@
+import * as THREE from 'three';
+import { loadGLB } from './gltf-loader.js';
+import { VEHICLES } from './config.js';
+
+const std = (color, opts = {}) => new THREE.MeshStandardMaterial({
+  color, roughness: 0.75, metalness: 0.05, ...opts
+});
+
+/** 把外部 GLB 归一化到指定长度、底部贴地、中心对齐，长边沿 Z 轴，车头朝 -Z */
+export async function normalizeProp(url, targetSize = 9, yawOffset = 0) {
+  const raw = await loadGLB(url);
+  const root = raw.clone(true);
+  root.traverse(o => {
+    if (o.isMesh && o.material) {
+      const mats = Array.isArray(o.material) ? o.material : [o.material];
+      for (const m of mats) {
+        m.envMapIntensity = 1.0;
+        m.needsUpdate = true;
+      }
+    }
+  });
+  const wrap = new THREE.Group();
+  wrap.add(root);
+  let box = new THREE.Box3().setFromObject(wrap);
+  let size = box.getSize(new THREE.Vector3());
+  if (size.z < size.x * 0.6 && size.z < size.y * 0.6) {
+    root.rotation.x = -Math.PI / 2;
+    wrap.updateMatrixWorld(true);
+    box = new THREE.Box3().setFromObject(wrap);
+    size = box.getSize(new THREE.Vector3());
+  }
+  if (size.x > size.z) {
+    root.rotation.y += Math.PI / 2;
+    wrap.updateMatrixWorld(true);
+    box = new THREE.Box3().setFromObject(wrap);
+    size = box.getSize(new THREE.Vector3());
+  }
+  // 逐车校准朝向：让车头（驾驶室/车头灯）统一指向游戏前进方向 -Z
+  if (yawOffset) {
+    root.rotation.y += yawOffset;
+    wrap.updateMatrixWorld(true);
+  }
+  const scale = targetSize / Math.max(size.z, 0.001);
+  wrap.scale.setScalar(scale);
+  wrap.updateMatrixWorld(true);
+  box = new THREE.Box3().setFromObject(wrap);
+  const c = box.getCenter(new THREE.Vector3());
+  wrap.position.x -= c.x;
+  wrap.position.z -= c.z;
+  wrap.position.y -= box.min.y;
+  wrap.updateMatrixWorld(true);
+  return wrap;
+}
+
+/** 程序化小飞机（用于地图沙盘与天气模拟中的参照物） */
+function miniPlane(color = '#eef3f8', scale = 1) {
+  const g = new THREE.Group();
+  const body = new THREE.Mesh(new THREE.CapsuleGeometry(0.55 * scale, 4.2 * scale, 4, 10), std(color, { roughness: 0.4, metalness: 0.25 }));
+  body.rotation.x = Math.PI / 2; body.position.y = 1.4 * scale; g.add(body);
+  const wing = new THREE.Mesh(new THREE.BoxGeometry(9 * scale, 0.16 * scale, 1.4 * scale), std('#dce6f0'));
+  wing.position.set(0, 1.35 * scale, 0.3 * scale); g.add(wing);
+  const fin = new THREE.Mesh(new THREE.BoxGeometry(0.16 * scale, 2.0 * scale, 1.4 * scale), std('#1c88d8'));
+  fin.position.set(0, 2.3 * scale, -1.8 * scale); g.add(fin);
+  const tail = new THREE.Mesh(new THREE.BoxGeometry(3.2 * scale, 0.14 * scale, 0.8 * scale), std('#dce6f0'));
+  tail.position.set(0, 1.4 * scale, -2.0 * scale); g.add(tail);
+  return g;
+}
+
+/** 机场跑道 + 塔台 + 航站楼（地图沙盘 / 天气模拟共用） */
+function miniAirport(water = false) {
+  const g = new THREE.Group();
+  const ground = new THREE.Mesh(new THREE.CylinderGeometry(15.5, 15.5, 0.5, 48),
+    std(water ? '#2a6d9e' : '#5f8f58', { roughness: 0.95 }));
+  ground.position.y = -0.25; g.add(ground);
+  const rw = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 18), std('#404850', { roughness: 0.92 }));
+  rw.rotation.x = -Math.PI / 2; rw.position.y = 0.07; g.add(rw);
+  const line = new THREE.Mesh(new THREE.PlaneGeometry(0.12, 14), std('#eef2f5'));
+  line.rotation.x = -Math.PI / 2; line.position.y = 0.10; g.add(line);
+  for (const z of [-8.5, 8.5]) {
+    const thr = new THREE.Mesh(new THREE.PlaneGeometry(2.4, 0.22), std('#ffffff'));
+    thr.rotation.x = -Math.PI / 2; thr.position.set(0, 0.11, z); g.add(thr);
+  }
+  const taxi = new THREE.Mesh(new THREE.PlaneGeometry(0.9, 12), std('#4b535b'));
+  taxi.rotation.x = -Math.PI / 2; taxi.position.set(2.2, 0.06, 0); g.add(taxi);
+  const terminal = new THREE.Mesh(new THREE.BoxGeometry(3.6, 1.2, 5), std('#d6e2ec', { metalness: 0.3, roughness: 0.45 }));
+  terminal.position.set(4.6, 0.6, 1); g.add(terminal);
+  const tower = new THREE.Mesh(new THREE.CylinderGeometry(0.45, 0.6, 3.6, 8), std('#dfe7ef'));
+  tower.position.set(4.8, 1.8, -4.4); g.add(tower);
+  const cab = new THREE.Mesh(new THREE.CylinderGeometry(0.9, 0.7, 0.8, 8), std('#38d6ff', { emissive: '#0c5670', emissiveIntensity: 0.4 }));
+  cab.position.set(4.8, 3.8, -4.4); g.add(cab);
+  return g;
+}
+
+/** 地图俯视信息层：标出可降落机场、可驾驶车辆与停放飞机 */
+function makeMapOverlayTexture(map) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 512;
+  const ctx = c.getContext('2d');
+  const archipelago = map?.id === 'archipelago';
+  ctx.fillStyle = archipelago ? '#1e5b8a' : '#4d7a4a';
+  ctx.fillRect(0, 0, 512, 512);
+  // 地形色块
+  for (let i = 0; i < 26; i++) {
+    const x = (i * 97) % 480 + 16, y = (i * 151) % 480 + 16;
+    const r = 24 + (i % 5) * 12;
+    ctx.fillStyle = archipelago ? (i % 3 ? '#3b8759' : '#d9c79a') : (i % 4 ? '#608b55' : '#8e9778');
+    ctx.beginPath(); ctx.arc(x, y, r, 0, 6.3); ctx.fill();
+  }
+  if (!archipelago) {
+    ctx.strokeStyle = '#3aa6dc'; ctx.lineWidth = 16;
+    ctx.beginPath(); ctx.moveTo(0, 110); ctx.bezierCurveTo(160, 180, 320, 40, 512, 150); ctx.stroke();
+  }
+  ctx.strokeStyle = 'rgba(180,220,245,0.25)'; ctx.lineWidth = 2;
+  for (let i = 0; i <= 512; i += 64) {
+    ctx.beginPath(); ctx.moveTo(i, 0); ctx.lineTo(i, 512); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(0, i); ctx.lineTo(512, i); ctx.stroke();
+  }
+  // 4 座机场：蓝色跑道标记 + 代码
+  const airports = [[256, 256, 'XM'], [110, 130, 'BL'], [400, 120, 'DH'], [390, 400, 'BW']];
+  for (const [x, y, code] of airports) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(-0.35);
+    ctx.fillStyle = '#0d1c2a'; ctx.fillRect(-9, -32, 18, 64);
+    ctx.strokeStyle = '#38d6ff'; ctx.lineWidth = 2; ctx.strokeRect(-9, -32, 18, 64);
+    ctx.setLineDash([5, 5]); ctx.strokeStyle = '#eef8ff';
+    ctx.beginPath(); ctx.moveTo(0, -28); ctx.lineTo(0, 28); ctx.stroke();
+    ctx.restore();
+    ctx.fillStyle = '#eaf7ff'; ctx.font = 'bold 15px monospace';
+    ctx.fillText(code, x + 14, y - 12);
+  }
+  // 起始机坪：可驾驶车辆（黄点）与停放飞机（橙点）
+  const spots = [[274, 268], [286, 275], [296, 262], [280, 288], [306, 280], [268, 284]];
+  for (const [x, y] of spots) {
+    ctx.fillStyle = '#ffd43b'; ctx.strokeStyle = '#1a2a38'; ctx.lineWidth = 2;
+    ctx.beginPath(); ctx.arc(x, y, 5, 0, 6.3); ctx.fill(); ctx.stroke();
+  }
+  for (const [x, y] of [[316, 252], [324, 268]]) {
+    ctx.fillStyle = '#ff8f43';
+    ctx.beginPath(); ctx.arc(x, y, 6, 0, 6.3); ctx.fill(); ctx.stroke();
+  }
+  // 图例
+  ctx.fillStyle = 'rgba(5,18,32,0.86)'; ctx.fillRect(14, 456, 484, 44);
+  ctx.font = 'bold 15px "PingFang SC", Arial, sans-serif';
+  ctx.fillStyle = '#38d6ff'; ctx.fillText('▬ 可降落机场', 28, 483);
+  ctx.fillStyle = '#ffd43b'; ctx.fillText('● 可驾驶车辆', 188, 483);
+  ctx.fillStyle = '#ff8f43'; ctx.fillText('● 停放客机', 348, 483);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/** 地图沙盘：按地图档案生成不同地貌（绿色群山 / 蓝海群岛） */
+function buildMapDiorama(map) {
+  const g = new THREE.Group();
+  const archipelago = map?.id === 'archipelago';
+  const info = new THREE.Mesh(
+    new THREE.PlaneGeometry(28, 28),
+    new THREE.MeshBasicMaterial({ map: makeMapOverlayTexture(map), transparent: true, opacity: 0.92 })
+  );
+  info.rotation.x = -Math.PI / 2;
+  info.position.y = 0.02;
+  g.add(info);
+  g.add(miniAirport(archipelago));
+  const hillMat = std(archipelago ? '#d8c79a' : '#4e7a48', { roughness: 0.95 });
+  const peakMat = std(archipelago ? '#6f9c5a' : '#7f8d76', { roughness: 0.95 });
+  const treeMat = std('#2f6b3a', { roughness: 0.9 });
+  const trunkMat = std('#6b4b32');
+  const spots = archipelago
+    ? [[-8, -7, 2.6], [-10, 5, 2.2], [7, -9, 2.0], [9, 8, 1.8]]
+    : [[-9, -8, 3.4], [-11, 3, 2.8], [-6, 9, 2.4], [8, -9, 2.6], [10, 7, 3.0]];
+  for (const [x, z, h] of spots) {
+    const hill = new THREE.Mesh(new THREE.ConeGeometry(h * 1.35, h, 7), hillMat);
+    hill.position.set(x, h * 0.5, z); hill.castShadow = true; g.add(hill);
+    if (!archipelago) {
+      const cap = new THREE.Mesh(new THREE.ConeGeometry(h * 0.55, h * 0.45, 7), peakMat);
+      cap.position.set(x, h * 0.85, z); g.add(cap);
+    }
+  }
+  if (!archipelago) {
+    const river = new THREE.Mesh(new THREE.PlaneGeometry(21, 1.5), std('#3aa0d8', { roughness: 0.2, metalness: 0.2 }));
+    river.rotation.x = -Math.PI / 2; river.rotation.z = 0.28; river.position.set(0, 0.03, -10); g.add(river);
+    for (let i = 0; i < 18; i++) {
+      const a = i * 2.399, r = 7 + (i % 5) * 1.4;
+      const x = Math.cos(a) * r, z = Math.sin(a) * r;
+      if (Math.abs(x) < 4 || Math.abs(z) < 9) continue;
+      const tr = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.14, 0.5, 5), trunkMat);
+      tr.position.set(x, 0.25, z); g.add(tr);
+      const crown = new THREE.Mesh(new THREE.ConeGeometry(0.55, 1.3, 6), treeMat);
+      crown.position.set(x, 0.95, z); g.add(crown);
+    }
+  } else {
+    for (let i = 0; i < 6; i++) {
+      const wave = new THREE.Mesh(new THREE.TorusGeometry(2 + i * 0.4, 0.04, 4, 24), std('#9ce2ff', { transparent: true, opacity: 0.45 }));
+      wave.rotation.x = -Math.PI / 2; wave.position.set(-8 + i * 3, 0.04, 10 - i * 0.8); g.add(wave);
+    }
+  }
+  const p = miniPlane('#f4f7fa', 0.75);
+  p.position.set(-3, 5.5, -2); p.rotation.z = 0.12; g.add(p);
+  return { group: g, env: { sky: archipelago ? '#6ec6f5' : '#8ccaf0', fog: null, key: 2.8, hemi: 0.8 } };
+}
+
+/** 天气实时模拟：晴 / 多云 / 雨 / 雷暴 / 雪 / 雾 + 时刻光照 */
+function buildWeatherDiorama(weather, hour) {
+  const g = new THREE.Group();
+  g.add(miniAirport(false));
+  const p = miniPlane('#f3f7fb', 0.9);
+  p.position.set(-1.5, 5.2, -1); p.rotation.z = 0.18; g.add(p);
+
+  const night = hour >= 19 || hour < 6;
+  const dusk = !night && (hour >= 16 && hour < 19 || hour >= 6 && hour < 8);
+  const presets = {
+    clear:   { sky: night ? '#0b1a32' : (dusk ? '#d98b62' : '#7fc8f5'), fog: 0.004, key: night ? 0.55 : (dusk ? 2.0 : 3.1), hemi: night ? 0.35 : 0.8, rain: 0, snow: 0, cloud: 0.25 },
+    partly:  { sky: night ? '#152337' : '#9bb2c4', fog: 0.008, key: night ? 0.45 : 1.9, hemi: 0.75, rain: 0, snow: 0, cloud: 0.65 },
+    overcast:{ sky: night ? '#111f30' : '#8595a4', fog: 0.012, key: night ? 0.4 : 1.5, hemi: 0.7, rain: 0, snow: 0, cloud: 0.9 },
+    cloudy:  { sky: night ? '#152337' : '#9bb2c4', fog: 0.008, key: night ? 0.45 : 1.9, hemi: 0.75, rain: 0, snow: 0, cloud: 0.85 },
+    rain:    { sky: night ? '#101d2d' : '#648096', fog: 0.014, key: night ? 0.4 : 1.35, hemi: 0.6, rain: 1, snow: 0, cloud: 0.95 },
+    storm:   { sky: '#2a3748', fog: 0.02, key: 0.85, hemi: 0.5, rain: 1.4, snow: 0, cloud: 1.0, lightning: true },
+    snow:    { sky: night ? '#1a2d44' : '#b7c9d8', fog: 0.016, key: night ? 0.5 : 1.8, hemi: 0.85, rain: 0, snow: 1, cloud: 0.8 },
+    fog:     { sky: '#b7c5c9', fog: 0.06, key: 1.2, hemi: 0.8, rain: 0, snow: 0, cloud: 0.5 }
+  };
+  const w = presets[weather] || presets.clear;
+  const cloudMat = std(w.cloud > 0.6 ? '#6d7f92' : '#f2f6fa', { transparent: true, opacity: 0.9, roughness: 1 });
+  const cloudN = Math.round(3 + w.cloud * 7);
+  for (let i = 0; i < cloudN; i++) {
+    const a = i * 2.4, r = 4 + (i % 4) * 2.5;
+    const c = new THREE.Mesh(new THREE.SphereGeometry(1.1 + (i % 3) * 0.4, 8, 6), cloudMat);
+    c.scale.set(1.6, 0.55, 1.1);
+    c.position.set(Math.cos(a) * r, 8.5 + (i % 3) * 0.9, Math.sin(a) * r);
+    g.add(c);
+  }
+  // 夜间跑道灯
+  if (night) {
+    const glow = new THREE.MeshBasicMaterial({ color: '#ffe9a8' });
+    for (let z = -8; z <= 8; z += 2) {
+      for (const x of [-1.45, 1.45]) {
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 5), glow);
+        bulb.position.set(x, 0.15, z); g.add(bulb);
+      }
+    }
+  }
+  const particles = [];
+  if (w.rain > 0) {
+    const mat = new THREE.LineBasicMaterial({ color: '#b8dcff', transparent: true, opacity: 0.55 });
+    for (let i = 0; i < 140; i++) {
+      const geo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.9, 0)
+      ]);
+      const line = new THREE.Line(geo, mat);
+      line.position.set((Math.random() - 0.5) * 26, Math.random() * 14, (Math.random() - 0.5) * 26);
+      g.add(line); particles.push({ obj: line, speed: 16 + Math.random() * 8, kind: 'rain' });
+    }
+  }
+  if (w.snow > 0) {
+    const mat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+    const geo = new THREE.SphereGeometry(0.09, 5, 4);
+    for (let i = 0; i < 130; i++) {
+      const flake = new THREE.Mesh(geo, mat);
+      flake.position.set((Math.random() - 0.5) * 26, Math.random() * 14, (Math.random() - 0.5) * 26);
+      g.add(flake); particles.push({ obj: flake, speed: 2 + Math.random() * 1.6, kind: 'snow', phase: Math.random() * 6.28 });
+    }
+  }
+  return {
+    group: g,
+    env: { sky: w.sky, fog: w.fog, key: w.key, hemi: w.hemi },
+    animate: (dt, t) => {
+      for (const pt of particles) {
+        const o = pt.obj;
+        o.position.y -= pt.speed * dt;
+        if (pt.kind === 'snow') o.position.x += Math.sin(t * 1.5 + pt.phase) * 0.6 * dt;
+        if (o.position.y < 0) o.position.y = 13 + Math.random() * 2;
+      }
+      if (w.lightning) {
+        const flash = Math.sin(t * 2.7) > 0.985 ? 4.5 : w.key;
+        return { key: flash };
+      }
+      return null;
+    }
+  };
+}
+
+/**
+ * 首页中央模拟展示：按 Tab 与当前选择生成实时 3D 内容
+ * @returns {Promise<{group, env?, animate?}>}
+ */
+export async function buildPreview(kind, data = {}) {
+  if (kind === 'vehicles') {
+    const v = VEHICLES.find(x => x.id === data.vehicleId) || VEHICLES[0];
+    const g = new THREE.Group();
+    try {
+      const car = await normalizeProp(v.model, 9.5, v.yawOffset);
+      g.add(car);
+    } catch (_) {
+      const body = new THREE.Mesh(new THREE.BoxGeometry(2.6, 1.4, 5.6), std(v.color));
+      body.position.y = 1.1; g.add(body);
+    }
+    // 车轮下的机坪标线
+    const pad = new THREE.Mesh(new THREE.PlaneGeometry(14, 14), std('#3b4650', { roughness: 0.95 }));
+    pad.rotation.x = -Math.PI / 2; pad.position.y = 0.03; g.add(pad);
+    const ring = new THREE.Mesh(new THREE.RingGeometry(5.2, 5.5, 32), std('#ffd24d'));
+    ring.rotation.x = -Math.PI / 2; ring.position.y = 0.06; g.add(ring);
+    return { group: g };
+  }
+  if (kind === 'maps') return buildMapDiorama(data.map);
+  if (kind === 'weather') return buildWeatherDiorama(data.weather, data.hour);
+  if (kind === 'view') {
+    const g = new THREE.Group();
+    g.add(miniAirport(false));
+    const plane = miniPlane('#f4f7fb', 1.45);
+    plane.position.set(0, 3.2, 0);
+    g.add(plane);
+    // 按所选视角在飞机周围放置「摄像机」模型与视线，直观展示机位
+    const offsets = {
+      chase:   [0, 3.2, 9.5],
+      cockpit: [0, 1.2, -2.6],
+      wing:    [9.5, 3.0, 1.0],
+      top:     [0, 14.5, 0.5],
+      tower:   [10, 8.5, -10],
+      orbit:   [8, 4.5, 8]
+    };
+    const o = offsets[data.viewId] || offsets.chase;
+    const cam = new THREE.Group();
+    const body = new THREE.Mesh(new THREE.BoxGeometry(1.1, 0.8, 1.6), std('#18c8f5', { emissive: '#0b5e78', emissiveIntensity: 0.5 }));
+    cam.add(body);
+    const lens = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.45, 0.7, 10), std('#eaf7ff', { emissive: '#38d6ff', emissiveIntensity: 0.4 }));
+    lens.rotation.x = Math.PI / 2; lens.position.z = -1.05; cam.add(lens);
+    cam.position.set(o[0], 3.2 + o[1], o[2]);
+    cam.lookAt(0, 4.2, 0);
+    g.add(cam);
+    const pts = [new THREE.Vector3(...cam.position), new THREE.Vector3(0, 4.2, 0)];
+    const sight = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+      new THREE.LineDashedMaterial({ color: '#38d6ff', dashSize: 0.5, gapSize: 0.3 }));
+    sight.computeLineDistances(); g.add(sight);
+    return { group: g, env: { sky: '#244b6c', fog: 0.004, key: 2.6, hemi: 0.8 }, viewAngle: { theta: 0.7, phi: 0.42, autoRotate: false } };
+  }
+  return buildMapDiorama(null);
+}

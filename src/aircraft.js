@@ -95,7 +95,12 @@ function normalizeAircraft(root, planeConfig) {
   turn.add(partsGroup);
 
   const scaledLength = targetLength || (len * scale);
-  return { group: turn, partsGroup, wingspan: targetWingspan, length: scaledLength, noseAtMinZ, hasOwnWheels: false, wheelNodes: [] };
+  const height = orientedSize.y * scale;
+  return {
+    group: turn, partsGroup, modelWrapper: wrapper,
+    wingspan: targetWingspan, length: scaledLength, height,
+    noseAtMinZ, hasOwnWheels: false, wheelNodes: []
+  };
 }
 
 function addProceduralParts(result) {
@@ -129,7 +134,184 @@ function addProceduralParts(result) {
     jets.push({ group: jet, outer, core });
   }
 
-  return { jets };
+  // 可收放起落架：多数 GLB 把轮子烘焙进单一网格，无法单独旋转；
+  // 这里增加 3 组程序化支柱+机轮，收起时向上收入机腹，
+  // 同时用局部裁剪面把模型自带的低处轮子隐藏，保证「收起=轮子不见」。
+  const gearHeight = Math.max(1.8, Math.min(4.2, (result.height || 6) * 0.22));
+  const wheelR = Math.max(0.38, Math.min(1.15, span * 0.015));
+  const strutMat = new THREE.MeshStandardMaterial({ color: '#b8c4cf', roughness: 0.35, metalness: 0.72 });
+  const tireMat = new THREE.MeshStandardMaterial({ color: '#1b1f24', roughness: 0.92 });
+  const rimMat = new THREE.MeshStandardMaterial({ color: '#d9e2ea', roughness: 0.32, metalness: 0.65 });
+  const gear = new THREE.Group();
+  const assemblies = [];
+  const spots = [
+    { x: 0, z: -len * 0.33, twin: false, swing: 0.9 },
+    { x: -span * 0.13, z: len * 0.04, twin: true, swing: -0.9 },
+    { x: span * 0.13, z: len * 0.04, twin: true, swing: -0.9 }
+  ];
+  for (const sp of spots) {
+    const a = new THREE.Group();
+    a.position.set(sp.x, 0, sp.z);
+    const strut = new THREE.Mesh(new THREE.CylinderGeometry(0.16, 0.22, gearHeight, 8), strutMat);
+    strut.position.y = gearHeight / 2 + wheelR * 0.6;
+    a.add(strut);
+    const offsets = sp.twin ? [-wheelR * 0.75, wheelR * 0.75] : [0];
+    for (const ox of offsets) {
+      const tire = new THREE.Mesh(new THREE.CylinderGeometry(wheelR, wheelR, wheelR * 0.42, 12), tireMat);
+      tire.rotation.z = Math.PI / 2;
+      tire.position.set(ox, wheelR, 0);
+      tire.castShadow = true;
+      a.add(tire);
+      const rim = new THREE.Mesh(new THREE.CylinderGeometry(wheelR * 0.46, wheelR * 0.46, wheelR * 0.44, 10), rimMat);
+      rim.rotation.z = Math.PI / 2;
+      rim.position.set(ox, wheelR, 0);
+      a.add(rim);
+    }
+    a.userData.swing = sp.swing;
+    gear.add(a);
+    assemblies.push(a);
+  }
+  group.add(gear);
+  const cutPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 50);
+
+  return { jets, gear: { group: gear, assemblies, gearHeight, cutPlane } };
+}
+
+/* ---------- 程序化飞机贴图：腰线 / 尾徽 / 翼标（无需改 GLB，随涂装变色） ---------- */
+const decalTextures = new Map();
+function decalTexture(key, w, h, draw) {
+  if (decalTextures.has(key)) return decalTextures.get(key);
+  const c = document.createElement('canvas');
+  c.width = w; c.height = h;
+  const ctx = c.getContext('2d');
+  draw(ctx, w, h);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  tex.needsUpdate = true;
+  decalTextures.set(key, tex);
+  return tex;
+}
+
+function stripeTexture(isFighter) {
+  return decalTexture(isFighter ? 'stripe-fighter' : 'stripe-airliner', 512, 1024, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    // 竖向色带（canvas X = 弧角方向，Y = 机身长度方向）
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(140, 0, 232, h);
+    ctx.fillStyle = '#0b2740';
+    ctx.fillRect(128, 0, 8, h);
+    ctx.fillRect(376, 0, 8, h);
+    ctx.save();
+    ctx.translate(w / 2, h / 2);
+    ctx.rotate(-Math.PI / 2);
+    ctx.font = 'bold 96px "PingFang SC", "Helvetica Neue", Arial, sans-serif';
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.lineWidth = 9; ctx.strokeStyle = 'rgba(6, 26, 44, 0.85)';
+    ctx.fillStyle = '#ffffff';
+    const text = isFighter ? 'XIAOMAO AIR FORCE' : 'XIAOMAO AIRPORT';
+    ctx.strokeText(text, 0, 4);
+    ctx.fillText(text, 0, 4);
+    ctx.restore();
+    // 两端小箭头
+    for (const y of [130, 894]) {
+      ctx.fillStyle = '#ffffff';
+      ctx.beginPath();
+      ctx.moveTo(w * 0.5, y - 34); ctx.lineTo(w * 0.5 + 40, y);
+      ctx.lineTo(w * 0.5, y + 34); ctx.lineTo(w * 0.5 - 40, y);
+      ctx.closePath(); ctx.fill();
+    }
+  });
+}
+
+function tailBadgeTexture() {
+  return decalTexture('tail-badge', 256, 256, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    ctx.strokeStyle = '#ffffff'; ctx.lineWidth = 10; ctx.lineJoin = 'round';
+    ctx.beginPath();
+    ctx.moveTo(128, 22); ctx.lineTo(224, 64); ctx.lineTo(224, 168);
+    ctx.lineTo(128, 234); ctx.lineTo(32, 168); ctx.lineTo(32, 64);
+    ctx.closePath(); ctx.stroke();
+    ctx.strokeStyle = '#38d6ff'; ctx.lineWidth = 16; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(64, 138); ctx.lineTo(128, 96); ctx.lineTo(192, 138); ctx.stroke();
+    ctx.strokeStyle = '#ffb54d'; ctx.lineWidth = 14;
+    ctx.beginPath(); ctx.moveTo(82, 172); ctx.lineTo(128, 140); ctx.lineTo(174, 172); ctx.stroke();
+    ctx.fillStyle = '#ffb54d';
+    ctx.beginPath(); ctx.arc(128, 62, 8, 0, Math.PI * 2); ctx.fill();
+  });
+}
+
+function roundelTexture() {
+  return decalTexture('wing-roundel', 256, 256, (ctx, w, h) => {
+    ctx.clearRect(0, 0, w, h);
+    const cx = 128, cy = 128;
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(cx, cy, 104, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#38d6ff'; ctx.beginPath(); ctx.arc(cx, cy, 82, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.arc(cx, cy, 56, 0, Math.PI * 2); ctx.fill();
+    ctx.fillStyle = '#ffb54d'; ctx.beginPath(); ctx.arc(cx, cy, 30, 0, Math.PI * 2); ctx.fill();
+  });
+}
+
+/** 给归一化后的飞机叠加涂装贴花（机身腰线、垂尾徽章、机翼圆标） */
+export function addLiveryDecals(parent, info) {
+  const g = new THREE.Group();
+  g.name = 'livery-decals';
+  const span = info.wingspan, len = info.length, h = info.height || 6;
+  const isFighter = info.role === 'fighter';
+  const stripeMat = new THREE.MeshStandardMaterial({
+    map: stripeTexture(isFighter), color: '#38d6ff', transparent: true,
+    roughness: 0.42, metalness: 0.12, depthWrite: false,
+    polygonOffset: true, polygonOffsetFactor: -2
+  });
+  stripeMat.userData.__decal = true;
+  stripeMat.userData.__decalTint = true;
+
+  // 机身两侧弧形腰线：CylinderGeometry 的 θ=0 在 +Z，旋转到 Z 轴后需以 θ=π/2 对准 +X 侧面
+  const r = len * 0.055;
+  const cylLen = len * 0.46;
+  for (const side of [1, -1]) {
+    const geo = new THREE.CylinderGeometry(r, r, cylLen, 16, 1, true, Math.PI / 2 - 0.52, 1.04);
+    geo.rotateX(Math.PI / 2);
+    if (side < 0) geo.rotateY(Math.PI);
+    const mesh = new THREE.Mesh(geo, stripeMat);
+    mesh.position.set(0, h * 0.48, len * 0.02);
+    mesh.renderOrder = 2;
+    g.add(mesh);
+  }
+
+  // 垂尾徽章（战斗机双垂尾取两侧，客机单垂尾贴两面）
+  const badgeMat = new THREE.MeshStandardMaterial({
+    map: tailBadgeTexture(), transparent: true, roughness: 0.45,
+    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2
+  });
+  badgeMat.userData.__decal = true;
+  const badgeSize = isFighter ? h * 0.20 : h * 0.28;
+  const tailX = isFighter ? span * 0.14 : span * 0.012;
+  const tailY = isFighter ? h * 0.62 : h * 0.78;
+  for (const side of [1, -1]) {
+    const badge = new THREE.Mesh(new THREE.PlaneGeometry(badgeSize, badgeSize), badgeMat);
+    badge.position.set(side * tailX, tailY, len * 0.40);
+    badge.rotation.y = side * Math.PI / 2;
+    badge.renderOrder = 2;
+    g.add(badge);
+  }
+
+  // 机翼上表面圆标
+  const roundelMat = new THREE.MeshStandardMaterial({
+    map: roundelTexture(), transparent: true, roughness: 0.45,
+    depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2
+  });
+  roundelMat.userData.__decal = true;
+  const rSize = Math.min(span * 0.075, len * 0.11);
+  for (const side of [1, -1]) {
+    const rd = new THREE.Mesh(new THREE.PlaneGeometry(rSize, rSize), roundelMat);
+    rd.position.set(side * span * 0.30, h * 0.32, len * 0.06);
+    rd.rotation.x = -Math.PI / 2;
+    rd.renderOrder = 2;
+    g.add(rd);
+  }
+  parent.add(g);
+  return g;
 }
 
 export async function createAircraft(planeConfig) {
@@ -167,6 +349,26 @@ export async function createAircraft(planeConfig) {
   });
 
   const parts = addProceduralParts(result, planeConfig.detail);
+  addLiveryDecals(result.partsGroup, {
+    wingspan: result.wingspan, length: result.length, height: result.height, role: planeConfig.role
+  });
+  // 每架飞机独立克隆材质，避免局部裁剪面影响机库预览或 AI 交通
+  result.modelWrapper?.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    if (Array.isArray(obj.material)) {
+      obj.material = obj.material.map(m => {
+        const c = m.clone();
+        c.clippingPlanes = [parts.gear.cutPlane];
+        delete c.userData.__baseColor;
+        return c;
+      });
+    } else {
+      const c = obj.material.clone();
+      c.clippingPlanes = [parts.gear.cutPlane];
+      delete c.userData.__baseColor;
+      obj.material = c;
+    }
+  });
   return { root: result.group, parts, wheelNodes, config: planeConfig };
 }
 
@@ -191,7 +393,7 @@ function collectSkinMaterials(root) {
     const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
     mats.forEach((m, i) => {
       // 注意：MeshStandardMaterial 默认 emissiveIntensity=1（即使没有自发光），不能用它过滤
-      if (!m.color || m.transparent) return;
+      if (!m.color || m.transparent || m.userData.__decal) return;
       if (!m.userData.__baseColor) m.userData.__baseColor = m.color.clone();
       const hsl = {};
       m.userData.__baseColor.getHSL(hsl);
@@ -219,6 +421,17 @@ export function applyLiveryToRoot(root, id) {
     }
     m.needsUpdate = true;
   }
+  // 贴花腰线跟随涂装染色（原厂涂装用品牌青）
+  root.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const m of mats) {
+      if (m.userData.__decalTint) {
+        m.color.set(lv.h === null ? '#38d6ff' : lv.color);
+        m.needsUpdate = true;
+      }
+    }
+  });
 }
 
 /** 对飞行中的飞机模型应用涂装 */
@@ -229,27 +442,49 @@ export function applyLivery(aircraft, id) {
 export function updateAircraftVisuals(aircraft, state, time) {
   const { parts, wheelNodes } = aircraft;
 
-  // 起落架收放（仅针对自带独立轮子的模型）
+  // 起落架收放：程序化轮组向上收入机腹，并隐藏模型自带的低处轮子
   const target = state.gear > 0.5 ? 1 : 0;
   parts.gearAnim = parts.gearAnim === undefined ? target : parts.gearAnim;
   parts.gearAnim += (target - parts.gearAnim) * Math.min(1, 0.08);
-  const gearScale = Math.max(0.02, parts.gearAnim);
+  const g = parts.gearAnim;
+  if (parts.gear) {
+    const { assemblies, gearHeight, cutPlane } = parts.gear;
+    const tuck = (1 - g) * (gearHeight + 0.8);
+    for (const a of assemblies) {
+      a.visible = g > 0.04;
+      a.position.y = tuck;
+      a.rotation.x = (1 - g) * (a.userData.swing || 0);
+      a.scale.setScalar(Math.max(0.05, g));
+    }
+    // 模型自带起落架/轮子位于底部：收起时抬高裁剪面将其隐去。
+    // Three.js 的 clippingPlanes 是「世界空间」平面，必须随飞机矩阵变换到世界坐标，
+    // 否则飞到空中后平面仍留在地面高度，轮子根本不会被裁掉。
+    const cutY = (1 - g) * (gearHeight * 0.62);
+    const root = aircraft.root;
+    root.updateMatrixWorld(true);
+    const wn = new THREE.Vector3(0, 1, 0).transformDirection(root.matrixWorld);
+    const wp = new THREE.Vector3(0, cutY, 0).applyMatrix4(root.matrixWorld);
+    cutPlane.setFromNormalAndCoplanarPoint(wn, wp);
+  }
   if (wheelNodes.length) {
-    for (const w of wheelNodes) w.scale.setScalar(gearScale);
+    for (const w of wheelNodes) w.scale.setScalar(Math.max(0.02, g));
   }
 
   // 发动机尾焰：随油门推力增长而拉长、变亮，带轻微高频抖动
   const t = state.throttle || 0;
   const thrustFx = Math.max(0, (t - 0.35) / 0.65);
+  const boostFx = state.boostActive ? 1 : 0;
   const flicker = 0.92 + Math.sin(time * 37) * 0.06 + Math.sin(time * 63) * 0.03;
   const speedBoost = 1 + Math.min(0.5, (state.speed || 0) / 260);
   for (const jet of parts.jets) {
-    jet.group.visible = thrustFx > 0.02;
+    jet.group.visible = thrustFx > 0.02 || boostFx > 0;
     if (!jet.group.visible) continue;
-    const lenScale = (0.45 + thrustFx * 1.35) * speedBoost * flicker;
-    jet.outer.scale.set(0.7 + thrustFx * 0.45, 0.7 + thrustFx * 0.45, lenScale);
-    jet.core.scale.set(0.65 + thrustFx * 0.35, 0.65 + thrustFx * 0.35, lenScale * 0.9);
-    jet.outer.material.opacity = 0.14 + thrustFx * 0.42;
-    jet.core.material.opacity = 0.18 + thrustFx * 0.55;
+    const lenScale = (0.45 + thrustFx * 1.35 + boostFx * 1.4) * speedBoost * flicker;
+    jet.outer.scale.set(0.7 + thrustFx * 0.45 + boostFx * 0.35, 0.7 + thrustFx * 0.45 + boostFx * 0.35, lenScale);
+    jet.core.scale.set(0.65 + thrustFx * 0.35 + boostFx * 0.25, 0.65 + thrustFx * 0.35 + boostFx * 0.25, lenScale * 0.9);
+    jet.outer.material.color.set(boostFx ? '#6ee8ff' : '#ff9b3d');
+    jet.core.material.color.set(boostFx ? '#ffffff' : '#cdeaff');
+    jet.outer.material.opacity = Math.min(0.95, 0.14 + thrustFx * 0.42 + boostFx * 0.32);
+    jet.core.material.opacity = Math.min(0.98, 0.18 + thrustFx * 0.55 + boostFx * 0.25);
   }
 }

@@ -91,9 +91,46 @@ export function makeNoise2D(seed) {
   return { noise, fbm, ridged };
 }
 
+import { AIRPORTS } from './config.js';
+
 /* ============================================================
    地图档案
    ============================================================ */
+
+/**
+ * 为每张地图的机场补齐多跑道配置。
+ * 优先沿用 config.js 中同 id/code 机场的跑道布局并按本地图跑道尺寸缩放；
+ * 其余机场按跑道长度自动生成一条平行跑道，保证每个机场都有多条可用跑道。
+ */
+function withRunways(aps) {
+  return aps.map(ap => {
+    const ref = AIRPORTS.find(a => a.id === ap.id || a.code === ap.code);
+    let runways;
+    if (ref?.runways?.length) {
+      const sl = ap.runwayLength / (ref.runwayLength || ap.runwayLength);
+      const sw = ap.runwayWidth / (ref.runwayWidth || ap.runwayWidth);
+      runways = ref.runways.map(r => ({
+        name: r.name,
+        heading: r.heading || 0,
+        offsetX: (r.offsetX || 0) * sl,
+        offsetZ: (r.offsetZ || 0) * sl,
+        length: Math.round((r.length || ref.runwayLength) * sl),
+        width: Math.round((r.width || ref.runwayWidth) * sw)
+      }));
+    } else if (ap.runwayLength >= 2300) {
+      const gap = ap.runwayWidth * 4.6 + 60;
+      runways = [
+        { name: `${ap.code} 主跑道`, heading: 0, offsetX: 0, offsetZ: 0, length: ap.runwayLength, width: ap.runwayWidth },
+        { name: `${ap.code} 平行跑道`, heading: 0, offsetX: -gap, offsetZ: 0, length: Math.round(ap.runwayLength * 0.88), width: Math.round(ap.runwayWidth * 0.9) }
+      ];
+    } else {
+      runways = [
+        { name: `${ap.code} 主跑道`, heading: 0, offsetX: 0, offsetZ: 0, length: ap.runwayLength, width: ap.runwayWidth }
+      ];
+    }
+    return { ...ap, runways };
+  });
+}
 
 /**
  * @typedef {object} MapProfile
@@ -352,7 +389,8 @@ const ALPINE = {
   weather: { preset: 'snow', hour: 8 }
 };
 
-export const MAPS = [MAINLAND, ARCHIPELAGO, DELTA, ALPINE];
+/** 只保留两张精品地图：内容更集中、细节更精细，性能更稳 */
+export const MAPS = [MAINLAND, ARCHIPELAGO].map(m => ({ ...m, airports: withRunways(m.airports) }));
 
 export function getMap(id) {
   return MAPS.find(m => m.id === id) || MAPS[0];
@@ -373,13 +411,20 @@ export function createField(map) {
   const s = 1 / 2600;
   const half = map.size / 2;
 
-  /** 机场压平：完全压平且范围覆盖整条跑道，否则跑道会被地形埋掉 */
+  /** 机场压平：覆盖每一条跑道（含平行跑道），否则跑道会被地形埋掉 */
   function flattenAirports(h, x, z) {
     for (const ap of map.airports) {
-      const d = Math.hypot(x - ap.x, z - ap.z);
-      const flatR = (ap.runwayLength || 3000) * 0.5 + 900;
-      const flat = 1 - smoothstep(d, flatR, flatR + 2600);
-      h = h + (ap.elevation - h) * flat;
+      const ch = Math.cos(ap.heading || 0), sh = Math.sin(ap.heading || 0);
+      const rws = ap.runways || [{ offsetX: 0, offsetZ: 0, length: ap.runwayLength, width: ap.runwayWidth }];
+      for (const rw of rws) {
+        const ox = rw.offsetX || 0, oz = rw.offsetZ || 0;
+        const cx = ap.x + ox * ch + oz * sh;
+        const cz = ap.z - ox * sh + oz * ch;
+        const d = Math.hypot(x - cx, z - cz);
+        const flatR = (rw.length || ap.runwayLength || 3000) * 0.5 + 900;
+        const flat = 1 - smoothstep(d, flatR, flatR + 2600);
+        h = h + (ap.elevation - h) * flat;
+      }
     }
     return h;
   }
@@ -388,22 +433,27 @@ export function createField(map) {
     let h;
 
     if (P.kind === 'islands') {
-      // 群岛：海洋基底 + 若干岛屿的高斯隆起
+      // 群岛：海洋基底 + 若干岛屿的高斯隆起；山脊与细节只作用于岛内，避免整片海被抬成高原
       h = P.baseElev;
+      let landMask = 0;
       for (const isl of P.islands) {
         const d = Math.hypot(x - isl.x, z - isl.z);
         const t = 1 - d / isl.r;
         if (t <= 0) continue;
-        const bump = Math.pow(t, 1.7) * isl.h;
-        h += bump;
+        h += Math.pow(t, 1.7) * isl.h;
+        landMask = Math.max(landMask, smoothstep(t, 0, 0.32));
       }
-      // 岛内细节：山脊起伏
-      const ridge = n1.ridged(x * s * P.ridgeScale + 50, z * s * P.ridgeScale + 50, 5);
-      h += Math.pow(Math.max(0, ridge - 0.30), 1.4) * P.ridgeAmp;
-      const detail = n1.fbm(x * s * P.detailScale * 2600 + 300, z * s * P.detailScale * 2600 + 300, 4);
-      h += detail * P.detailAmp;
-      // 岛屿边缘的海浪浅滩
-      h = Math.max(h, P.baseElev);
+      if (landMask > 0) {
+        const ridge = n1.ridged(x * s * P.ridgeScale + 50, z * s * P.ridgeScale + 50, 5);
+        h += Math.pow(Math.max(0, ridge - 0.30), 1.4) * P.ridgeAmp * landMask;
+        const detail = n1.fbm(x * s * P.detailScale * 2600 + 300, z * s * P.detailScale * 2600 + 300, 4);
+        h += detail * P.detailAmp * landMask;
+        h = Math.max(h, P.baseElev);
+      } else {
+        // 海床轻微起伏，保持在海平面以下
+        const seabed = n1.fbm(x * 0.0006 + 300, z * 0.0006 + 300, 3);
+        h += seabed * 4;
+      }
     } else {
       // 大陆型
       const continental = n1.fbm(x * s * P.contScale + 100, z * s * P.contScale + 100, 4);

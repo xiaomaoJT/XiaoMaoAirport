@@ -177,14 +177,14 @@ export class CameraDirector {
     const cy = Math.cos(flight.yaw), sy = Math.sin(flight.yaw);
 
     // 把「机体系偏移」转换到世界坐标
+    // Three.js 绕 Y 轴旋转 yaw 的矩阵：x' = x*cos + z*sin, z' = -x*sin + z*cos
+    // 之前误用了反向旋转（-yaw），导致一转弯追尾相机就甩到机头前方、飞机丢失
     const toWorld = (local, out) => {
       const [rx, ry, rz] = local;
-      // 局部 X = 右，局部 Z = 后（机头反方向）
-      // yaw 旋转：世界 x = rx*cos - rz*sin ; 世界 z = rx*sin + rz*cos
       out.set(
-        rx * cy - rz * sy,
+        rx * cy + rz * sy,
         ry,
-        rx * sy + rz * cy
+        -rx * sy + rz * cy
       );
       return out;
     };
@@ -266,8 +266,8 @@ export class CameraDirector {
     }
 
     // 平滑过渡：切换瞬间用较短的时间常数，之后快速贴合
-    this.blend = Math.min(1, this.blend + dt * 2.2);
-    const k = 1 - Math.exp(-dt * (this.blend < 0.99 ? 4.5 : 12));
+    this.blend = Math.min(1, this.blend + dt * 3.5);
+    const k = 1 - Math.exp(-dt * (this.blend < 0.99 ? 6.5 : 12));
     this.pos.lerp(this._desiredPos, k);
     this.look.lerp(this._desiredLook, k);
 
@@ -314,7 +314,7 @@ export class CameraDirector {
     const cy = Math.cos(flight.yaw), sy = Math.sin(flight.yaw);
     const toWorld = (local, out) => {
       const [rx, ry, rz] = local;
-      out.set(rx * cy - rz * sy, ry, rx * sy + rz * cy);
+      out.set(rx * cy + rz * sy, ry, -rx * sy + rz * cy);
       return out;
     };
     if (v.offset) {
@@ -324,16 +324,6 @@ export class CameraDirector {
       const lk = [v.look[0] * span, v.look[1] * span, v.look[2] * span];
       toWorld(lk, this._tmp);
       this.look.copy(flight.pos).add(this._tmp);
-      if (flight.groundHeight) {
-        const g = flight.groundHeight(this.pos.x, this.pos.z);
-        const minY = (Number.isFinite(g) ? g : 0) + 6;
-        if (this.pos.y < minY) this.pos.y = minY;
-      }
-      if (flight.groundHeight) {
-        const g = flight.groundHeight(this.pos.x, this.pos.z);
-        const minY = (Number.isFinite(g) ? g : 0) + 6;
-        if (this.pos.y < minY) this.pos.y = minY;
-      }
       if (flight.groundHeight) {
         const g = flight.groundHeight(this.pos.x, this.pos.z);
         const minY = (Number.isFinite(g) ? g : 0) + 6;

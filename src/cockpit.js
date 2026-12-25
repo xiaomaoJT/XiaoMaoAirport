@@ -16,6 +16,7 @@ export class Cockpit {
     this.yokePointer = null;
     this.throttlePointer = null;
     this.rudPointers = new Map(); // 方向舵按住的多指集合 pointerId -> -1/1
+    this.revHold = null; // 反推长按确认状态
     this.bind();
   }
 
@@ -37,6 +38,7 @@ export class Cockpit {
       dx = apply(dx); dy = apply(dy);
       this.state.rollInput = dx;
       this.state.pitchInput = -dy; // 向上拖 = 拉杆抬头
+      this.state.manualInput = true; // 玩家真实操纵优先，自动导航须让位
       this.knob.style.transform = `translate(${dx * max}px, ${dy * max}px)`;
     };
 
@@ -60,6 +62,7 @@ export class Cockpit {
       this.yokePointer = null;
       this.state.rollInput = 0;
       this.state.pitchInput = 0;
+      this.state.manualInput = false;
       this.knob.style.transform = 'translate(0px, 0px)';
     };
     this.yoke.addEventListener('pointerup', endYoke);
@@ -127,19 +130,51 @@ export class Cockpit {
       this.cb.onBrake?.(this.state.brakes);
     });
 
-    this.revBtn.addEventListener('pointerdown', (e) => {
-      e.preventDefault();
-      e.stopPropagation(); // 按钮在油门容器内，阻止冒泡触发 onThrottle 取消反推
-      this.cb.onTouch?.();
+    // 反推是高风险操作：必须长按 0.55s 才接通，误碰一下不会触发；
+    // 已接通时短按即可关闭，避免落地滑跑中误开反推
+    const REV_HOLD_MS = 550;
+    const finishRevHold = (commit) => {
+      const h = this.revHold;
+      if (!h) return;
+      clearTimeout(h.timer);
+      this.revHold = null;
+      this.revBtn.classList.remove('holding');
+      if (!commit) {
+        if (this.state.reverse) {
+          this.state.reverse = false;
+          this.cb.onReverse?.(false);
+          this.syncReverseUI();
+        }
+        return;
+      }
       if (!this.state.onGround) {
         this.cb.onReverse?.(false, true);
         return;
       }
-      this.state.reverse = !this.state.reverse;
-      if (this.state.reverse) this.state.throttle = 0;
-      this.cb.onReverse?.(this.state.reverse);
-      this.renderThrottle();
+      const next = !this.state.reverse;
+      this.state.reverse = next;
+      if (next) this.state.throttle = 0;
+      this.cb.onReverse?.(next);
+      this.syncReverseUI();
+    };
+    this.revBtn.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation(); // 按钮在油门容器内，阻止冒泡触发 onThrottle 取消反推
+      this.cb.onTouch?.();
+      if (this.revHold) return;
+      try { this.revBtn.setPointerCapture(e.pointerId); } catch {}
+      this.revBtn.classList.add('holding');
+      const timer = setTimeout(() => finishRevHold(true), REV_HOLD_MS);
+      this.revHold = { pointerId: e.pointerId, timer, startedAt: performance.now() };
     });
+    const onRevRelease = (e) => {
+      if (!this.revHold || this.revHold.pointerId !== e.pointerId) return;
+      e.stopPropagation();
+      const elapsed = performance.now() - (this.revHold.startedAt || 0);
+      finishRevHold(elapsed >= REV_HOLD_MS);
+    };
+    this.revBtn.addEventListener('pointerup', onRevRelease);
+    this.revBtn.addEventListener('pointercancel', onRevRelease);
 
     assistBtn.addEventListener('pointerdown', (e) => {
       e.preventDefault();
@@ -180,6 +215,7 @@ export class Cockpit {
     const syncRud = () => {
       const vals = [...this.rudPointers.values()];
       this.state.yawInput = vals.length ? vals[vals.length - 1] : 0;
+      if (vals.length) this.state.manualInput = true;
       rudL?.classList.toggle('active', this.state.yawInput < 0);
       rudR?.classList.toggle('active', this.state.yawInput > 0);
       this.cb.onRudder?.(this.state.yawInput);
@@ -213,6 +249,7 @@ export class Cockpit {
     this.state.rollInput = 0;
     this.state.pitchInput = 0;
     this.state.yawInput = 0;
+    this.state.manualInput = false;
     this.knob.style.transform = 'translate(0px, 0px)';
     document.getElementById('btn-rud-l')?.classList.remove('active');
     document.getElementById('btn-rud-r')?.classList.remove('active');
@@ -224,6 +261,14 @@ export class Cockpit {
     document.getElementById('hud-mode').textContent = mode.name;
     document.getElementById('assist-val').textContent = this.state.autoAssist ? 'ON' : 'OFF';
     this.throttle.style.opacity = '1';
+  }
+
+  syncReverseUI() {
+    const rev = !!this.state.reverse;
+    this.renderThrottle();
+    const val = document.getElementById('reverse-val');
+    if (val) val.textContent = rev ? 'ON' : 'OFF';
+    this.revBtn.classList.toggle('warn', rev);
   }
 
   renderThrottle() {
@@ -289,7 +334,7 @@ export class Cockpit {
     const trimEl = document.getElementById('trim-val');
     if (trimEl) {
       const t = Math.round((s.trim || 0) * 100);
-      trimEl.textContent = `TRIM ${t > 0 ? '+' : ''}${t}`;
+      trimEl.textContent = `配平 ${t > 0 ? '+' : ''}${t}`;
     }
   }
 }

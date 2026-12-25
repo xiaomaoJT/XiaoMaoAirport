@@ -6,7 +6,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#071320" />
-  <title>XiaoMao Airport · 大飞机飞行训练系统</title>
+  <title>XiaoMao Airport · 飞行训练</title>
   <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 48 48'%3E%3Cpath d='M24 3 43 12 43 32 24 45 5 32 5 12Z' fill='%23071320' stroke='%2338d6ff' stroke-width='2.5'/%3E%3Cpath d='M10 27 24 17 38 27' fill='none' stroke='%2338d6ff' stroke-width='2.5' stroke-linecap='round'/%3E%3Cpath d='M15 32 24 25 33 32' fill='none' stroke='%23ffb54d' stroke-width='2.2' stroke-linecap='round'/%3E%3C/svg%3E" />
   <link rel="stylesheet" href="./src/style.css" />
 </head>
@@ -32,7 +32,7 @@
         </div>
       </div>
       <div class="brand-word">XIAOMAO <span>AIRPORT</span></div>
-      <div class="brand-sub">大飞机飞行训练系统 · FLIGHT TRAINING SYSTEM</div>
+      <div class="brand-sub">飞行训练 · FLIGHT TRAINING SYSTEM</div>
       <div id="loading-status" class="loading-status">正在唤醒 XiaoMao 机场…</div>
       <div class="progress-wrap">
         <div class="progress-track"><div id="loading-bar" class="progress-fill"></div></div>
@@ -84,7 +84,6 @@
         <div class="inst inst-n1"><span class="inst-label">N1 %</span><span id="inst-n1" class="inst-val">00</span></div>
         <div class="inst inst-vsi"><span class="inst-label">V/S</span><span id="inst-vs" class="inst-val">+0</span></div>
       </div>
-      <div id="stall-warn" class="stall-warn hidden">STALL · 失速</div>
       <button id="mute-btn" class="chip chip-icon" aria-label="静音">
         <svg viewBox="0 0 24 24" width="19" height="19"><path fill="currentColor" d="M3 9v6h4l5 5V4L7 9H3Zm13.5 3a4.5 4.5 0 0 0-2.5-4v8a4.5 4.5 0 0 0 2.5-4ZM14 3.2v2.1a7 7 0 0 1 0 13.4v2.1a9 9 0 0 0 0-17.6Z"/></svg>
       </button>
@@ -96,6 +95,9 @@
     <div class="hud-env">
       <button id="pause-btn" class="env-chip" aria-label="暂停">
         <span class="env-icon">⏸</span><span>暂停</span>
+      </button>
+      <button id="ground-toggle" class="env-chip ground-chip" aria-label="下飞机步行">
+        <span class="env-icon">🚶</span><span>下飞机</span>
       </button>
       <button id="view-cycle" class="env-chip" aria-label="切换视角">
         <span id="view-chip-icon">▶</span><span id="view-chip-name">追尾</span>
@@ -115,6 +117,9 @@
       <button id="adv-toggle" class="env-chip" aria-label="进阶仪表">
         <span class="env-icon">🛰</span><span>进阶</span>
       </button>
+      <button id="nav-toggle" class="env-chip" aria-label="自动导航">
+        <span class="env-icon">🧭</span><span>导航</span>
+      </button>
     </div>
 
     <div id="minimap-panel" class="minimap-panel hidden">
@@ -122,22 +127,26 @@
       <div class="minimap-caption" id="minimap-caption">XiaoMao 领空</div>
     </div>
 
-    <div id="alert-banner" class="alert-banner hidden"></div>
+    <div id="hud-notices" class="hud-notices">
+      <div id="alert-banner" class="alert-banner hidden"></div>
+      <div id="stall-warn" class="stall-warn hidden">STALL · 失速</div>
+      <div id="nav-status" class="nav-status hidden"><span id="nav-status-text">导航中</span><button id="nav-cancel" aria-label="取消导航">✕</button></div>
+    </div>
     <div id="phase-banner" class="phase-banner">STANDBY · 准备起飞</div>
 
     <div id="cockpit" class="cockpit">
       <div class="cockpit-left">
         <div id="aux-panel" class="aux-panel">
-          <div class="panel-caption">AUX CONTROL · 扩展操纵</div>
+          <div class="panel-caption">扩展操纵 · AUX</div>
           <div class="aux-grid">
-            <button id="btn-trim-up" class="aux-btn" aria-label="抬头配平">TRIM ▲</button>
-            <button id="btn-trim-dn" class="aux-btn" aria-label="低头配平">TRIM ▼</button>
-            <button id="btn-rud-l" class="aux-btn" aria-label="方向舵左">RUD ◀</button>
-            <button id="btn-rud-r" class="aux-btn" aria-label="方向舵右">RUD ▶</button>
-            <button id="btn-spoiler" class="aux-btn" aria-label="扰流板">SPOILER</button>
-            <button id="btn-light" class="aux-btn" aria-label="着陆灯">LIGHT</button>
+            <button id="btn-trim-up" class="aux-btn" aria-label="抬头配平">配平 ▲</button>
+            <button id="btn-trim-dn" class="aux-btn" aria-label="低头配平">配平 ▼</button>
+            <button id="btn-rud-l" class="aux-btn" aria-label="方向舵左">左舵 ◀</button>
+            <button id="btn-rud-r" class="aux-btn" aria-label="方向舵右">右舵 ▶</button>
+            <button id="btn-spoiler" class="aux-btn" aria-label="扰流板">扰流板</button>
+            <button id="btn-light" class="aux-btn" aria-label="着陆灯">着陆灯</button>
           </div>
-          <div id="trim-val" class="aux-status">TRIM 0</div>
+          <div id="trim-val" class="aux-status">配平 0</div>
         </div>
         <div id="adv-panel" class="adv-panel hidden">
           <div class="adv-row">
@@ -147,12 +156,12 @@
           </div>
           <div id="adv-warn" class="adv-warn"></div>
           <div class="adv-grid">
-            <button id="ap-master" class="aux-btn">AP</button>
-            <button id="ap-hdg" class="aux-btn">HDG</button>
-            <button id="ap-alt" class="aux-btn">ALT</button>
-            <button id="ap-spd" class="aux-btn">SPD</button>
+            <button id="ap-master" class="aux-btn">自驾</button>
+            <button id="ap-hdg" class="aux-btn">航向</button>
+            <button id="ap-alt" class="aux-btn">高度</button>
+            <button id="ap-spd" class="aux-btn">速度</button>
           </div>
-          <div id="ap-targets" class="aux-status">AP OFF</div>
+          <div id="ap-targets" class="aux-status">自驾 关 · 全手动</div>
           <div id="ils-panel" class="ils-panel hidden">
             <div class="ils-title">ILS · 盲降引导 <span id="ils-dist">—</span></div>
             <div class="ils-row"><span>LOC</span><div class="ils-scale"><i id="ils-loc" class="ils-needle"></i></div><span>航向道</span></div>
@@ -168,13 +177,13 @@
             </svg>
           </div>
           <div id="yoke-knob" class="yoke-knob"></div>
-          <span class="yoke-label">SIDESTICK · 拖动操纵</span>
+          <span class="yoke-label">拖动操纵</span>
         </div>
       </div>
 
       <div class="cockpit-center">
-        <div class="panel-caption">FLIGHT CONTROL · 飞行控制</div>
-        <div class="switches">
+        <div class="panel-caption">飞行控制 · CONTROL<span id="target-count" class="target-count hidden">🎯 0 个可打击目标</span></div>
+        <div id="switches" class="switches">
           <button id="btn-flaps" class="sw-btn" data-l1="1">
             <span class="sw-led"></span>
             <span class="sw-title">FLAPS 襟翼</span>
@@ -195,12 +204,28 @@
             <span class="sw-title">AUTO 辅助</span>
             <span id="assist-val" class="sw-val">OFF</span>
           </button>
+          <button id="btn-boost" class="sw-btn sw-boost" aria-label="超级加速">
+            <span class="sw-led"></span>
+            <span class="sw-title">⚡ 超级加速</span>
+            <span id="boost-val" class="sw-val">READY</span>
+          </button>
+          <button id="btn-missile" class="sw-btn sw-missile hidden" aria-label="发射导弹">
+            <span class="sw-led"></span>
+            <span class="sw-title">🚀 发射导弹</span>
+            <span id="missile-val" class="sw-val">8</span>
+          </button>
+          <button id="btn-gun" class="sw-btn sw-missile hidden" aria-label="机枪扫射">
+            <span class="sw-led"></span>
+            <span class="sw-title">🔫 机枪扫射</span>
+            <span class="sw-val">HOLD</span>
+          </button>
         </div>
       </div>
 
       <div class="cockpit-right">
+        <button id="quick-land" class="quick-land-btn" aria-label="一键就近降落">🛬 一键降落</button>
         <div id="throttle" class="throttle" aria-label="推力杆">
-          <div class="panel-caption">THRUST · 手动油门</div>
+          <div class="panel-caption">手动油门 · THRUST</div>
           <div class="throttle-body">
             <div class="throttle-track">
               <div id="throttle-fill" class="throttle-fill"></div>
@@ -208,9 +233,10 @@
             </div>
             <div class="throttle-scale"><span>100</span><span>50</span><span>IDLE</span></div>
           </div>
-          <button id="btn-rev" class="rev-btn" aria-label="发动机反推">
+          <button id="btn-rev" class="rev-btn" aria-label="发动机反推，长按开启">
+            <span class="rev-hold" aria-hidden="true"></span>
             <span class="sw-led"></span>
-            <span>REV 反推</span>
+            <span>长按反推</span>
             <span id="reverse-val" class="sw-val">OFF</span>
           </button>
         </div>
@@ -218,79 +244,147 @@
     </div>
   </div>
 
+  <div id="ground-hud" class="ground-hud hidden">
+    <div class="ground-banner">
+      <span id="ground-mode-label">🚶 地面探索</span>
+      <span id="ground-prompt" class="ground-prompt">走向车辆或停放飞机</span>
+      <button id="ground-action" class="ground-action" disabled>上车 / 登机</button>
+      <button id="ground-exit" class="ground-exit">✕ 返回飞行</button>
+    </div>
+    <div id="ground-stick" class="ground-stick" aria-label="万向操纵杆">
+      <div class="ground-stick-ring"></div>
+      <div class="ground-stick-cross"></div>
+      <div id="ground-stick-knob" class="ground-stick-knob"></div>
+      <span class="ground-stick-cap">万向操纵</span>
+    </div>
+  </div>
+
   <div id="menu" class="overlay menu">
     <div class="menu-panel">
-      <div class="menu-head">
-        <div class="menu-brand">
-          <span class="brand-mark" aria-hidden="true">
-            <svg viewBox="0 0 48 48" width="42" height="42"><path d="M24 3 43 12 43 32 24 45 5 32 5 12Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 27 24 17 38 27" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/><path d="M15 32 24 25 33 32" fill="none" stroke="#ffb54d" stroke-width="2.1" stroke-linecap="round"/><circle cx="24" cy="13" r="2" fill="#ffb54d"/></svg>
-          </span>
-          <div>
-            <div class="brand-word small">XIAOMAO <span>AIRPORT</span></div>
-            <h1>大飞机飞行训练系统</h1>
+      <div class="menu-body">
+        <aside class="menu-rail">
+          <div class="menu-head">
+            <div class="menu-brand">
+              <span class="brand-mark" aria-hidden="true">
+                <svg viewBox="0 0 48 48" width="42" height="42"><path d="M24 3 43 12 43 32 24 45 5 32 5 12Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 27 24 17 38 27" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/><path d="M15 32 24 25 33 32" fill="none" stroke="#ffb54d" stroke-width="2.1" stroke-linecap="round"/><circle cx="24" cy="13" r="2" fill="#ffb54d"/></svg>
+              </span>
+              <div>
+                <div class="brand-word small">XIAOMAO <span>AIRPORT</span></div>
+                <h1>飞行训练</h1>
+              </div>
+            </div>
+            <div class="build-tag"><i class="status-dot"></i> LOCAL BUILD · 本地测试</div>
           </div>
-        </div>
-        <div class="build-tag">LOCAL BUILD · 本地测试</div>
-      </div>
-      <div class="menu-section menu-hangar">
-        <div class="hangar-stage">
-          <canvas id="hangar-canvas" class="hangar-canvas"></canvas>
-          <div class="hangar-hint">拖动旋转 360° · 双指缩放</div>
-          <div class="hangar-specs">
-            <div><span>翼展</span><b id="spec-span">—</b></div>
-            <div><span>机长</span><b id="spec-len">—</b></div>
-            <div><span>巡航</span><b id="spec-cruise">—</b></div>
-            <div><span>起飞速度</span><b id="spec-vr">—</b></div>
+          <div id="menu-tabs" class="menu-tabs" role="tablist">
+            <button class="menu-tab active" data-tab="planes" role="tab"><span class="tab-ico">✈</span><span>飞机</span></button>
+            <button class="menu-tab" data-tab="vehicles" role="tab"><span class="tab-ico">🚗</span><span>汽车</span></button>
+            <button class="menu-tab" data-tab="missions" role="tab"><span class="tab-ico">🎯</span><span>任务</span></button>
+            <button class="menu-tab" data-tab="maps" role="tab"><span class="tab-ico">🗺</span><span>地图</span></button>
+            <button class="menu-tab" data-tab="weather" role="tab"><span class="tab-ico">🌤</span><span>天气</span></button>
+            <button class="menu-tab" data-tab="view" role="tab"><span class="tab-ico">🎥</span><span>视角</span></button>
           </div>
-        </div>
-        <div class="hangar-side">
-          <h2>选择机型 <span>AIRCRAFT FLEET</span></h2>
-          <div id="plane-list" class="card-row plane-grid"></div>
+          <div class="menu-stars-inline">
+            <div class="rail-stat"><span class="rail-stat-label">FLIGHT HOURS</span><span class="rail-stat-val">★ <b id="menu-stars">0</b></span></div>
+            <button id="badge-btn" class="badge-btn">🏅 成就 <span id="badge-count">0/10</span></button>
+          </div>
+        </aside>
+
+        <div class="menu-main">
+          <div class="hangar-stage">
+            <canvas id="hangar-canvas" class="hangar-canvas"></canvas>
+            <div id="hangar-loading" class="hangar-loading hidden">
+              <div class="hangar-spinner"></div>
+              <div id="hangar-loading-text" class="hangar-loading-text">正在装配…</div>
+            </div>
+            <div id="preview-badge" class="preview-badge">✈ 3D 机库预览</div>
+            <div class="hangar-hint">拖动旋转 360° · 双指缩放</div>
+            <div class="hangar-specs">
+              <div><span id="spec-k1">翼展</span><b id="spec-span">—</b></div>
+              <div><span id="spec-k2">机长</span><b id="spec-len">—</b></div>
+              <div><span id="spec-k3">巡航</span><b id="spec-cruise">—</b></div>
+              <div><span id="spec-k4">起飞速度</span><b id="spec-vr">—</b></div>
+            </div>
+          </div>
+
+          <div class="menu-options">
+          <div class="menu-panes">
+          <div class="menu-tab-pane active" data-tab="planes">
+            <div class="menu-section">
+              <h2>选择机型 <span>AIRCRAFT FLEET · 全部解锁</span></h2>
+              <div id="plane-list" class="card-row plane-grid"></div>
+            </div>
+          </div>
+
+          <div class="menu-tab-pane" data-tab="vehicles">
+            <div class="menu-section">
+              <h2>选择汽车 <span>GROUND VEHICLES · 直接坐在驾驶座开局</span></h2>
+              <div id="vehicle-list" class="card-row vehicle-grid"></div>
+              <p class="env-hint">选择汽车并开始后，会直接坐进驾驶座；用万向摇杆前进转向，随时可下车走向停放飞机并登机起飞。</p>
+            </div>
+          </div>
+
+          <div class="menu-tab-pane" data-tab="missions">
+            <div class="menu-section">
+              <h2>训练任务 <span>MISSION PROFILE · 全部解锁</span></h2>
+              <div id="mission-list" class="card-row"></div>
+            </div>
+            <div class="menu-section">
+              <h2>操作档位 <span>ASSIST LEVEL · 全部解锁</span></h2>
+              <div id="mode-list" class="mode-row"></div>
+            </div>
+            <div class="menu-section briefing-card">
+              <div class="briefing-head"><span class="briefing-kicker">FLIGHT BRIEFING</span><b>飞行简报</b></div>
+              <div class="briefing-grid">
+                <div><span>当前任务</span><b id="brief-mission">—</b></div>
+                <div><span>操纵档位</span><b id="brief-mode">—</b></div>
+                <div><span>基础操作</span><b>左摇杆转向 · 右油门 · 长按反推</b></div>
+                <div><span>进阶玩法</span><b>超级加速 · 导弹机枪 · 自动导航 · 地面探索</b></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="menu-tab-pane" data-tab="maps">
+            <div class="menu-section">
+              <h2>选择地图 <span>MAP · 精品开放世界</span></h2>
+              <div id="map-list" class="card-row map-grid"></div>
+            </div>
+          </div>
+
+          <div class="menu-tab-pane" data-tab="weather">
+            <div class="menu-section menu-section-env">
+              <div class="env-block">
+                <h2>天气 <span>WEATHER</span></h2>
+                <div id="weather-list" class="pill-row"></div>
+              </div>
+              <div class="env-block">
+                <h2>时刻 <span>TIME OF DAY</span></h2>
+                <div id="time-list" class="pill-row"></div>
+              </div>
+              <div class="env-block">
+                <h2>画质 <span>QUALITY</span></h2>
+                <div id="quality-list" class="pill-row"></div>
+                <p class="env-hint">卡顿时选「流畅」；地形精度在切换地图或刷新后生效</p>
+              </div>
+            </div>
+          </div>
+
+          <div class="menu-tab-pane" data-tab="view">
+            <div class="menu-section">
+              <h2>视角 <span>CAMERA VIEW</span></h2>
+              <div id="view-list" class="pill-row"></div>
+              <p class="env-hint">飞行中滑动屏幕可自由旋转视角 · 双指缩放 · 双击回正</p>
+            </div>
+          </div>
+          </div>
           <div id="livery-row" class="livery-row"></div>
-        </div>
-      </div>
-      <div class="menu-section">
-        <h2>训练任务 <span>MISSION PROFILE</span></h2>
-        <div id="mission-list" class="card-row"></div>
-      </div>
-      <div class="menu-section">
-        <h2>选择地图 <span>MAP · 开放世界</span></h2>
-        <div id="map-list" class="card-row map-grid"></div>
-      </div>
-
-      <div class="menu-section menu-section-env">
-        <div class="env-block">
-          <h2>天气 <span>WEATHER</span></h2>
-          <div id="weather-list" class="pill-row"></div>
-        </div>
-        <div class="env-block">
-          <h2>时刻 <span>TIME OF DAY</span></h2>
-          <div id="time-list" class="pill-row"></div>
-        </div>
-        <div class="env-block">
-          <h2>视角 <span>CAMERA VIEW</span></h2>
-          <div id="view-list" class="pill-row"></div>
-          <p class="env-hint">飞行中滑动屏幕可自由旋转视角 · 双指缩放 · 双击回正</p>
-        </div>
-        <div class="env-block">
-          <h2>画质 <span>QUALITY</span></h2>
-          <div id="quality-list" class="pill-row"></div>
-          <p class="env-hint">卡顿时选「流畅」；地形精度在切换地图或刷新后生效</p>
+          </div>
         </div>
       </div>
 
-      <div class="menu-section menu-section-row">
-        <div>
-          <h2>操作档位 <span>ASSIST LEVEL</span></h2>
-          <div id="mode-list" class="mode-row"></div>
-        </div>
-        <div class="stars-box">
-          <span class="stars-label">FLIGHT HOURS · 星星</span>
-          <span id="menu-stars" class="stars-num">0</span>
-          <button id="badge-btn" class="badge-btn">🏅 成就徽章 <span id="badge-count">0/10</span></button>
-        </div>
+      <div class="menu-launch">
+        <div id="launch-summary" class="launch-summary"></div>
+        <button id="start-btn" class="primary-btn">开始飞行 <span>START FLIGHT</span></button>
       </div>
-      <button id="start-btn" class="primary-btn">开始飞行 <span>START FLIGHT</span></button>
       <p class="menu-foot">XiaoMao Airport · 仅本地个人测试 · 长按齿轮进入家长设置</p>
     </div>
   </div>
@@ -365,6 +459,32 @@
       <h2>小飞机也要休息啦</h2>
       <p>已经连续飞行了一段时间，让眼睛休息一下，看看窗外的蓝天吧。</p>
       <button id="rest-ok" class="primary-btn">好的，休息一下</button>
+    </div>
+  </div>
+
+  <div id="nav-modal" class="overlay modal hidden">
+    <div class="modal-card nav-card">
+      <div class="modal-kicker">NAVIGATION · 自动导航与进近</div>
+      <h2>🧭 飞行导航</h2>
+      <div class="nav-select-row">
+        <label>目标机场
+          <select id="nav-airport"></select>
+        </label>
+        <label>目标跑道
+          <select id="nav-runway"></select>
+        </label>
+      </div>
+      <div class="nav-actions">
+        <button id="nav-cruise" class="primary-btn">∞ 无限巡航</button>
+        <button id="nav-land" class="primary-btn">🛬 跑道自动降落</button>
+        <button id="nav-quickland" class="primary-btn">🛬 一键就近降落</button>
+        <button id="nav-turn" class="secondary-btn">↩ 自动掉头</button>
+        <button id="nav-off" class="secondary-btn">✕ 关闭导航</button>
+      </div>
+      <p id="nav-hint" class="nav-hint">随时拖动摇杆即可交还手动操纵；无限巡航会持续飞往所选跑道并盘旋待命。</p>
+      <div class="modal-actions">
+        <button id="nav-close" class="secondary-btn">返回驾驶</button>
+      </div>
     </div>
   </div>
 

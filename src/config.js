@@ -350,19 +350,150 @@ export const PLANES = [
     wingspan: 25.6,
     length: 61.7,
     mass: 95000,
-    wingArea: 380,
-    cd0: 0.0190,
-    oswald: 0.76,
-    clAlpha: 4.6,
-    vRotate: 78,
-    vStall: 62,
+    wingArea: 358,
+    aspect: 1.8,
+    cd0: 0.0160,
+    oswald: 0.90,
+    clAlpha: 4.2,
+    vRotate: 92,
+    vStall: 74,
     vCruise: 420,
-    vApproach: 82,
-    maxThrust: 840000,
+    vApproach: 98,
+    maxThrust: 1250000,
+    noseYaw: 0,
+    detail: 'mid',
+    hasWheels: false
+  },
+  {
+    id: 'zuujis-f16',
+    name: 'F-16 战隼',
+    sub: '轻型多用途战斗机 · 可发射导弹',
+    tag: 'CC0 · 战斗机',
+    model: './models/F16.glb',
+    role: 'fighter',
+    missiles: 8,
+    wingspan: 9.96,
+    length: 15.03,
+    mass: 12000,
+    wingArea: 27.9,
+    cd0: 0.022,
+    oswald: 0.82,
+    clAlpha: 5.2,
+    vRotate: 65,
+    vStall: 50,
+    vCruise: 340,
+    vApproach: 68,
+    maxThrust: 220000,
+    noseYaw: 0,
+    detail: 'mid',
+    hasWheels: false
+  },
+  {
+    id: 'zuujis-f22',
+    name: 'F-22 猛禽',
+    sub: '隐身重型战斗机 · 超音速巡航',
+    tag: 'CC0 · 战斗机',
+    model: './models/F22.glb',
+    role: 'fighter',
+    missiles: 10,
+    wingspan: 13.56,
+    length: 18.92,
+    mass: 19700,
+    wingArea: 78.0,
+    cd0: 0.018,
+    oswald: 0.85,
+    clAlpha: 5.0,
+    vRotate: 62,
+    vStall: 48,
+    vCruise: 400,
+    vApproach: 66,
+    maxThrust: 312000,
+    noseYaw: 0,
+    detail: 'mid',
+    hasWheels: false
+  },
+  {
+    id: 'zuujis-f35',
+    name: 'F-35 闪电 II',
+    sub: '五代隐身联合攻击机',
+    tag: 'CC0 · 战斗机',
+    model: './models/F35.glb',
+    role: 'fighter',
+    missiles: 8,
+    wingspan: 10.70,
+    length: 15.70,
+    mass: 13300,
+    wingArea: 42.7,
+    cd0: 0.020,
+    oswald: 0.82,
+    clAlpha: 5.2,
+    vRotate: 64,
+    vStall: 50,
+    vCruise: 360,
+    vApproach: 68,
+    maxThrust: 191000,
+    noseYaw: 0,
+    detail: 'mid',
+    hasWheels: false
+  },
+  {
+    id: 'zuujis-fa18',
+    name: 'F/A-18 大黄蜂',
+    sub: '舰载双发多用途战斗机',
+    tag: 'CC0 · 战斗机',
+    model: './models/FA18.glb',
+    role: 'fighter',
+    missiles: 8,
+    wingspan: 12.31,
+    length: 17.07,
+    mass: 14500,
+    wingArea: 46.5,
+    cd0: 0.022,
+    oswald: 0.80,
+    clAlpha: 5.1,
+    vRotate: 66,
+    vStall: 52,
+    vCruise: 340,
+    vApproach: 70,
+    maxThrust: 196000,
+    noseYaw: 0,
+    detail: 'mid',
+    hasWheels: false
+  },
+  {
+    id: 'zuujis-typhoon',
+    name: '台风战斗机',
+    sub: '欧洲鸭式三角翼 · 敏捷格斗',
+    tag: 'CC0 · 战斗机',
+    model: './models/Typhoon.glb',
+    role: 'fighter',
+    missiles: 8,
+    wingspan: 10.95,
+    length: 15.96,
+    mass: 11000,
+    wingArea: 51.2,
+    cd0: 0.019,
+    oswald: 0.84,
+    clAlpha: 5.1,
+    vRotate: 64,
+    vStall: 49,
+    vCruise: 380,
+    vApproach: 66,
+    maxThrust: 240000,
     noseYaw: 0,
     detail: 'mid',
     hasWheels: false
   }
+];
+
+/** 可驾驶的地服车辆（首页「车辆」Tab 直接选择，从驾驶座开局） */
+export const VEHICLES = [
+  { id: 'follow-me', name: '机场引导车', icon: '🚑', sub: '停机坪引导 · 现成 3D 模型', color: '#ffd43b', cabin: '#1b354a', maxSpeed: 24, accel: 14, turnRate: 1.6, speedText: '86 km/h', model: './models/pickup-truck.glb', yawOffset: Math.PI },
+  { id: 'patrol', name: '地勤巡逻车', icon: '🚓', sub: '快速巡检 · 现成 3D 模型', color: '#38d6ff', cabin: '#13324b', maxSpeed: 28, accel: 16, turnRate: 1.8, speedText: '100 km/h', model: './models/police-car.glb', yawOffset: Math.PI },
+  { id: 'tug', name: '飞机牵引车', icon: '🚜', sub: '重型牵引 · 现成 3D 模型', color: '#ff8f43', cabin: '#223246', maxSpeed: 14, accel: 9, turnRate: 1.25, speedText: '50 km/h', model: './models/Scene-aircraft-tow-tug.glb', yawOffset: Math.PI },
+  { id: 'fuel', name: '航空加油车', icon: '🛢', sub: '跑道补给 · 现成 3D 模型', color: '#e8eef5', cabin: '#1d4d7a', maxSpeed: 18, accel: 10, turnRate: 1.35, speedText: '65 km/h', model: './models/Scene-aircraft-fuel-tanker-truck.glb', yawOffset: 0 },
+  { id: 'baggage', name: '行李拖车', icon: '🚚', sub: '行李转运 · 现成 3D 模型', color: '#7fb8ff', cabin: '#17324d', maxSpeed: 16, accel: 10, turnRate: 1.4, speedText: '58 km/h', model: './models/Scene-airport-baggage-cart.glb', yawOffset: Math.PI },
+  { id: 'fire', name: '机场消防车', icon: '🚒', sub: '应急出勤 · 现成 3D 模型', color: '#ff5a5a', cabin: '#232d3b', maxSpeed: 26, accel: 15, turnRate: 1.55, speedText: '94 km/h', model: './models/airport-fire-truck.glb', yawOffset: Math.PI }
 ];
 
 export const MODES = {
@@ -459,7 +590,11 @@ export const AIRPORTS = [
     heading: 0,
     runwayLength: 3200,
     runwayWidth: 60,
-    elevation: 0
+    elevation: 0,
+    runways: [
+      { name: '18L/36R', heading: 0, offsetX: 0, offsetZ: 0, length: 3200, width: 60 },
+      { name: '18R/36L', heading: 0, offsetX: -340, offsetZ: 0, length: 3000, width: 55 }
+    ]
   },
   {
     id: 'blue',
@@ -469,7 +604,11 @@ export const AIRPORTS = [
     heading: 0.35,
     runwayLength: 2800,
     runwayWidth: 55,
-    elevation: 12
+    elevation: 12,
+    runways: [
+      { name: '09/27', heading: 0, offsetX: 0, offsetZ: 0, length: 2800, width: 55 },
+      { name: '09R/27L', heading: 0, offsetX: -300, offsetZ: 0, length: 2600, width: 50 }
+    ]
   },
   {
     id: 'north',
@@ -479,7 +618,10 @@ export const AIRPORTS = [
     heading: -0.5,
     runwayLength: 2200,
     runwayWidth: 45,
-    elevation: 60
+    elevation: 60,
+    runways: [
+      { name: '14/32', heading: 0, offsetX: 0, offsetZ: 0, length: 2200, width: 45 }
+    ]
   },
   {
     id: 'coast',
@@ -489,6 +631,10 @@ export const AIRPORTS = [
     heading: 1.2,
     runwayLength: 2400,
     runwayWidth: 45,
-    elevation: 8
+    elevation: 8,
+    runways: [
+      { name: '07/25', heading: 0, offsetX: 0, offsetZ: 0, length: 2400, width: 45 },
+      { name: '07R/25L', heading: 0, offsetX: -280, offsetZ: 0, length: 2200, width: 42 }
+    ]
   }
 ];

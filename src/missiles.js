@@ -1,0 +1,336 @@
+import * as THREE from 'three';
+
+/**
+ * 导弹与命中特效（儿童向卡通写实风格：亮色尾焰 + 火球 + 烟花火星）
+ * 仅战斗机可用；统一锁定 TrafficSystem（空中航班）与 WorldLifeSystem（车辆、列车、轮船、行人、地标）。
+ */
+/** 导弹锁定与机枪命中距离上限：必须靠近目标才能击中，不能远距离乱点命中 */
+export const LOCK_RANGE = 1300;
+export const LOCK_COS = 0.90;
+export const GUN_RANGE = 1100;
+export const GUN_COS = 0.985;
+
+export class MissileSystem {
+  constructor(scene, traffic, life = null) {
+    this.scene = scene;
+    this.traffic = traffic;
+    this.life = life;
+    this.providers = [traffic, life].filter(Boolean);
+    this.root = new THREE.Group();
+    this.root.name = 'player-missiles';
+    scene.add(this.root);
+    this.missiles = [];
+    this.bursts = [];
+    this.ammo = 0;
+    this.maxAmmo = 0;
+    this.unlimited = false;
+    this.cooldown = 0;
+    this.gunCooldown = 0;
+    this.tracers = [];
+    this.tracerGeo = new THREE.CylinderGeometry(0.10, 0.10, 140, 5);
+    this.tracerGeo.rotateX(Math.PI / 2);
+    this.side = 1;
+    this.onHit = null;       // (target, pos) => void
+    this.onExpire = null;    // () => void
+    this.lastLock = null;    // 最近一次发射是否锁定目标（用于 HUD 提示）
+    this.lastGunHit = false;
+    this.lastGunHitTarget = null;
+
+    this.bodyGeo = new THREE.CylinderGeometry(0.16, 0.20, 3.2, 8);
+    this.bodyGeo.rotateX(Math.PI / 2); // 沿 -Z 指向前方
+    this.noseGeo = new THREE.ConeGeometry(0.16, 0.8, 8);
+    this.noseGeo.rotateX(-Math.PI / 2);
+    this.flameGeo = new THREE.ConeGeometry(0.28, 2.6, 8, 1, true);
+    this.flameGeo.rotateX(Math.PI / 2);
+    this.trailGeo = new THREE.SphereGeometry(0.65, 6, 5);
+    this.burstGeo = new THREE.IcosahedronGeometry(4.5, 1);
+    this.sparkGeo = new THREE.IcosahedronGeometry(0.55, 0);
+  }
+
+  reset(ammo = 0) {
+    this.clear();
+    this.maxAmmo = ammo;
+    this.unlimited = ammo > 0;   // 战斗机导弹无限，仅保留发射冷却
+    this.ammo = this.unlimited ? Infinity : 0;
+    this.cooldown = 0;
+    this.gunCooldown = 0;
+    this.side = 1;
+  }
+
+  clear() {
+    for (const m of this.missiles) {
+      this.root.remove(m.group);
+      m.group.traverse(o => { if (o.material) o.material.dispose(); });
+    }
+    this.missiles = [];
+    for (const b of this.bursts) {
+      this.root.remove(b.group);
+      b.group.traverse(o => { if (o.material) o.material.dispose(); });
+    }
+    this.bursts = [];
+    for (const t of this.tracers) { this.root.remove(t.mesh); t.mesh.material.dispose(); }
+    this.tracers = [];
+  }
+
+  /** 发射一发导弹；返回是否成功 */
+  fire(flight) {
+    if ((!this.unlimited && this.ammo <= 0) || this.cooldown > 0 || !flight) return false;
+    if (!this.unlimited) this.ammo -= 1;
+    this.cooldown = 0.38;
+    this.side *= -1;
+
+    const yaw = flight.yaw || 0;
+    const pitch = flight.pitch || 0;
+    const fwd = new THREE.Vector3(
+      -Math.sin(yaw) * Math.cos(pitch),
+      Math.sin(pitch),
+      -Math.cos(yaw) * Math.cos(pitch)
+    ).normalize();
+    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    const span = flight.config?.wingspan || 12;
+
+    const group = new THREE.Group();
+    const body = new THREE.Mesh(this.bodyGeo, new THREE.MeshStandardMaterial({ color: '#e9f3ff', metalness: 0.55, roughness: 0.35 }));
+    const nose = new THREE.Mesh(this.noseGeo, new THREE.MeshStandardMaterial({ color: '#ff5a4d', metalness: 0.3, roughness: 0.4 }));
+    nose.position.z = -1.9;
+    const flame = new THREE.Mesh(this.flameGeo, new THREE.MeshBasicMaterial({
+      color: '#ffb54d', transparent: true, opacity: 0.9,
+      blending: THREE.AdditiveBlending, depthWrite: false
+    }));
+    flame.position.z = 2.6;
+    group.add(body, nose, flame);
+
+    const pos = flight.pos.clone()
+      .addScaledVector(right, this.side * span * 0.30)
+      .addScaledVector(fwd, 2.0);
+    pos.y -= 0.6;
+    group.position.copy(pos);
+    this.root.add(group);
+
+    const m = {
+      group, flame,
+      pos,
+      vel: fwd.clone().multiplyScalar(Math.max(flight.speed || 80, 90) + 210),
+      age: 0,
+      life: 7.5,
+      trailTimer: 0,
+      trail: [],
+      target: null
+    };
+    this.missiles.push(m);
+    m.target = this._pickTarget(m, LOCK_RANGE, LOCK_COS);
+    this.lastLock = m.target;
+    m.group.lookAt(m.pos.clone().sub(m.vel)); // 模型机头朝 -Z，须让 -Z 指向速度方向
+    return true;
+  }
+
+  /** 所有可打击目标（空中 + 地面 + 海面） */
+  getTargets() {
+    const out = [];
+    for (const p of this.providers) {
+      if (p?.getTargets) out.push(...p.getTargets());
+    }
+    return out;
+  }
+
+  _destroyTarget(target) {
+    if (target?.provider?.destroy) return target.provider.destroy(target);
+    return this.traffic?.destroy(target) || this.life?.destroy(target);
+  }
+
+  /** 机枪扫射：发射 3 条曳光弹，命准前方锥内目标可将其击毁 */
+  gun(flight) {
+    if (!flight || this.gunCooldown > 0) return false;
+    this.gunCooldown = 0.16;
+    const yaw = flight.yaw || 0;
+    const pitch = flight.pitch || 0;
+    const fwd = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)).normalize();
+    const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+    const span = flight.config?.wingspan || 12;
+    for (let k = 0; k < 3; k++) {
+      const mesh = new THREE.Mesh(this.tracerGeo, new THREE.MeshBasicMaterial({
+        color: '#ffd479', transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false
+      }));
+      const start = flight.pos.clone().addScaledVector(right, (k - 1) * Math.min(2.2, span * 0.12)).addScaledVector(fwd, span * 0.5);
+      mesh.position.copy(start).addScaledVector(fwd, 70);
+      mesh.lookAt(mesh.position.clone().sub(fwd));
+      this.root.add(mesh);
+      this.tracers.push({ mesh, age: 0 });
+    }
+    // 前方 1100m / 9° 锥内命中判定：必须抵近扫射才能击落
+    let hit = null, best = Infinity;
+    for (const t of this.getTargets()) {
+      const to = t.position.clone().sub(flight.pos);
+      const d = to.length();
+      if (d > GUN_RANGE || d < 1) continue;
+      const cos = to.dot(fwd) / d;
+      if (cos < GUN_COS) continue;
+      if (d < best) { best = d; hit = t; }
+    }
+    this.lastGunHit = !!hit;
+    this.lastGunHitTarget = hit || null;
+    if (hit) {
+      this.spawnBurst(hit.position, Math.min(1.4, Math.max(0.7, (hit.radius || 8) / 22)));
+      this._destroyTarget(hit);
+      this.onHit?.(hit, hit.position.clone());
+    }
+    return true;
+  }
+
+  /** 在指定位置生成一次轻量卡通爆炸（可多个并存） */
+  spawnBurst(pos, scale = 1) {
+    const group = new THREE.Group();
+    group.position.copy(pos);
+    const s = THREE.MathUtils.clamp(scale, 0.7, 1.8);
+    const parts = [];
+    const core = new THREE.Mesh(this.burstGeo, new THREE.MeshBasicMaterial({
+      color: '#ffd05a', transparent: true, opacity: 0.95, depthWrite: false
+    }));
+    group.add(core);
+    parts.push({ mesh: core, vel: new THREE.Vector3(), from: 0.4 * s, to: 13 * s, life: 0.9 });
+    const halo = new THREE.Mesh(this.burstGeo, new THREE.MeshBasicMaterial({
+      color: '#ff6b2b', transparent: true, opacity: 0.6, depthWrite: false
+    }));
+    group.add(halo);
+    parts.push({ mesh: halo, vel: new THREE.Vector3(), from: 0.6 * s, to: 18 * s, life: 1.2 });
+    for (let i = 0; i < 14; i++) {
+      const a = Math.random() * Math.PI * 2;
+      const e = (Math.random() - 0.2) * 1.3;
+      const sp = (20 + Math.random() * 28) * s;
+      const spark = new THREE.Mesh(this.sparkGeo, new THREE.MeshBasicMaterial({
+        color: i % 3 === 0 ? '#6ee8ff' : '#ffb23d', transparent: true, opacity: 1, depthWrite: false
+      }));
+      group.add(spark);
+      parts.push({
+        mesh: spark,
+        vel: new THREE.Vector3(Math.cos(a) * Math.cos(e) * sp, Math.sin(e) * sp + 8, Math.sin(a) * Math.cos(e) * sp),
+        from: 1, to: 0.15, life: 0.9 + Math.random() * 0.7
+      });
+    }
+    this.root.add(group);
+    this.bursts.push({ group, parts, age: 0 });
+  }
+
+  _pickTarget(m, maxDist = LOCK_RANGE, minCos = LOCK_COS) {
+    const dir = m.vel.clone().normalize();
+    let best = null, bestScore = Infinity;
+    for (const t of this.getTargets()) {
+      const to = t.position.clone().sub(m.pos);
+      const dist = to.length();
+      if (dist > maxDist || dist < 1) continue;
+      const cos = to.dot(dir) / dist;
+      if (cos < minCos) continue;
+      const score = dist * (1.4 - cos);
+      if (score < bestScore) { bestScore = score; best = t; }
+    }
+    return best;
+  }
+
+  update(dt) {
+    if (this.cooldown > 0) this.cooldown = Math.max(0, this.cooldown - dt);
+    if (this.gunCooldown > 0) this.gunCooldown = Math.max(0, this.gunCooldown - dt);
+    for (let i = this.tracers.length - 1; i >= 0; i--) {
+      const t = this.tracers[i];
+      t.age += dt;
+      t.mesh.material.opacity = Math.max(0, 0.95 * (1 - t.age / 0.13));
+      if (t.age >= 0.13) {
+        this.root.remove(t.mesh); t.mesh.material.dispose();
+        this.tracers.splice(i, 1);
+      }
+    }
+
+    for (let i = this.missiles.length - 1; i >= 0; i--) {
+      const m = this.missiles[i];
+      m.age += dt;
+      // 简易制导：只追踪发射时锁定的近距离目标；飞行中最多重新截获 450m 内目标
+      if (!m.target || !m.target.alive) m.target = this._pickTarget(m, 450, 0.85);
+      const speed = m.vel.length(); // 必须先保存速度，copy(cur) 会把模长归一成 1
+      if (m.target) {
+        const desired = m.target.position.clone().sub(m.pos).normalize();
+        const cur = m.vel.clone().normalize();
+        cur.lerp(desired, Math.min(1, dt * 4.2)).normalize();
+        m.vel.copy(cur).multiplyScalar(Math.min(420, speed + 60 * dt));
+      } else {
+        m.vel.setLength(Math.min(420, speed + 45 * dt));
+      }
+      m.pos.addScaledVector(m.vel, dt);
+      m.group.position.copy(m.pos);
+      m.group.lookAt(m.pos.clone().sub(m.vel));
+      m.flame.scale.set(1, 1, 0.8 + Math.random() * 0.5);
+
+      // 尾迹烟团
+      m.trailTimer += dt;
+      if (m.trailTimer >= 0.05) {
+        m.trailTimer = 0;
+        const puff = new THREE.Mesh(this.trailGeo, new THREE.MeshBasicMaterial({
+          color: '#e8f2ff', transparent: true, opacity: 0.55, depthWrite: false
+        }));
+        puff.position.copy(m.pos).addScaledVector(m.vel.clone().normalize(), -2.2);
+        puff.scale.setScalar(0.7);
+        this.root.add(puff);
+        m.trail.push({ mesh: puff, age: 0 });
+      }
+      for (let k = m.trail.length - 1; k >= 0; k--) {
+        const p = m.trail[k];
+        p.age += dt;
+        p.mesh.scale.setScalar(0.7 + p.age * 2.4);
+        p.mesh.material.opacity = Math.max(0, 0.55 * (1 - p.age / 1.1));
+        if (p.age >= 1.1) {
+          this.root.remove(p.mesh); p.mesh.material.dispose();
+          m.trail.splice(k, 1);
+        }
+      }
+
+      // 命中判定：仅当已锁定目标且进入近炸引信范围才算命中，杜绝远距离乱点命中
+      let hit = null;
+      const fuse = m.target?.kind === 'landmark' || (m.target?.radius || 0) > 40 ? 48 : 24;
+      if (m.target && m.target.alive && m.target.position.distanceTo(m.pos) < fuse) hit = m.target;
+      if (hit) {
+        this.spawnBurst(m.pos, Math.min(1.8, Math.max(0.9, (hit.radius || 12) / 22)));
+        this._destroyTarget(hit);
+        this.onHit?.(hit, m.pos.clone());
+      }
+      const groundY = this.traffic?.getHeight?.(m.pos.x, m.pos.z) || 0;
+      const hitGround = m.pos.y < groundY + 2;
+      if (hitGround && !hit) this.spawnBurst(m.pos, 0.9);
+      if (hit || m.age >= m.life || hitGround || m.pos.y < groundY - 5) {
+        if (!hit) this.onExpire?.();
+        for (const p of m.trail) { this.root.remove(p.mesh); p.mesh.material.dispose(); }
+        this.root.remove(m.group);
+        m.group.traverse(o => { if (o.material) o.material.dispose(); });
+        this.missiles.splice(i, 1);
+      }
+    }
+
+    // 更新爆裂特效
+    for (let i = this.bursts.length - 1; i >= 0; i--) {
+      const b = this.bursts[i];
+      b.age += dt;
+      let alive = 0;
+      for (const p of b.parts) {
+        const t = b.age / p.life;
+        if (t >= 1) { p.mesh.visible = false; continue; }
+        alive++;
+        p.mesh.visible = true;
+        const e = 1 - Math.pow(1 - t, 3);
+        p.mesh.scale.setScalar(p.from + (p.to - p.from) * e);
+        p.mesh.position.addScaledVector(p.vel, dt);
+        p.vel.y -= 16 * dt;
+        p.vel.multiplyScalar(1 - dt * 0.8);
+        p.mesh.material.opacity = (p.mesh.material.color.getHex() === 0xff6b2b ? 0.6 : 1) * (1 - t * t);
+      }
+      if (!alive) {
+        this.root.remove(b.group);
+        b.group.traverse(o => { if (o.material) o.material.dispose(); });
+        this.bursts.splice(i, 1);
+      }
+    }
+  }
+
+  dispose() {
+    this.clear();
+    this.scene.remove(this.root);
+    for (const g of [this.bodyGeo, this.noseGeo, this.flameGeo, this.trailGeo, this.burstGeo, this.sparkGeo, this.tracerGeo]) g.dispose();
+  }
+}

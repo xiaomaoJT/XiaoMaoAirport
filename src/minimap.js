@@ -60,6 +60,24 @@ export class Minimap {
       }
     }
     ctx.putImageData(img, 0, 0);
+    // 公路与铁路线：让小地图一眼看出哪里通车、哪里可低空扫射车流与列车
+    const toPx = (x, z) => [(x / half * 0.5 + 0.5) * MAP_SIZE, (z / half * 0.5 + 0.5) * MAP_SIZE];
+    ctx.lineCap = 'round';
+    ctx.strokeStyle = 'rgba(226, 236, 246, 0.50)';
+    ctx.lineWidth = 1.2;
+    for (const p of w.roadPaths || []) {
+      ctx.beginPath();
+      p.points.forEach((v, i) => { const [px, py] = toPx(v.x, v.z); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+      ctx.stroke();
+    }
+    if (w.life?.railPath) {
+      ctx.strokeStyle = 'rgba(255, 186, 96, 0.75)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      w.life.railPath.points.forEach((v, i) => { const [px, py] = toPx(v.x, v.z); i ? ctx.lineTo(px, py) : ctx.moveTo(px, py); });
+      ctx.closePath();
+      ctx.stroke();
+    }
     this.base = c;
   }
 
