@@ -103,6 +103,7 @@ const explosion = new Explosion(scene);
 let missiles = null;      // 战斗机导弹系统
 let nav = null;           // 自动导航 / 掉头 / 降落
 let ground = null;        // 地面人物步行与车辆驾驶
+let clearMoveKeys = () => {}; // 切换飞行/地面时清空摇杆键盘按住状态
 let enemy = null;         // 敌军演习系统（EnemySystem）
 let enemyHudSig = '';     // 敌军 HUD 上次渲染特征，避免每帧重排 DOM
 let enemyArrowSig = '';   // 敌机方位箭头节点集合特征，避免每帧重建 DOM
@@ -2358,6 +2359,7 @@ function ensureGround() {
       }
     },
     onExit: () => {
+      clearMoveKeys();
       ground.stop();
       show('ground-hud', false);
       show('cockpit', true);
@@ -2374,6 +2376,7 @@ function ensureGround() {
       const data = obj.userData.groundInteractable || {};
       const planeId = data.planeId || null;
       if (planeId) { store.plane = planeId; save(store); }
+      clearMoveKeys();
       ground.stop();
       show('ground-hud', false);
       show('cockpit', true);
@@ -2386,6 +2389,7 @@ function ensureGround() {
 
 function toggleGroundMode() {
   if ((phase !== 'flying' && phase !== 'ground') || !flight) return;
+  clearMoveKeys();
   sfx.cue('board');
   if (ground?.active) {
     ground.stop();
@@ -2482,11 +2486,29 @@ window.addEventListener('keydown', (e) => {
     else if (k === 'v' || k === 'b') groundAction('molotov');
   }
 });
-/* 万向操纵杆：按住拖动，任意角度连续控制人物行走与车辆行驶 */
+/* 万向操纵杆：按住拖动或 WASD / 方向键，任意角度连续控制人物行走与车辆行驶 */
 {
   const stick = el('ground-stick');
   const knob = el('ground-stick-knob');
   let activeId = null;
+  const keys = new Set();
+  const MOVE_CODES = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight']);
+  const setStick = (dx, dy) => {
+    const maxR = stick.getBoundingClientRect().width * 0.34;
+    knob.style.transform = `translate(${dx * maxR}px, ${-dy * maxR}px)`;
+    ground?.setMove(dx, dy);
+  };
+  const applyKeys = () => {
+    if (activeId !== null) return;
+    if (keys.size === 0) { setStick(0, 0); return; }
+    let dx = (keys.has('KeyD') || keys.has('ArrowRight') ? 1 : 0)
+      - (keys.has('KeyA') || keys.has('ArrowLeft') ? 1 : 0);
+    let dy = (keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0)
+      - (keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0);
+    const len = Math.hypot(dx, dy);
+    if (len > 1) { dx /= len; dy /= len; }
+    setStick(dx, dy);
+  };
   const applyPointer = (e) => {
     const r = stick.getBoundingClientRect();
     const maxR = r.width * 0.34;
@@ -2494,13 +2516,11 @@ window.addEventListener('keydown', (e) => {
     let dy = -((e.clientY - (r.top + r.height / 2)) / maxR);
     const len = Math.hypot(dx, dy);
     if (len > 1) { dx /= len; dy /= len; }
-    knob.style.transform = `translate(${dx * maxR}px, ${-dy * maxR}px)`;
-    ground?.setMove(dx, dy);
+    setStick(dx, dy);
   };
   const reset = () => {
     activeId = null;
-    knob.style.transform = 'translate(0, 0)';
-    ground?.setMove(0, 0);
+    if (keys.size > 0) applyKeys(); else setStick(0, 0);
   };
   stick.addEventListener('pointerdown', (e) => {
     e.preventDefault(); e.stopPropagation();
@@ -2516,6 +2536,35 @@ window.addEventListener('keydown', (e) => {
   for (const t of ['pointerup', 'pointercancel', 'lostpointercapture']) {
     stick.addEventListener(t, (e) => { if (e.pointerId === activeId) reset(); });
   }
+  // 键盘 WASD / 方向键：飞行时驱动驾驶杆，地面时驱动万向杆；触摸拖动始终优先
+  const onMoveKey = (e, down) => {
+    if (!MOVE_CODES.has(e.code)) return;
+    const t = e.target;
+    if (t && (/^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || '') || t.isContentEditable)) return;
+    if (phase === 'flying') {
+      e.preventDefault();
+      cockpit?.setKey(e.code, down);
+    } else if (phase === 'ground' && ground?.active) {
+      e.preventDefault();
+      if (down) keys.add(e.code); else keys.delete(e.code);
+      applyKeys();
+    }
+  };
+  window.addEventListener('keydown', (e) => onMoveKey(e, true));
+  window.addEventListener('keyup', (e) => onMoveKey(e, false));
+  window.addEventListener('blur', () => {
+    keys.clear();
+    cockpit?.keys?.clear();
+    if (activeId === null) setStick(0, 0);
+    cockpit?._applyKeyboard?.();
+  });
+  clearMoveKeys = () => {
+    keys.clear();
+    activeId = null;
+    setStick(0, 0);
+    cockpit?.clearHeldInputs?.();
+  };
+  window.__groundKeyState = () => ({ keys: [...keys], move: ground?.move, knob: knob.style.transform });
 }
 function updateGroundHUD() {
   if (!ground?.active) return;
@@ -3443,3 +3492,12 @@ window.__stageCueTest = () => {
   }
   return out;
 };
+window.__moveKeysDebug = () => ({
+  phase,
+  roll: +(cockpit?.state?.rollInput ?? 0).toFixed(3),
+  pitch: +(cockpit?.state?.pitchInput ?? 0).toFixed(3),
+  manual: !!cockpit?.state?.manualInput,
+  yokeKnob: el('yoke-knob')?.style.transform,
+  ground: window.__groundKeyState?.() || null,
+  pos: ground?.active ? ground.character.position.toArray().map(v => +v.toFixed(2)) : null
+});

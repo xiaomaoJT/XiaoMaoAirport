@@ -17,7 +17,37 @@ export class Cockpit {
     this.throttlePointer = null;
     this.rudPointers = new Map(); // 方向舵按住的多指集合 pointerId -> -1/1
     this.revHold = null; // 反推长按确认状态
+    this.keys = new Set(); // 键盘 WASD / 方向键按住集合
     this.bind();
+  }
+
+  /** 键盘驱动飞行摇杆：W/↑ 拉杆抬头，S/↓ 推杆低头，A/← 左滚，D/→ 右滚 */
+  setKey(code, down) {
+    if (down) this.keys.add(code); else this.keys.delete(code);
+    this._applyKeyboard();
+  }
+
+  _applyKeyboard() {
+    // 触摸拖动优先，避免与手指抢杆
+    if (this.yokePointer !== null) return;
+    if (this.keys.size === 0) {
+      this.state.rollInput = 0;
+      this.state.pitchInput = 0;
+      this.state.manualInput = false;
+      this.knob.style.transform = 'translate(0px, 0px)';
+      return;
+    }
+    let dx = (this.keys.has('KeyD') || this.keys.has('ArrowRight') ? 1 : 0)
+      - (this.keys.has('KeyA') || this.keys.has('ArrowLeft') ? 1 : 0);
+    let dy = (this.keys.has('KeyS') || this.keys.has('ArrowDown') ? 1 : 0)
+      - (this.keys.has('KeyW') || this.keys.has('ArrowUp') ? 1 : 0);
+    const len = Math.hypot(dx, dy);
+    if (len > 1) { dx /= len; dy /= len; }
+    this.state.rollInput = dx;
+    this.state.pitchInput = -dy;
+    this.state.manualInput = dx !== 0 || dy !== 0;
+    const max = this.yoke.getBoundingClientRect().width * 0.33;
+    this.knob.style.transform = `translate(${dx * max}px, ${dy * max}px)`;
   }
 
   bind() {
@@ -60,6 +90,7 @@ export class Cockpit {
     const endYoke = (e) => {
       if (e.pointerId !== this.yokePointer) return;
       this.yokePointer = null;
+      if (this.keys.size > 0) { this._applyKeyboard(); return; }
       this.state.rollInput = 0;
       this.state.pitchInput = 0;
       this.state.manualInput = false;
@@ -243,6 +274,7 @@ export class Cockpit {
 
   /** 暂停/重置时清空所有按住的输入，避免卡键 */
   clearHeldInputs() {
+    this.keys.clear();
     this.yokePointer = null;
     this.throttlePointer = null;
     this.rudPointers.clear();
