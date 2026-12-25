@@ -283,6 +283,8 @@ export class World {
     this.buildClouds();
     this.buildFarScenery();
     this.buildEasterEggs();
+    this.flatSpots = [];
+    this._buildFlatLandingSpots();
     this.clock = 0;
     // 三阶段打击持续特效（冒烟/着火）挂在目标上，交通、自由世界生命与敌军共用
     this.damageFX = new DamageFX(scene);
@@ -2014,14 +2016,15 @@ export class World {
   }
 
   /** 检查某点周围是否足够平坦、无建筑、不是海面 */
-  _isFlatSpot(x, z, spreadLimit = 5, allowLow = false) {
+  _isFlatSpot(x, z, spreadLimit = 5, allowLow = false, minY = null) {
     const heights = [];
     for (const dx of [-110, 0, 110]) {
       for (const dz of [-110, 0, 110]) heights.push(this.groundHeight(x + dx, z + dz));
     }
     const min = Math.min(...heights), max = Math.max(...heights);
     if (max - min > spreadLimit) return false;
-    if (!allowLow && max < 1.5) return false; // 海面不可降落（跑道低海拔除外）
+    const floor = minY !== null ? minY : (allowLow ? -999 : 1.5);
+    if (max < floor) return false; // 海面不可降落（跑道低海拔除外）
     for (const b of this.buildingColliders || []) {
       const cx = Math.max(b.minX, Math.min(x, b.maxX));
       const cz = Math.max(b.minZ, Math.min(z, b.maxZ));
@@ -2030,30 +2033,127 @@ export class World {
     return { y: (min + max) / 2, spread: max - min };
   }
 
-  /** 搜索离飞机最近的平坦降落点：优先跑道，其次真正平坦的地面 */
-  findFlatLandingSpot(pos, yaw) {
-    const fwdX = -Math.sin(yaw || 0), fwdZ = -Math.cos(yaw || 0);
-    const candidates = [];
-    // 候选 1：所有机场跑道中心（最安全，给予距离优惠）
-    for (const ap of this.map.airports) {
-      const h = ap.heading || 0;
-      const c = Math.cos(h), s = Math.sin(h);
-      const rws = ap.runways?.length ? ap.runways : [{ offsetX: 0, offsetZ: 0 }];
-      for (const rw of rws) {
-        const x = ap.x + (rw.offsetX || 0) * c + (rw.offsetZ || 0) * s;
-        const z = ap.z - (rw.offsetX || 0) * s + (rw.offsetZ || 0) * c;
-        const f = this._isFlatSpot(x, z, 8, true);
-        if (f) candidates.push({ x, z, y: f.y, name: `${ap.code || ap.id} ${rw.name || '跑道'}`, isRunway: true, spread: f.spread });
+  /** 远离跑道保护区（含 180m 缓冲），供平地降落点选址 */
+  _isClearOfRunways(x, z, margin = 180) {
+    for (const dx of [-margin, 0, margin]) {
+      for (const dz of [-margin, 0, margin]) {
+        if (this.isOverRunway(x + dx, z + dz)) return false;
       }
     }
-    // 候选 2：以飞机为中心的环形平坦探测
+    return true;
+  }
+
+  /** 在地图里预先勘测并标记多处真正的「平地降落点」（非跑道） */
+  _buildFlatLandingSpots() {
+    const rand = mulberry32((this.map.seed || 1) + 7717);
+    const names = [
+      '蓝湾草坪降落点', '西岭草甸', '东岸沙洲', '晨光平原', '云影牧场地',
+      '银湖平坦地带', '亲子露营草坪', '风车谷平地', '白沙海岸', '货运广场',
+      '南丘停机草坪', '星港补给平地', '林间空地', '河谷平坦牧场', '远山平台'
+    ];
+    const anchors = [];
+    for (const ap of this.map.airports || []) {
+      for (let k = 0; k < 14; k++) {
+        const a = (k / 14) * Math.PI * 2 + rand() * 0.3;
+        const r = 620 + rand() * 2400;
+        anchors.push({ x: ap.x + Math.cos(a) * r, z: ap.z + Math.sin(a) * r });
+      }
+    }
+    for (const c of (this.map.cities || []).slice(0, 5)) {
+      for (let k = 0; k < 4; k++) {
+        const a = (k / 4) * Math.PI * 2 + rand() * 0.6;
+        const r = 320 + rand() * 700;
+        anchors.push({ x: c.x + Math.cos(a) * r, z: c.z + Math.sin(a) * r });
+      }
+    }
+    // 打乱后筛选，保证分布均匀而不是全挤在第一个机场旁
+    for (let i = anchors.length - 1; i > 0; i--) {
+      const j = Math.floor(rand() * (i + 1));
+      [anchors[i], anchors[j]] = [anchors[j], anchors[i]];
+    }
+    const spots = [];
+    for (const a of anchors) {
+      if (spots.length >= 14) break;
+      if (!this._isClearOfRunways(a.x, a.z)) continue;
+      if (spots.some(s => Math.hypot(s.x - a.x, s.z - a.z) < 850)) continue;
+      const f = this._isFlatSpot(a.x, a.z, 9, false, 2.2);
+      if (!f) continue;
+      const spot = {
+        x: a.x, z: a.z, y: f.y, spread: f.spread,
+        name: names[spots.length % names.length],
+        isRunway: false, flat: true, radius: 380, yaw: rand() * Math.PI * 2
+      };
+      spots.push(spot);
+    }
+    this.flatSpots = spots;
+    this._renderFlatSpotMarkers();
+  }
+
+  /** 在平坦降落点渲染轻量地面标识（绿色圆环 + 白色十字，方便孩子肉眼识别） */
+  _renderFlatSpotMarkers() {
+    if (!this.flatSpots.length) return;
+    const g = new THREE.Group();
+    g.name = 'flat-landing-spots';
+    const ringGeo = new THREE.RingGeometry(52, 56, 36);
+    const crossGeo = new THREE.PlaneGeometry(4, 76);
+    const ringMat = new THREE.MeshBasicMaterial({ color: '#4ef2a8', transparent: true, opacity: 0.62, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
+    const crossMat = new THREE.MeshBasicMaterial({ color: '#e8fff4', transparent: true, opacity: 0.42, side: THREE.DoubleSide, depthWrite: false, toneMapped: false });
+    for (const s of this.flatSpots) {
+      const pad = new THREE.Group();
+      pad.position.set(s.x, s.y + 0.65, s.z);
+      pad.rotation.y = s.yaw;
+      const ring = new THREE.Mesh(ringGeo, ringMat); ring.rotation.x = -Math.PI / 2; pad.add(ring);
+      const bar = new THREE.Mesh(crossGeo, crossMat); bar.rotation.x = -Math.PI / 2; pad.add(bar);
+      const bar2 = new THREE.Mesh(crossGeo, crossMat); bar2.rotation.x = -Math.PI / 2; bar2.rotation.z = Math.PI / 2; pad.add(bar2);
+      g.add(pad);
+    }
+    this.root.add(g);
+    this.flatPadGroup = g;
+    this.flatPadGeos = [ringGeo, crossGeo];
+    this.flatPadMats = [ringMat, crossMat];
+  }
+
+  /**
+   * 搜索离飞机最近的降落点：跑道 + 已勘测平地降落点 + 实时环形探测。
+   * flatCapable=false（大型客机）时只返回跑道与高要求平坦区；
+   * 支持平地的小型机型可放宽平坦度并优先就近的命名平地。
+   */
+  findFlatLandingSpot(pos, yaw, opts = {}) {
+    const fwdX = -Math.sin(yaw || 0), fwdZ = -Math.cos(yaw || 0);
+    const flatCapable = opts.flatCapable !== false;
+    const spreadLimit = flatCapable ? 9 : 4.5;
+    const candidates = [];
+    // 候选 1：所有机场跑道中心（最安全，给予距离优惠）
+    if (!opts.flatOnly) {
+      for (const ap of this.map.airports) {
+        const h = ap.heading || 0;
+        const c = Math.cos(h), s = Math.sin(h);
+        const rws = ap.runways?.length ? ap.runways : [{ offsetX: 0, offsetZ: 0 }];
+        for (const rw of rws) {
+          const x = ap.x + (rw.offsetX || 0) * c + (rw.offsetZ || 0) * s;
+          const z = ap.z - (rw.offsetX || 0) * s + (rw.offsetZ || 0) * c;
+          const f = this._isFlatSpot(x, z, 8, true);
+          if (f) candidates.push({ x, z, y: f.y, name: `${ap.code || ap.id} ${rw.name || '跑道'}`, isRunway: true, flat: false, spread: f.spread });
+        }
+      }
+    }
+    // 候选 2：预勘测的命名平地降落点（机型支持时才开放）
+    if (flatCapable) {
+      for (const s of this.flatSpots || []) {
+        candidates.push({ ...s, isRunway: false, flat: true });
+      }
+    }
+    // 候选 3：以飞机为中心的环形平坦探测（支持平地时放宽坡度与海拔）
     for (const dist of [350, 700, 1200, 1900, 2800, 4000, 5600, 7500]) {
       for (let k = 0; k < 12; k++) {
         const a = (k / 12) * Math.PI * 2;
         const x = pos.x + Math.cos(a) * dist;
         const z = pos.z + Math.sin(a) * dist;
-        const f = this._isFlatSpot(x, z, 4.5);
-        if (f) candidates.push({ x, z, y: f.y, name: '就近平坦地带', isRunway: false, spread: f.spread });
+        const f = this._isFlatSpot(x, z, spreadLimit, false, flatCapable ? 2.2 : 1.5);
+        if (f) {
+          const label = f.y > 160 ? '高地平坦草地' : f.y > 45 ? '青草平原' : '就近平坦地带';
+          candidates.push({ x, z, y: f.y, name: label, isRunway: false, flat: true, spread: f.spread });
+        }
       }
     }
     if (!candidates.length) return null;
@@ -2062,7 +2162,8 @@ export class World {
       const dx = c.x - pos.x, dz = c.z - pos.z;
       const dist = Math.hypot(dx, dz);
       const ahead = (dx * fwdX + dz * fwdZ) / Math.max(1, dist);
-      const score = dist + (ahead < 0.2 ? 950 : 0) + c.spread * 25 - (c.isRunway ? 1400 : 0);
+      const score = dist + (ahead < 0.2 ? 900 : 0) + c.spread * 22
+        - (c.isRunway ? 620 : 0) - (c.flat && c.name.includes('降落点') ? 260 : 0);
       if (score < bestScore) { bestScore = score; best = c; }
     }
     return best;

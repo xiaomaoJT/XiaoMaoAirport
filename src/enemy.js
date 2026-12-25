@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { createAircraft } from './aircraft.js';
 import { PLANES } from './config.js';
 import { stageFromHp } from './damage.js';
+import { glowTexture } from './fx.js';
+import { loadGLB } from './gltf-loader.js';
 
 /**
  * 敌军对战系统（首页「敌军」Tab 开启，默认关闭）
@@ -9,6 +11,7 @@ import { stageFromHp } from './damage.js';
  * 内容：
  *  - 敌军飞机：接近 → 导弹/机炮攻击 → 近距脱离 → 盘旋再进攻；被击毁后补班
  *  - 敌军士兵：在起始机坪旁扎营，玩家下飞机后开火；可被枪械/近战/燃烧瓶/手榴弹击毁
+ *  - 敌军导弹车 / 机枪车：真实 CC0 军卡底盘 + 程序化发射架/炮塔，发射制导导弹与曳光机炮
  *  - 燃油桶：受击三阶段，爆炸后范围伤害并可连锁引爆
  *  - 我方僚机：编队跟随玩家，自动攻击敌军飞机/地面目标；可被击落并补班
  *  - 敌方导弹：可被摇杆急转/加速甩掉，或被干扰弹诱骗
@@ -66,6 +69,9 @@ export class EnemySystem {
     scene.add(this.root);
 
     this.clock = 0;
+    this.startGraceUntil = 12; // 起飞滑跑 12 秒免伤：敌军仍会开火告警，但不会把孩子打下来
+    this._dbgHits = [];
+    this.interceptClock = 0;
     this.kills = 0;
     this.losses = 0;
     this.playerHp = level.playerHp;
@@ -84,6 +90,7 @@ export class EnemySystem {
     this.fighters = [];
     this.soldiers = [];
     this.barrels = [];
+    this.vehicles = [];
     this.wingmen = [];
     this.enemyMissiles = [];
     this.wingMissiles = [];
@@ -94,9 +101,10 @@ export class EnemySystem {
     this.ownGeos = new Set();
     this._initShared();
     this._buildGroundTroops();
+    this._buildVehicles();
     this._buildFighters();
     this._buildWingmen();
-    this.ready = this._loadModels();
+    this.ready = Promise.all([this._loadModels(), this._loadVehicleModels()]);
   }
 
   /* ================= 共享几何 / 材质 ================= */
@@ -125,7 +133,17 @@ export class EnemySystem {
       sGun: geo(new THREE.BoxGeometry(0.08, 0.08, 0.66)),
       sPack: geo(new THREE.BoxGeometry(0.42, 0.48, 0.2)),
       barrel: geo(new THREE.CylinderGeometry(0.62, 0.62, 1.55, 10)),
-      barrelBand: geo(new THREE.CylinderGeometry(0.66, 0.66, 0.14, 10))
+      barrelBand: geo(new THREE.CylinderGeometry(0.66, 0.66, 0.14, 10)),
+      // 导弹车 / 机枪车：底盘占位 + 炮塔武器挂件
+      vCab: geo(new THREE.BoxGeometry(2.5, 1.7, 2.6)),
+      vBed: geo(new THREE.BoxGeometry(2.6, 1.0, 4.6)),
+      vWheel: geo(new THREE.CylinderGeometry(0.68, 0.68, 0.4, 10).rotateZ(Math.PI / 2)),
+      vRack: geo(new THREE.BoxGeometry(2.1, 0.28, 3.6)),
+      vTube: geo(new THREE.CylinderGeometry(0.24, 0.24, 3.5, 8).rotateX(Math.PI / 2)),
+      vTubeTip: geo(new THREE.ConeGeometry(0.24, 0.55, 8).rotateX(-Math.PI / 2)),
+      vTurret: geo(new THREE.CylinderGeometry(0.85, 1.0, 0.62, 10)),
+      vGun: geo(new THREE.CylinderGeometry(0.11, 0.13, 2.8, 6).rotateX(Math.PI / 2)),
+      vDish: geo(new THREE.SphereGeometry(0.62, 10, 6, 0, Math.PI * 2, 0, Math.PI * 0.42))
     };
     this.mat = {
       beaconEnemy: mat(new THREE.MeshBasicMaterial({ color: '#ff3b30', toneMapped: false })),
@@ -148,7 +166,12 @@ export class EnemySystem {
       barrel: mat(new THREE.MeshStandardMaterial({ color: '#d43a2a', roughness: 0.5, metalness: 0.3, emissive: '#3a0c08', emissiveIntensity: 0.3 })),
       barrelBand: mat(new THREE.MeshStandardMaterial({ color: '#2a2e34', roughness: 0.5, metalness: 0.5 })),
       fallbackEnemy: mat(new THREE.MeshStandardMaterial({ color: '#e03a2f', roughness: 0.45, metalness: 0.3, emissive: '#8c140d', emissiveIntensity: 0.35 })),
-      fallbackAlly: mat(new THREE.MeshStandardMaterial({ color: '#22a9e6', roughness: 0.45, metalness: 0.3, emissive: '#0c4f7a', emissiveIntensity: 0.35 }))
+      fallbackAlly: mat(new THREE.MeshStandardMaterial({ color: '#22a9e6', roughness: 0.45, metalness: 0.3, emissive: '#0c4f7a', emissiveIntensity: 0.35 })),
+      vOlive: mat(new THREE.MeshStandardMaterial({ color: '#5b6843', roughness: 0.72, metalness: 0.18 })),
+      vDark: mat(new THREE.MeshStandardMaterial({ color: '#252b28', roughness: 0.8, metalness: 0.25 })),
+      vMetal: mat(new THREE.MeshStandardMaterial({ color: '#404a44', roughness: 0.45, metalness: 0.72 })),
+      vRed: mat(new THREE.MeshStandardMaterial({ color: '#e04832', roughness: 0.42, metalness: 0.28, emissive: '#6c140c', emissiveIntensity: 0.35 })),
+      vGlass: mat(new THREE.MeshStandardMaterial({ color: '#1d3540', roughness: 0.22, metalness: 0.5 }))
     };
   }
 
@@ -236,6 +259,157 @@ export class EnemySystem {
     }
   }
 
+  /* ================= 地面导弹车 / 机枪车 ================= */
+
+  _buildVehicles() {
+    const L = this.level, c = this.camp;
+    const missileCount = L.id === 'easy' ? 1 : 2;
+    const gunCount = L.id === 'hard' ? 3 : L.id === 'normal' ? 2 : 1;
+    const plan = [
+      ...Array.from({ length: missileCount }, () => 'missile'),
+      ...Array.from({ length: gunCount }, () => 'gun')
+    ];
+    const spots = [];
+    let guard = 0;
+    while (spots.length < plan.length && guard++ < 600) {
+      const a = Math.random() * Math.PI * 2;
+      const r = 38 + Math.random() * 62;
+      const x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r;
+      if (this.world?.isOverRunway?.(x, z)) continue;
+      if (spots.some(s => Math.hypot(s.x - x, s.z - z) < 20)) continue;
+      if (this.soldiers.some(s => Math.hypot(s.baseX - x, s.baseZ - z) < 7)) continue;
+      if (this.barrels.some(b => Math.hypot(b.pos.x - x, b.pos.z - z) < 7)) continue;
+      spots.push({ x, z, y: this.world?.groundHeight?.(x, z) ?? 0 });
+    }
+    while (spots.length < plan.length) {
+      const i = spots.length, a = i * 2.1 + 0.7;
+      spots.push({ x: c.x + Math.cos(a) * (60 + i * 14), z: c.z + Math.sin(a) * (60 + i * 14), y: this.world?.groundHeight?.(c.x, c.z) ?? 0 });
+    }
+    const serial = { missile: 0, gun: 0 };
+    for (let i = 0; i < plan.length; i++) {
+      const kind = plan[i], s = spots[i];
+      serial[kind] += 1;
+      const holder = this._makeVehicle(kind);
+      holder.position.set(s.x, s.y, s.z);
+      holder.rotation.y = Math.random() * Math.PI * 2;
+      this.root.add(holder);
+      const e = {
+        type: 'vehicle', vehicleKind: kind,
+        id: `enemy-v-${kind[0]}-${serial[kind]}`,
+        name: kind === 'missile' ? `防空导弹车 ${serial[kind]}` : `防空机枪车 ${serial[kind]}`,
+        holder, pos: holder.position, yaw: holder.rotation.y,
+        hp: 3, maxHp: 3, stage: 0, alive: true, respawnAt: 0, radius: 6.4,
+        turret: holder.userData.turret, turretYaw: 0,
+        muzzle: holder.userData.muzzle,
+        missileCd: 3.5 + Math.random() * 4.5,
+        gunCd: 1.4 + Math.random() * 2.4,
+        ref: null
+      };
+      e.ref = this._makeRef(e, 'enemy-vehicle', e.radius);
+      this.vehicles.push(e);
+    }
+  }
+
+  /** 程序化军卡占位 + 炮塔/发射架（GLB 到达后只替换底盘，武器挂件保留） */
+  _makeVehicle(kind) {
+    const g = new THREE.Group(), G = this.geo, M = this.mat;
+    const body = new THREE.Group();
+    body.name = `chassis-${kind}`;
+    const cab = new THREE.Mesh(G.vCab, M.vOlive); cab.position.set(0, 1.55, -2.1); body.add(cab);
+    const win = new THREE.Mesh(G.vCab, M.vGlass); win.scale.set(0.94, 0.38, 0.5); win.position.set(0, 2.0, -2.85); body.add(win);
+    const bed = new THREE.Mesh(G.vBed, M.vOlive); bed.position.set(0, 1.35, 1.25); body.add(bed);
+    for (const z of [-2.4, 0.6, 2.5]) {
+      for (const x of [-1.42, 1.42]) {
+        const w = new THREE.Mesh(G.vWheel, M.vDark); w.position.set(x, 0.68, z); body.add(w);
+      }
+    }
+    g.add(body);
+
+    const turret = new THREE.Group();
+    // 抬到真实军卡货箱/车顶之上，避免 GLB 替换底盘后炮塔被车厢遮住
+    turret.position.set(0, kind === 'missile' ? 5.25 : 4.85, kind === 'missile' ? 1.3 : 0.2);
+    const mast = new THREE.Mesh(G.vTurret, M.vMetal);
+    mast.scale.set(0.55, 0.9, 0.55);
+    mast.position.set(0, -0.42, 0);
+    turret.add(mast);
+    if (kind === 'missile') {
+      const rack = new THREE.Group();
+      rack.rotation.x = 0.52; // 发射架向车头上方仰起
+      rack.add(new THREE.Mesh(G.vRack, M.vMetal));
+      for (const x of [-0.6, 0.6]) {
+        for (const y of [0.32, 0.72]) {
+          const tube = new THREE.Mesh(G.vTube, M.vMetal); tube.position.set(x, y, -0.2); rack.add(tube);
+          const tip = new THREE.Mesh(G.vTubeTip, M.vRed); tip.position.set(x, y, -2.15); rack.add(tip);
+        }
+      }
+      turret.add(rack);
+      const dish = new THREE.Mesh(G.vDish, M.vMetal);
+      dish.position.set(0.7, 0.9, 0.9); dish.rotation.x = 0.6; turret.add(dish);
+    } else {
+      turret.add(new THREE.Mesh(G.vTurret, M.vMetal));
+      for (const x of [-0.2, 0.2]) {
+        const barrel = new THREE.Mesh(G.vGun, M.vDark); barrel.position.set(x, 0.18, -1.5); turret.add(barrel);
+      }
+      const ammo = new THREE.Mesh(G.vBed, M.vOlive);
+      ammo.scale.set(0.32, 0.32, 0.32); ammo.position.set(0.78, 0.12, 0.25); turret.add(ammo);
+    }
+    const beacon = new THREE.Mesh(G.beaconGround, M.beaconGround);
+    beacon.position.set(0, 1.9, 0);
+    turret.add(beacon);
+    g.add(turret);
+    g.userData = { body, turret, muzzle: new THREE.Vector3(0, 5.5, 1.2) };
+    return g;
+  }
+
+  async _loadVehicleModels() {
+    const specs = [
+      { key: 'missile', url: './models/missile-truck.glb', length: 9.2 },
+      { key: 'gun', url: './models/machinegun-truck.glb', length: 8.8 }
+    ];
+    for (const sp of specs) {
+      try {
+        const raw = await loadGLB(sp.url);
+        if (this.disposed) return;
+        // 归一化一次：最长轴转到 Z、底部贴地、中心对齐、车头朝 -Z
+        const wrap = new THREE.Group();
+        wrap.add(raw);
+        wrap.updateMatrixWorld(true);
+        let box = new THREE.Box3().setFromObject(wrap);
+        let size = box.getSize(new THREE.Vector3());
+        if (!sp.height) {
+          if (size.y >= size.x && size.y >= size.z) { raw.rotation.x = -Math.PI / 2; wrap.updateMatrixWorld(true); box = new THREE.Box3().setFromObject(wrap); size = box.getSize(new THREE.Vector3()); }
+          if (size.x > size.z) { raw.rotation.y += Math.PI / 2; wrap.updateMatrixWorld(true); box = new THREE.Box3().setFromObject(wrap); size = box.getSize(new THREE.Vector3()); }
+        }
+        raw.rotation.y += Math.PI;
+        wrap.updateMatrixWorld(true);
+        box = new THREE.Box3().setFromObject(wrap);
+        const scale = sp.length / Math.max(box.getSize(new THREE.Vector3()).z, 0.001);
+        wrap.scale.setScalar(scale);
+        wrap.updateMatrixWorld(true);
+        box = new THREE.Box3().setFromObject(wrap);
+        const c = box.getCenter(new THREE.Vector3());
+        wrap.position.set(-c.x, -box.min.y, -c.z);
+        // 复制材质并登记，避免销毁时误伤 GLB 缓存
+        wrap.traverse(o => {
+          if (!o.isMesh) return;
+          o.castShadow = false; o.receiveShadow = false;
+          if (o.material) {
+            const clone = (m) => { const n = m.clone(); this.ownMats.add(n); return n; };
+            o.material = Array.isArray(o.material) ? o.material.map(clone) : clone(o.material);
+          }
+        });
+        for (const v of this.vehicles) {
+          if (v.vehicleKind !== sp.key) continue;
+          const old = v.holder.userData.body;
+          v.holder.remove(old);
+          const inst = wrap.clone(true);
+          v.holder.userData.body = inst;
+          v.holder.add(inst);
+        }
+      } catch (_) { /* 离线降级保留程序化军卡 */ }
+    }
+  }
+
   _makeRef(e, kind, radius) {
     return {
       id: e.id, name: e.name, kind, radius,
@@ -302,7 +476,7 @@ export class EnemySystem {
         yaw: sp.yaw, pitch: 0, roll: 0, speed: this.enemySpeed + i * 6,
         hp: 3, maxHp: 3, stage: 0, alive: true, respawnAt: 0, spawnDelay: i * 0.9,
         missileCd: 2.6 + i * 1.9 + Math.random() * 1.5, gunCd: 2.4 + i * 0.8 + Math.random(),
-        breakTimer: 0, ref: null
+        breakTimer: 0, intercept: i === 0, passTimer: 11, ref: null
       };
       f.ref = this._makeRef(f, 'enemy-plane', 19);
       this.fighters.push(f);
@@ -312,17 +486,23 @@ export class EnemySystem {
   _fighterSpawnPos(i) {
     const p = this.hooks.getPlayer?.();
     const base = p?.flying ? p.pos : this.camp;
-    const n = Math.max(1, this.level.planes);
-    const a = (i / n) * Math.PI * 2 + 0.55 + Math.random() * 0.5;
-    const dist = 2300 + Math.random() * 900;
-    const x = base.x + Math.cos(a) * dist;
-    const z = base.z + Math.sin(a) * dist;
+    const yaw = p?.flying ? (p.yaw || 0) : 0;
+    const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
+    const rx = Math.cos(yaw), rz = -Math.sin(yaw);
+    // 交替从「正前方迎头」和「侧前方切入」进场，保证开局就有可锁定的正面目标
+    const front = i % 2 === 0;
+    const spread = front
+      ? (Math.random() - 0.5) * 0.85
+      : (i % 4 === 1 ? 1 : -1) * (0.9 + Math.random() * 0.5);
+    const dist = front ? (900 + Math.random() * 420) : (1350 + Math.random() * 650);
+    const x = base.x + (fx * Math.cos(spread) + rx * Math.sin(spread)) * dist;
+    const z = base.z + (fz * Math.cos(spread) + rz * Math.sin(spread)) * dist;
     const gy = this.world?.groundHeight?.(x, z) ?? 0;
     const baseAlt = p?.flying
-      ? clamp(p.pos.y + (Math.random() - 0.35) * 340, 420, 2600)
+      ? clamp(p.pos.y + (Math.random() - 0.25) * 170, 420, 2400)
       : 520 + Math.random() * 240;
-    const yaw = Math.atan2(-(base.x - x), -(base.z - z));
-    return { pos: new THREE.Vector3(x, Math.max(gy + 360, baseAlt), z), yaw };
+    const faceYaw = Math.atan2(-(base.x - x), -(base.z - z));
+    return { pos: new THREE.Vector3(x, Math.max(gy + 360, baseAlt), z), yaw: faceYaw };
   }
 
   _respawnFighter(f) {
@@ -334,6 +514,8 @@ export class EnemySystem {
     f.missileCd = 2.8 + Math.random() * 2;
     f.gunCd = 2.2 + Math.random() * 1.5;
     f.breakTimer = 0;
+    f.intercept = this.fighters.indexOf(f) % 2 === 0;
+    f.passTimer = 11;
     f.spawnDelay = 1.2;
     f.holder.visible = false;
   }
@@ -346,6 +528,9 @@ export class EnemySystem {
     const p = this.hooks.getPlayer?.();
     const base = p?.flying ? p.pos : this.camp;
     const baseAlt = p?.flying ? p.pos.y : (this.camp.y || 0) + 180;
+    const pyaw = p?.flying ? (p.yaw || 0) : 0;
+    const fx = -Math.sin(pyaw), fz = -Math.cos(pyaw);
+    const rx = Math.cos(pyaw), rz = -Math.sin(pyaw);
     for (let i = 0; i < L.wingmen; i++) {
       const side = i === 0 ? 1 : -1;
       const holder = new THREE.Group();
@@ -353,13 +538,21 @@ export class EnemySystem {
       const model = makeFallbackJet('#1fb4ea', 1.0);
       model.traverse(o => { if (o.isMesh && o.material) { o.material = this.mat.fallbackAlly; } });
       holder.add(model);
-      holder.position.set(base.x + side * 56, baseAlt + 8, base.z + 52);
+      // 编队在玩家机头前侧方（而非机尾远处），追尾与驾驶舱视角都能看见
+      holder.position.set(base.x + rx * side * 26 + fx * 22, baseAlt + 5, base.z + rz * side * 26 + fz * 22);
       const beacon = new THREE.Mesh(this.geo.beaconAlly, this.mat.beaconAlly);
       beacon.position.y = 3.4; holder.add(beacon);
+      // 蓝翼识别辉光，追尾视角下也能一眼看到护航僚机
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTexture(), color: '#38d6ff', transparent: true, opacity: 0.65,
+        blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+      }));
+      halo.position.y = 3.4; halo.scale.setScalar(14);
+      holder.add(halo);
       this.root.add(holder);
       const w = {
         type: 'wingman', id: `wingman-${i}`, name: `僚机 ${names[i % names.length]} ${i + 1}`,
-        side, holder, model, pos: holder.position,
+        side, holder, model, halo, pos: holder.position,
         yaw: p?.flying ? p.yaw : 0, pitch: 0, roll: 0,
         hp: L.wingmanHp, maxHp: L.wingmanHp, stage: 0, alive: true, respawnAt: 0,
         cooldown: 1.3 + i * 1.5, orbitAngle: i * Math.PI + 0.4, ref: null
@@ -374,7 +567,7 @@ export class EnemySystem {
     if (p?.flying) {
       const rx = Math.cos(p.yaw), rz = -Math.sin(p.yaw);
       const fx = -Math.sin(p.yaw), fz = -Math.cos(p.yaw);
-      w.pos.set(p.pos.x + rx * w.side * 80 - fx * 120, p.pos.y + 10, p.pos.z + rz * w.side * 80 - fz * 120);
+      w.pos.set(p.pos.x + rx * w.side * 30 + fx * 34, p.pos.y + 7, p.pos.z + rz * w.side * 30 + fz * 34);
       w.yaw = p.yaw;
     } else {
       const c = this._orbitCenter();
@@ -447,6 +640,7 @@ export class EnemySystem {
     for (const f of this.fighters) if (f.alive && f.spawnDelay <= 0) out.push(f.ref);
     for (const s of this.soldiers) if (s.alive) out.push(s.ref);
     for (const b of this.barrels) if (b.alive) out.push(b.ref);
+    for (const v of this.vehicles) if (v.alive) out.push(v.ref);
     return out;
   }
 
@@ -454,12 +648,13 @@ export class EnemySystem {
     const out = [];
     for (const s of this.soldiers) if (s.alive) out.push(s.ref);
     for (const b of this.barrels) if (b.alive) out.push(b.ref);
+    for (const v of this.vehicles) if (v.alive) out.push(v.ref);
     return out;
   }
 
-  /** 碰撞检测：撞到任何存活敌军（飞机/士兵/油桶）都返回目标引用 */
+  /** 碰撞检测：撞到任何存活敌军（飞机/士兵/油桶/车辆）都返回目标引用 */
   checkHit(worldPos, radius = 0) {
-    for (const e of [...this.fighters, ...this.soldiers, ...this.barrels]) {
+    for (const e of [...this.fighters, ...this.soldiers, ...this.barrels, ...this.vehicles]) {
       if (!e.alive) continue;
       const d = e.pos.distanceTo(worldPos);
       if (d < e.radius + radius) return e.ref;
@@ -481,6 +676,7 @@ export class EnemySystem {
     e.ref.stage = e.stage;
     const fxOpts = e.type === 'fighter'
       ? { y: 1.2, scale: 1.5 }
+      : e.type === 'vehicle' ? { y: 3.2, scale: 1.7 }
       : e.type === 'soldier' ? { y: 1.4, scale: 0.55 } : { y: 1.0, scale: 0.8 };
     this.fx?.setStage(e.ref, e.holder, e.stage, fxOpts);
     return { destroyed: false, stage: e.stage, hp: e.hp, maxHp: e.maxHp };
@@ -490,7 +686,8 @@ export class EnemySystem {
     const id = target?.id ?? target;
     return this.fighters.find(x => x.ref === target || x.id === id)
       || this.soldiers.find(x => x.ref === target || x.id === id)
-      || this.barrels.find(x => x.ref === target || x.id === id) || null;
+      || this.barrels.find(x => x.ref === target || x.id === id)
+      || this.vehicles.find(x => x.ref === target || x.id === id) || null;
   }
 
   _destroyEntity(e, source = 'player') {
@@ -499,7 +696,7 @@ export class EnemySystem {
     e.alive = false;
     e.ref.alive = false;
     e.holder.visible = false;
-    const scale = e.type === 'fighter' ? 1.9 : e.type === 'barrel' ? 1.55 : 0.95;
+    const scale = e.type === 'fighter' ? 1.9 : e.type === 'vehicle' ? 2.0 : e.type === 'barrel' ? 1.55 : 0.95;
     this.burstFn?.(e.pos.clone(), scale);
     this.kills += 1;
     this.hooks.onExplosion?.(e.pos.clone(), scale, e.type);
@@ -507,10 +704,12 @@ export class EnemySystem {
     if (e.type === 'fighter') {
       e.respawnAt = this.clock + this.level.planeRespawn;
       e.spawnDelay = 0;
+    } else if (e.type === 'vehicle') {
+      e.respawnAt = this.clock + 20;
     } else if (e.type === 'soldier') {
-      e.respawnAt = this.clock + 34;
+      e.respawnAt = this.clock + 14;
     } else {
-      e.respawnAt = this.clock + 45;
+      e.respawnAt = this.clock + 18;
     }
     // 油桶殉爆：范围伤害并连锁引爆附近油桶/敌军
     if (e.type === 'barrel' && source !== 'selfchain') {
@@ -527,13 +726,14 @@ export class EnemySystem {
     e.ref.stage = 0;
     e.holder.visible = true;
     if (e.type === 'soldier') { e.fireCd = 1.5 + Math.random() * 2; }
+    if (e.type === 'vehicle') { e.missileCd = 3 + Math.random() * 4; e.gunCd = 1.5 + Math.random() * 2; }
   }
 
   /* ================= 地面范围伤害 / 近战 / 射击 ================= */
 
   _aoe(center, radius, damage, source = 'explosion') {
     const hits = [];
-    const list = [...this.soldiers, ...this.barrels, ...this.fighters];
+    const list = [...this.soldiers, ...this.barrels, ...this.vehicles, ...this.fighters];
     for (const e of list) {
       if (!e.alive || e.type === 'fighter') continue; // 空中敌机不受地面爆炸影响
       const d = e.pos.distanceTo(center);
@@ -548,7 +748,7 @@ export class EnemySystem {
   /** 手榴弹 / 燃烧瓶爆炸：中心高伤、边缘低伤 */
   explodeAt(pos, radius = 9.5, damage = 2, source = 'grenade') {
     const hits = [];
-    for (const e of [...this.soldiers, ...this.barrels]) {
+    for (const e of [...this.soldiers, ...this.barrels, ...this.vehicles]) {
       if (!e.alive) continue;
       const d = e.pos.distanceTo(pos);
       if (d <= radius + e.radius) {
@@ -563,7 +763,7 @@ export class EnemySystem {
   /** 持续燃烧区域每跳伤害 */
   burnTick(pos, radius, damage = 1, source = 'molotov') {
     const hits = [];
-    for (const e of [...this.soldiers, ...this.barrels]) {
+    for (const e of [...this.soldiers, ...this.barrels, ...this.vehicles]) {
       if (!e.alive) continue;
       if (e.pos.distanceTo(pos) <= radius + e.radius * 0.5) {
         const res = this.applyHit(e.ref, damage, pos, source);
@@ -577,7 +777,7 @@ export class EnemySystem {
   meleeHit(origin, yaw, range = 3.8) {
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     let best = null, bestD = Infinity;
-    for (const e of [...this.soldiers, ...this.barrels]) {
+    for (const e of [...this.soldiers, ...this.barrels, ...this.vehicles]) {
       if (!e.alive) continue;
       const dx = e.pos.x - origin.x, dz = e.pos.z - origin.z;
       const d = Math.hypot(dx, dz);
@@ -595,7 +795,7 @@ export class EnemySystem {
   gunShot(origin, yaw, range = 62, coneCos = 0.976) {
     const fx = -Math.sin(yaw), fz = -Math.cos(yaw);
     let best = null, bestD = Infinity;
-    for (const e of [...this.soldiers, ...this.barrels]) {
+    for (const e of [...this.soldiers, ...this.barrels, ...this.vehicles]) {
       if (!e.alive) continue;
       const dx = e.pos.x - origin.x, dz = e.pos.z - origin.z;
       const d = Math.hypot(dx, dz);
@@ -633,7 +833,7 @@ export class EnemySystem {
     if (m.trail.length > 16) { const old = m.trail.shift(); this.root.remove(old); }
   }
 
-  _launchEnemyMissile(f, player) {
+  _launchEnemyMissile(f, player, preTakeoff = false) {
     const L = this.level;
     let targetType = 'player';
     let target = null;
@@ -657,11 +857,16 @@ export class EnemySystem {
       vel: dir.clone().multiplyScalar(Math.min(L.enemyMissileSpeed, Math.max(95, tSpeed + 65))),
       age: 0, life: L.enemyMissileLife, targetType, target,
       turn: L.enemyMissileTurn * (0.85 + Math.random() * 0.3),
-      willHit: Math.random() < L.enemyHitChance,
+      willHit: Math.random() < L.enemyHitChance * (preTakeoff ? 0.15 : 1),
       source: f.name, sourcePos: f.pos.clone(), decoy: null, decoyUntil: 0,
       trail: [], trailTimer: 0, fuse: targetType === 'wingman' ? 22 : 18
     };
     if (!m.willHit) m.turn *= 0.55; else m.turn *= 1.12;
+    // 干扰弹保护期内新发射的导弹也会被诱骗，点击后立刻生效
+    if (targetType === 'player' && this.clock < (this.flareShieldUntil ?? -1)) {
+      m.decoy = player.pos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 90, -24, (Math.random() - 0.5) * 90));
+      m.decoyUntil = m.age + 2.4;
+    }
     group.position.copy(m.pos);
     group.lookAt(m.pos.clone().sub(m.vel));
     this.root.add(group);
@@ -826,9 +1031,14 @@ export class EnemySystem {
     this.hooks.onWingmanHit?.(w, w.hp, w.maxHp);
   }
 
-  /** 玩家本机受损（敌机导弹/机炮命中） */
+  /** 玩家本机受损（敌机导弹/机炮/地面战车命中） */
   _damagePlayerPlane(dmg, source, pos) {
     if (this.playerDown) return;
+    if (this.clock < this.startGraceUntil) {
+      this._dbgHits.push({ t: +this.clock.toFixed(1), source, grace: true });
+      return;
+    }
+    this._dbgHits.push({ t: +this.clock.toFixed(1), source, grace: false });
     this.playerHp = Math.max(0, this.playerHp - dmg);
     this.hooks.onPlayerHit?.({
       kind: 'plane', damage: dmg, source, pos,
@@ -854,41 +1064,58 @@ export class EnemySystem {
   useFlares(player) {
     if (this.flareCooldown > 0) return { ok: false, reason: 'cooldown' };
     this.flareCooldown = 1.0;
+    this.flareShieldUntil = this.clock + 2.2; // 保护期内新发射的导弹也会被诱骗
     this.hooks.onFlareFired?.();
     const yaw = player.yaw || 0, pitch = player.pitch || 0;
     const fwd = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
     const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
     const v0 = player.speed || 80;
     let decoy = null;
-    for (let k = 0; k < 9; k++) {
-      const off = (k - 4) * 3.2;
+    const glowTex = glowTexture();
+    for (let k = 0; k < 14; k++) {
+      const off = (k - 6.5) * 3.4;
       const p = player.pos.clone()
         .addScaledVector(right, off)
-        .addScaledVector(fwd, -5 - Math.abs(off) * 0.25);
-      p.y -= 2.2;
+        .addScaledVector(fwd, -6 - Math.abs(off) * 0.22);
+      p.y -= 2.0;
       const g = new THREE.Group();
       const core = new THREE.Mesh(this.geo.flareCore, this.mat.flareCore);
       const halo = new THREE.Mesh(this.geo.flareHalo, this.mat.flareHalo);
-      g.add(core, halo);
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTex, color: '#fff3b0', transparent: true, opacity: 0.95,
+        blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+      }));
+      glow.scale.setScalar(14);
+      g.add(core, halo, glow);
       g.position.copy(p);
       this.root.add(g);
-      const vel = fwd.clone().multiplyScalar(v0 * 0.35 + 12)
-        .addScaledVector(right, (k - 4) * 11)
-        .add(new THREE.Vector3(0, -10 - Math.random() * 6, 0));
-      const f = { group: g, halo, pos: p, vel, age: 0, life: 2.4 + Math.random() * 0.5, puffTimer: 0 };
+      const vel = fwd.clone().multiplyScalar(v0 * 0.35 + 10)
+        .addScaledVector(right, (k - 6.5) * 10)
+        .add(new THREE.Vector3(0, -9 - Math.random() * 6, 0));
+      const f = { group: g, halo, glow, pos: p, vel, age: 0, life: 3.0 + Math.random() * 0.6, puffTimer: 0 };
       this.flares.push(f);
-      if (k === 4) decoy = p.clone();
+      if (k === 7) decoy = p.clone();
     }
-    // 诱骗附近锁定玩家的导弹
+    // 醒目金色爆闪：确保玩家一眼看到干扰弹已生效
+    const flash = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTex, color: '#ffdf8a', transparent: true, opacity: 0.95,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+    }));
+    flash.position.copy(player.pos).addScaledVector(fwd, -9);
+    flash.scale.setScalar(26);
+    this.root.add(flash);
+    this.flareFlash = { sprite: flash, age: 0, life: 0.55 };
+    // 诱骗附近锁定玩家的导弹（成功率更高、范围更宽，点击即有明确反馈）
     let decoyed = 0, failed = 0, total = 0;
+    const success = Math.min(1, this.level.flareSuccess + 0.18);
     for (const m of this.enemyMissiles) {
       if (m.targetType !== 'player' || m.decoy) continue;
-      if (m.pos.distanceTo(player.pos) > 680) continue;
+      if (m.pos.distanceTo(player.pos) > 950) continue;
       total += 1;
-      if (Math.random() < this.level.flareSuccess) {
-        m.decoy = decoy.clone().add(new THREE.Vector3((Math.random() - 0.5) * 26, (Math.random() - 0.5) * 16, (Math.random() - 0.5) * 26));
-        m.decoyUntil = m.age + 1.3 + Math.random() * 0.7;
-        m.turn = Math.max(m.turn, 1.1);
+      if (Math.random() < success) {
+        m.decoy = decoy.clone().add(new THREE.Vector3((Math.random() - 0.5) * 22, (Math.random() - 0.5) * 14, (Math.random() - 0.5) * 22));
+        m.decoyUntil = m.age + 2.2 + Math.random() * 0.8;
+        m.turn = Math.max(m.turn, 1.5);
         decoyed += 1;
       } else {
         failed += 1;
@@ -910,6 +1137,10 @@ export class EnemySystem {
       const pulse = 1 + 0.35 * Math.sin(f.age * 30 + i);
       f.group.scale.setScalar(Math.max(0.05, (1 - k * 0.6) * pulse));
       f.halo.scale.setScalar(1.5 + Math.sin(f.age * 22 + i) * 0.4);
+      if (f.glow) {
+        f.glow.material.opacity = Math.max(0, 0.95 * (1 - k));
+        f.glow.scale.setScalar(13 + Math.sin(f.age * 26 + i) * 3);
+      }
       f.puffTimer += dt;
       if (f.puffTimer >= 0.07) {
         f.puffTimer = 0;
@@ -922,7 +1153,20 @@ export class EnemySystem {
       }
       if (f.age >= f.life) {
         this.root.remove(f.group);
+        f.glow?.material.dispose();
         this.flares.splice(i, 1);
+      }
+    }
+    if (this.flareFlash) {
+      const ff = this.flareFlash;
+      ff.age += dt;
+      const k = ff.age / ff.life;
+      ff.sprite.material.opacity = Math.max(0, 0.95 * (1 - k));
+      ff.sprite.scale.setScalar(26 + k * 46);
+      if (ff.age >= ff.life) {
+        this.root.remove(ff.sprite);
+        ff.sprite.material.dispose();
+        this.flareFlash = null;
       }
     }
     if (this.flarePuffs) {
@@ -969,7 +1213,33 @@ export class EnemySystem {
     if (alive) {
       const to = _v2.copy(player.pos).sub(f.pos);
       const dist = to.length();
-      if (f.breakTimer > 0) {
+      // 追赶时适度加速（橡皮筋），避免玩家高速巡航后敌机永远被甩在身后
+      const catchUp = clamp((dist - 650) * 0.14, 0, 120);
+      wantSpeed = Math.min(
+        Math.max(this.enemySpeed + 105, (player.speed || 0) + 75),
+        this.enemySpeed + idx * 5 + catchUp
+      );
+      if (f.intercept) {
+        // 正面迎击：飞到玩家前方 620m 的航路点，持续出现在机头视锥内便于锁定
+        f.passTimer = (f.passTimer ?? 0) - dt;
+        const pyaw = player.yaw || 0;
+        const pfx = -Math.sin(pyaw), pfz = -Math.cos(pyaw);
+        const prx = Math.cos(pyaw), prz = -Math.sin(pyaw);
+        const side = (idx % 2 ? 1 : -1) * 130;
+        const wp = _v3.set(
+          player.pos.x + pfx * 620 + prx * side,
+          player.pos.y + 45,
+          player.pos.z + pfz * 620 + prz * side
+        );
+        const toWp = _v4.copy(wp).sub(f.pos);
+        const dWp = toWp.length();
+        dyaw = wrapPi(Math.atan2(-toWp.x, -toWp.z) - f.yaw);
+        wantPitch = clamp(Math.asin(clamp(toWp.y / Math.max(dWp, 1), -0.6, 0.6)), -0.34, 0.34);
+        if (dWp < 240 || f.passTimer <= 0) {
+          f.intercept = false;
+          f.breakTimer = 1.4;
+        }
+      } else if (f.breakTimer > 0) {
         f.breakTimer -= dt;
         // 脱离：保持当前航向并稍微向外侧/上方拉开
         wantPitch = 0.1;
@@ -982,10 +1252,11 @@ export class EnemySystem {
         dyaw = wrapPi(awayYaw - f.yaw);
         wantPitch = 0.28;
       } else {
-        // 追向玩家（带提前量），玩家转弯/加速时需要重新咬尾
+        // 追向玩家（带提前量）；距离较远时瞄准玩家前方航路点，绕到正面再进攻
         const lead = _v3.copy(player.pos);
-        lead.x += -Math.sin(player.yaw) * (player.speed || 0) * 0.5;
-        lead.z += -Math.cos(player.yaw) * (player.speed || 0) * 0.5;
+        const ahead = dist > 850 ? 380 : 0;
+        lead.x += -Math.sin(player.yaw) * ((player.speed || 0) * 0.5 + ahead);
+        lead.z += -Math.cos(player.yaw) * ((player.speed || 0) * 0.5 + ahead);
         const want = _v4.copy(lead).sub(f.pos).normalize();
         const wantYaw = Math.atan2(-want.x, -want.z);
         dyaw = wrapPi(wantYaw - f.yaw);
@@ -1034,27 +1305,28 @@ export class EnemySystem {
     f.roll += (wantRoll - f.roll) * Math.min(1, dt * 4.5);
     f.holder.rotation.set(f.pitch, f.yaw, f.roll, 'YXZ');
 
-    // ---- 开火 ----
+    // ---- 开火 ----（起飞前/滑跑阶段大幅降低敌军打击频率，避免孩子还没飞起来就被击落）
     if (alive) {
       const toPlayer = _v1.copy(player.pos).sub(f.pos);
       const dist = toPlayer.length();
       const facing = fwd.dot(toPlayer) / Math.max(dist, 1);
+      const preTakeoff = !!player.onGround;
       f.missileCd -= dt;
       f.gunCd -= dt;
       if (f.missileCd <= 0 && dist > 240 && dist < 1250 && facing > 0.55) {
-        this._launchEnemyMissile(f, player);
-        f.missileCd = this.level.enemyMissileInterval * (0.8 + Math.random() * 0.45);
+        this._launchEnemyMissile(f, player, preTakeoff);
+        f.missileCd = this.level.enemyMissileInterval * (preTakeoff ? 3.0 : 1) * (0.8 + Math.random() * 0.45);
       }
-      if (f.gunCd <= 0 && dist < 540 && facing > 0.84) {
-        this._enemyGunBurst(f, player);
-        f.gunCd = this.level.enemyGunInterval * (0.8 + Math.random() * 0.4);
+      if (f.gunCd <= 0 && dist < 540 && facing > 0.84 && (!preTakeoff || Math.random() < 0.20)) {
+        this._enemyGunBurst(f, player, preTakeoff);
+        f.gunCd = this.level.enemyGunInterval * (preTakeoff ? 2.6 : 1) * (0.8 + Math.random() * 0.4);
       }
     }
     // 敌机接近提示（只对最近的敌机提示，由 main 用 getStats 计算）
   }
 
-  _enemyGunBurst(f, player) {
-    const hit = Math.random() < this.level.enemyGunChance;
+  _enemyGunBurst(f, player, preTakeoff = false) {
+    const hit = Math.random() < this.level.enemyGunChance * (preTakeoff ? 0.12 : 1);
     const fwd = _v1.set(-Math.sin(f.yaw), Math.sin(f.pitch), -Math.cos(f.yaw)).normalize();
     const start = f.pos.clone().addScaledVector(fwd, 6);
     for (let k = 0; k < 3; k++) {
@@ -1106,10 +1378,12 @@ export class EnemySystem {
     if (player.flying) {
       const rx = Math.cos(player.yaw), rz = -Math.sin(player.yaw);
       const fx = -Math.sin(player.yaw), fz = -Math.cos(player.yaw);
-      const back = 46 + (w.side > 0 ? 4 : 0), sideOff = w.side * (50 + Math.abs(player.speed || 0) * 0.06);
-      tx = player.pos.x + rx * sideOff - fx * back;
-      ty = player.pos.y + 7 + Math.sin(this.clock * 0.8 + w.side) * 2.2;
-      tz = player.pos.z + rz * sideOff - fz * back;
+      // 紧密前侧编队：始终留在玩家前方视锥内，清晰可见护航
+      const ahead = 22 + (w.side > 0 ? 7 : 0) + Math.min(18, Math.abs(player.speed || 0) * 0.04);
+      const sideOff = w.side * (22 + Math.min(12, Math.abs(player.speed || 0) * 0.03));
+      tx = player.pos.x + rx * sideOff + fx * ahead;
+      ty = player.pos.y + 4 + Math.sin(this.clock * 0.8 + w.side) * 1.6;
+      tz = player.pos.z + rz * sideOff + fz * ahead;
       w.orbitAngle = Math.atan2(w.pos.z - player.pos.z, w.pos.x - player.pos.x);
     } else {
       const c = this._orbitCenter();
@@ -1142,6 +1416,11 @@ export class EnemySystem {
     const gy = this.world?.groundHeight?.(w.pos.x, w.pos.z) ?? 0;
     if (w.pos.y < gy + 70) w.pos.y = gy + 70;
     w.holder.rotation.set(w.pitch, w.yaw, w.roll, 'YXZ');
+    if (w.halo) {
+      const p = Math.sin(this.clock * 4.2 + w.side * 1.7);
+      w.halo.material.opacity = 0.58 + 0.16 * p;
+      w.halo.scale.setScalar(13 + 2 * p);
+    }
 
     // 自动攻击：优先敌机；玩家在地面时也协助打击地面敌军
     w.cooldown -= dt;
@@ -1177,6 +1456,64 @@ export class EnemySystem {
     return null;
   }
 
+  /** 导弹车 / 机枪车：炮塔追踪玩家，按冷却发射制导导弹或机炮曳光 */
+  _updateVehicle(v, dt, player) {
+    if (!v.alive) {
+      if (this.clock >= v.respawnAt) this._respawnEntity(v);
+      return;
+    }
+    const beacon = v.holder.userData.beacon;
+    if (beacon) { beacon.rotation.y += dt * 3.2; beacon.position.y = 1.9 + Math.sin(this.clock * 3 + v.missileCd) * 0.1; }
+    if (!v.turret) return;
+    const active = player && player.alive && !this.playerDown && (player.flying || player.ground);
+    if (!active) {
+      v.turretYaw += wrapPi(0 - v.turretYaw) * Math.min(1, dt * 1.5);
+      v.turret.rotation.y = v.turretYaw;
+      return;
+    }
+    const pp = player.onFoot ? player.onFootPos : (player.vehiclePos || player.pos);
+    const dx = pp.x - v.pos.x, dz = pp.z - v.pos.z;
+    const dh = Math.hypot(dx, dz);
+    const d3 = Math.hypot(dx, (player.pos.y || 0) - v.pos.y, dz);
+    const maxRange = v.vehicleKind === 'missile' ? 1150 : 290;
+    const wantYaw = wrapPi(Math.atan2(-dx, -dz) - v.holder.rotation.y);
+    v.turretYaw = wrapPi(v.turretYaw + clamp(wrapPi(wantYaw - v.turretYaw), -1.7 * dt, 1.7 * dt));
+    v.turret.rotation.y = v.turretYaw;
+    const aligned = Math.abs(wrapPi(wantYaw - v.turretYaw)) < 0.38;
+    const preTakeoff = !!player.onGround;
+    v.missileCd -= dt;
+    v.gunCd -= dt;
+
+    if (v.vehicleKind === 'missile') {
+      if (v.missileCd <= 0 && aligned && d3 > 190 && d3 < maxRange && (player.pos.y - v.pos.y) < 950) {
+        const m = this._launchEnemyMissile(v, player, preTakeoff);
+        if (m) { m.source = v.name; m.fromVehicle = true; }
+        v.missileCd = this.level.enemyMissileInterval * (preTakeoff ? 3.0 : 1.7) * (0.85 + Math.random() * 0.5);
+      }
+    } else if (v.gunCd <= 0 && aligned && dh < maxRange && (player.pos.y - v.pos.y) < 260) {
+      const hit = Math.random() < this.level.enemyGunChance * (preTakeoff ? 0.12 : 0.7);
+      const muzzleOff = new THREE.Vector3(0, 5.5, 1.2).applyAxisAngle(new THREE.Vector3(0, 1, 0), v.holder.rotation.y + v.turretYaw);
+      const muzzle = v.pos.clone().add(muzzleOff);
+      for (let k = 0; k < 3; k++) {
+        const miss = hit ? null : new THREE.Vector3((Math.random() - 0.5) * 9, (Math.random() - 0.3) * 6, (Math.random() - 0.5) * 9);
+        const aim = pp.clone(); aim.y += player.onFoot ? 1.0 : 1.4;
+        if (miss) aim.add(miss);
+        this._spawnTracerLine(muzzle, aim, true, 0.13);
+      }
+      this.hooks.onEnemyGun?.(v, muzzle, hit, 'vehicle');
+      if (hit) {
+        const aim = pp.clone(); aim.y += player.onFoot ? 1.0 : 1.4;
+        if (player.ground) {
+          this.hooks.onGroundHit?.({ damage: 1, source: 'vehicle-gun', from: v.pos.clone(), pos: aim });
+        } else {
+          this.burstFn?.(aim.clone(), 0.5);
+          this._damagePlayerPlane(1, 'enemy-gun', aim.clone());
+        }
+      }
+      v.gunCd = this.level.enemyGunInterval * (preTakeoff ? 2.6 : 1.3) * (0.8 + Math.random() * 0.4);
+    }
+  }
+
   _updateSoldier(s, dt, player) {
     if (!s.alive) {
       if (this.clock >= s.respawnAt) this._respawnEntity(s);
@@ -1189,8 +1526,20 @@ export class EnemySystem {
     if (!player.ground || !player.alive || this.playerDown) return;
     const pp = player.onFoot ? player.onFootPos : player.vehiclePos;
     if (!pp) return;
-    const dx = pp.x - s.pos.x, dz = pp.z - s.pos.z;
-    const dist = Math.hypot(dx, dz);
+    let dx = pp.x - s.pos.x, dz = pp.z - s.pos.z;
+    let dist = Math.hypot(dx, dz);
+    // 发现玩家后缓慢逼近到射程内，让「敌人人物对我打击」更容易发生
+    if (dist > 24 && dist < this.level.soldierRange * 1.9) {
+      const step = Math.min(2.8 * dt, dist - 24);
+      const nx = s.baseX + dx / dist * step, nz = s.baseZ + dz / dist * step;
+      if (!this.world?.isOverRunway?.(nx, nz)) {
+        s.baseX = nx; s.baseZ = nz;
+        s.pos.x = nx; s.pos.z = nz;
+        s.pos.y = this.world?.groundHeight?.(nx, nz) ?? s.pos.y;
+        dx = pp.x - s.pos.x; dz = pp.z - s.pos.z;
+        dist = Math.hypot(dx, dz);
+      }
+    }
     if (dist > this.level.soldierRange || dist < 1.2) { s.fireCd = Math.max(s.fireCd, 0.6); return; }
     // 面向玩家
     const wantYaw = Math.atan2(-dx, -dz);
@@ -1228,12 +1577,25 @@ export class EnemySystem {
     this.clock += dt;
     // 干扰弹仅有发射冷却，弹药无限
     if (this.flareCooldown > 0) this.flareCooldown = Math.max(0, this.flareCooldown - dt);
+    // 每 13 秒轮换一架敌机负责正面迎击，保证总有目标进入玩家前方视锥
+    this.interceptClock += dt;
+    if (this.interceptClock >= 13) {
+      this.interceptClock = 0;
+      const live = this.fighters.filter(f => f.alive && f.spawnDelay <= 0);
+      if (live.length) {
+        const cur = live.findIndex(f => f.intercept);
+        const next = live[(cur + 1) % live.length];
+        for (const f of live) f.intercept = f === next;
+        next.passTimer = 11;
+      }
+    }
     // 敌机
     this.fighters.forEach((f, i) => this._updateFighter(f, dt, player, i));
     // 僚机
     for (const w of this.wingmen) this._updateWingman(w, dt, player);
-    // 敌兵
+    // 敌兵与导弹车 / 机枪车
     for (const s of this.soldiers) this._updateSoldier(s, dt, player);
+    for (const v of this.vehicles) this._updateVehicle(v, dt, player);
     // 油桶标记轻微旋转
     for (const b of this.barrels) {
       if (b.alive && b.holder.userData.beacon) b.holder.userData.beacon.rotation.y += dt * 2.2;
@@ -1251,6 +1613,7 @@ export class EnemySystem {
     const fightersAlive = this.fighters.filter(f => f.alive && f.spawnDelay <= 0).length;
     const soldiersAlive = this.soldiers.filter(s => s.alive).length;
     const barrelsAlive = this.barrels.filter(b => b.alive).length;
+    const vehiclesAlive = this.vehicles.filter(v => v.alive).length;
     const wingmenAlive = this.wingmen.filter(w => w.alive).length;
 
     let threat = null;
@@ -1287,6 +1650,11 @@ export class EnemySystem {
           const d = Math.hypot(s.pos.x - fp.x, s.pos.z - fp.z);
           if (!near || d < near.dist) near = { dist: d, kind: 'soldier', name: s.name };
         }
+        for (const v of this.vehicles) {
+          if (!v.alive) continue;
+          const d = Math.hypot(v.pos.x - fp.x, v.pos.z - fp.z);
+          if (!near || d < near.dist) near = { dist: d, kind: 'vehicle', name: v.name };
+        }
       }
     }
 
@@ -1295,6 +1663,7 @@ export class EnemySystem {
       fightersAlive, fightersTotal: this.fighters.length,
       soldiersAlive, soldiersTotal: this.soldiers.length,
       barrelsAlive, barrelsTotal: this.barrels.length,
+      vehiclesAlive, vehiclesTotal: this.vehicles.length,
       wingmenAlive, wingmenTotal: this.wingmen.length,
       kills: this.kills, losses: this.losses,
       playerHp: this.playerHp, playerMaxHp: this.playerMaxHp, playerDown: this.playerDown,
@@ -1315,11 +1684,12 @@ export class EnemySystem {
       fighters: this.fighters.map(f => ({ name: f.name, alive: f.alive, hp: f.hp, stage: f.stage, pos: f.pos.toArray().map(v => Math.round(v)), delay: +f.spawnDelay.toFixed(1) })),
       soldiers: this.soldiers.map(s => ({ name: s.name, alive: s.alive, hp: s.hp, stage: s.stage, pos: s.pos.toArray().map(v => Math.round(v)) })),
       barrels: this.barrels.map(b => ({ name: b.name, alive: b.alive, hp: b.hp, stage: b.stage })),
+      vehicles: this.vehicles.map(v => ({ name: v.name, kind: v.vehicleKind, alive: v.alive, hp: v.hp, stage: v.stage, pos: v.pos.toArray().map(n => Math.round(n)), turretYaw: +v.turretYaw.toFixed(2), body: v.holder.userData.body?.name || '' })),
       wingmen: this.wingmen.map(w => ({ name: w.name, alive: w.alive, hp: w.hp, stage: w.stage, pos: w.pos.toArray().map(v => Math.round(v)) })),
       enemyMissiles: this.enemyMissiles.map(m => ({ targetType: m.targetType, dist: +m.pos.distanceTo(m.targetType === 'player' ? (this._dbgPlayerPos || m.pos) : (m.target?.pos || m.pos)).toFixed(0), decoy: !!m.decoy, willHit: m.willHit, age: +m.age.toFixed(1) })),
       wingMissiles: this.wingMissiles.length,
       flaresActive: this.flares.length,
-      tracers: this.tracers.length, kills_detail: this.kills
+      tracers: this.tracers.length, hits: this._dbgHits.slice(-12), kills_detail: this.kills
     };
   }
 
@@ -1327,15 +1697,16 @@ export class EnemySystem {
     if (this.disposed) return;
     this.disposed = true;
     // 移除挂在这些目标上的持续特效
-    for (const e of [...this.fighters, ...this.soldiers, ...this.barrels]) this.fx?.remove(e.ref.id);
+    for (const e of [...this.fighters, ...this.soldiers, ...this.barrels, ...this.vehicles]) this.fx?.remove(e.ref.id);
     for (const w of this.wingmen) this.fx?.remove(w.id);
+    this.root.traverse(o => { if (o.isSprite && o.material) o.material.dispose?.(); });
     this.root.parent?.remove(this.root);
     this.root.clear();
     for (const g of this.ownGeos) g.dispose?.();
     for (const m of this.ownMats) m.dispose?.();
     this.ownGeos.clear();
     this.ownMats.clear();
-    this.fighters = []; this.soldiers = []; this.barrels = []; this.wingmen = [];
+    this.fighters = []; this.soldiers = []; this.barrels = []; this.vehicles = []; this.wingmen = [];
     this.enemyMissiles = []; this.wingMissiles = []; this.flares = []; this.tracers = []; this.flarePuffs = [];
   }
 }

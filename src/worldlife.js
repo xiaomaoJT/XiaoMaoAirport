@@ -491,9 +491,55 @@ export class WorldLifeSystem {
 
   /* ---------- 行人 ---------- */
 
+  _buildRampPedestrians(ap) {
+    // 起始机坪环绕巡逻的地勤/旅客：玩家下飞机即可看到并攻击，击毁后按倒计时重生
+    const rw = ap.runways?.[0] || {};
+    const rampX = ap.x + (rw.width || 60) / 2 + 82;
+    const rampZ = ap.z + (rw.length || 3200) / 2 - 290;
+    const loops = [
+      { x: rampX - 12, z: rampZ - 72, r: 9 },
+      { x: rampX + 38, z: rampZ - 74, r: 9 },
+      { x: rampX + 94, z: rampZ - 40, r: 10 },
+      { x: rampX + 102, z: rampZ + 26, r: 10 },
+      { x: rampX + 60, z: rampZ + 78, r: 9 },
+      { x: rampX - 18, z: rampZ + 66, r: 9 },
+      { x: rampX - 42, z: rampZ - 10, r: 8 },
+      { x: rampX + 78, z: rampZ + 10, r: 8 }
+    ];
+    const roles = ['地勤人员', '机场旅客', '机务工程师', '行李引导员', '塔台调度员'];
+    const count = IS_PHONE ? 12 : 22;
+    for (let i = 0; i < count; i++) {
+      const s = loops[i % loops.length];
+      const a0 = this.rand() * Math.PI * 2;
+      const rr = s.r * (0.7 + this.rand() * 0.3);
+      const pts = [];
+      for (let k = 0; k < 14; k++) {
+        const ang = a0 + k / 14 * Math.PI * 2;
+        const x = s.x + Math.cos(ang) * rr;
+        const z = s.z + Math.sin(ang) * rr;
+        pts.push({ x, z, y: this.world.groundHeight(x, z) + 0.2 });
+      }
+      this._addEntity({
+        kind: 'person',
+        name: `${roles[i % roles.length]} ${i + 1}`,
+        model: i % 3 === 0 ? 'woman' : 'man',
+        radius: 2.2,
+        path: makePath(pts, true),
+        t: this.rand(),
+        dir: i % 2 ? 1 : -1,
+        lane: 0,
+        speed: 1.6 + this.rand() * 1.1,
+        cullDist: 1800,
+        color: i % 2 ? '#e09146' : '#4e8fd0',
+        respawnDelay: 7
+      });
+    }
+  }
+
   _buildPedestrians() {
     const ap = this.map.airports[0];
     const cities = this.map.cities || [];
+    this._buildRampPedestrians(ap);
     const spots = [
       { x: ap.x + 340, z: ap.z + 180, r: 70 },
       { x: ap.x - 320, z: ap.z - 220, r: 60 }

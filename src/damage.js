@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { createFireMaterial, glowTexture } from './fx.js';
 
 /**
  * 三阶段打击系统（全游戏统一）：
@@ -18,7 +19,6 @@ FLAME_GEO.translate(0, 1.3, 0); // 底部对齐原点，便于从目标顶部向
 const EMBER_GEO = new THREE.IcosahedronGeometry(0.2, 0);
 
 const SMOKE_COLORS = ['#6d7680', '#4a525a', '#8b939b', '#333a41', '#5c666f'];
-const FLAME_COLORS = ['#ff9a2e', '#ff5a22', '#ffd05a'];
 
 /** 由血量推导阶段：0 完好 / 1 冒烟 / 2 着火 / 3 击毁 */
 export function stageFromHp(hp, maxHp) {
@@ -79,7 +79,7 @@ export class DamageFX {
         y: opts.y ?? 2,
         scale: opts.scale ?? 1,
         group: new THREE.Group(),
-        puffs: [], flames: [], embers: [],
+        puffs: [], flames: [], embers: [], glow: null,
         seed: Math.random() * 10
       };
       em.group.name = `damage-stage-${id}`;
@@ -101,6 +101,7 @@ export class DamageFX {
     em.puffs = [];
     em.flames = [];
     em.embers = [];
+    em.glow = null;
   }
 
   _build(em, stage) {
@@ -130,27 +131,36 @@ export class DamageFX {
       });
     }
     if (stage >= 2) {
-      // 火焰：加色混合双面锥体，随时间抖动
-      for (let i = 0; i < 6; i++) {
-        const mesh = new THREE.Mesh(FLAME_GEO, new THREE.MeshBasicMaterial({
-          color: FLAME_COLORS[i % FLAME_COLORS.length],
-          transparent: true, opacity: 0.9,
-          blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
-        }));
+      // 火源辉光 + 多层渐变火焰舌（白黄焰心 → 橙焰 → 暗红焰尖）
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTexture(), color: '#ff9c3c', transparent: true, opacity: 0.7,
+        blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+      }));
+      glow.position.y = 0.45 * s;
+      glow.scale.setScalar(4.6 * s);
+      em.group.add(glow);
+      em.glow = glow;
+
+      for (let i = 0; i < 9; i++) {
+        const isCore = i < 3;
+        const mesh = new THREE.Mesh(FLAME_GEO, createFireMaterial(isCore
+          ? { hot: '#fff8d4', mid: '#ffd45c', cool: '#ff8a24', opacity: 0.92 }
+          : { hot: '#ffe09a', mid: '#ff7c1e', cool: '#b62a0a', opacity: 0.78 }));
         mesh.renderOrder = 4;
         em.group.add(mesh);
-        const ang = (i / 6) * Math.PI * 2 + rnd();
-        const rad = i === 0 ? 0 : (0.5 + rnd() * 0.9) * s;
-        mesh.position.set(Math.cos(ang) * rad, i === 0 ? 0.1 * s : 0.15 * s, Math.sin(ang) * rad);
+        const ang = (i / 9) * Math.PI * 2 + rnd();
+        const rad = isCore ? rnd() * 0.35 * s : (0.45 + rnd() * 0.95) * s;
+        mesh.position.set(Math.cos(ang) * rad, (i === 0 ? 0.1 : 0.12) * s, Math.sin(ang) * rad);
         em.flames.push({
           mesh,
           phase: rnd() * 6.28,
-          scale: (i === 0 ? 1.05 : 0.55 + rnd() * 0.4) * s,
-          height: (i === 0 ? 1.7 : 1.0 + rnd() * 0.6) * s
+          scale: (isCore ? 0.95 + rnd() * 0.25 : 0.5 + rnd() * 0.45) * s,
+          height: (isCore ? 1.75 + rnd() * 0.4 : 1.0 + rnd() * 0.7) * s,
+          lean: (rnd() - 0.5) * 0.28
         });
       }
       // 火星：从火源向外上方飞散
-      for (let i = 0; i < 8; i++) {
+      for (let i = 0; i < 12; i++) {
         const mesh = new THREE.Mesh(EMBER_GEO, new THREE.MeshBasicMaterial({
           color: i % 2 ? '#ffd05a' : '#ff7a2b', transparent: true, opacity: 1,
           blending: THREE.AdditiveBlending, depthWrite: false
@@ -187,15 +197,17 @@ export class DamageFX {
         p.mesh.scale.setScalar(sc);
         p.mesh.material.opacity = p.op * Math.sin(Math.PI * Math.min(1, a * 1.04));
       }
+      if (em.glow) {
+        em.glow.material.opacity = 0.52 + 0.18 * Math.sin(t * 9 + em.seed);
+        em.glow.scale.setScalar((4.3 + 0.5 * Math.sin(t * 13 + em.seed)) * em.scale);
+      }
       for (const f of em.flames) {
         const flick = 0.72 + 0.28 * Math.sin(t * 15 + f.phase) + 0.14 * Math.sin(t * 33 + f.phase * 2.3);
-        f.mesh.scale.set(
-          f.scale * (0.86 + 0.18 * Math.sin(t * 11 + f.phase)),
-          f.height * Math.max(0.35, flick),
-          f.scale * (0.86 + 0.18 * Math.cos(t * 9 + f.phase))
-        );
-        f.mesh.rotation.y += dt * 4.5;
-        f.mesh.material.opacity = 0.68 + 0.28 * Math.sin(t * 17 + f.phase);
+        const r = f.scale * (0.86 + 0.18 * Math.sin(t * 11 + f.phase));
+        f.mesh.scale.set(r, f.height * Math.max(0.35, flick), r);
+        f.mesh.rotation.y += dt * 3.8;
+        f.mesh.rotation.z = f.lean + Math.sin(t * 8 + f.phase) * 0.14;
+        f.mesh.material.uniforms.uTime.value = t + f.phase;
       }
       for (const e of em.embers) {
         const a = ((t * e.rate + e.phase) % 1 + 1) % 1;

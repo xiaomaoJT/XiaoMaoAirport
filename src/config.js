@@ -739,3 +739,14 @@ export const ENEMY_LEVELS = {
     ratioTarget: 1
   }
 };
+
+/**
+ * 是否支持「平地降落」（非跑道平坦区域）。
+ * 翼展较小、失速速度较低的机型（运输机、水轰机、支线/公务机、战斗机）
+ * 起落架更耐冲击、滑跑距离更短，可在经过校验的平坦草地/沙洲/广场降落；
+ * 大型宽体客机与超音速客机仍必须使用正规跑道。
+ */
+export function canFlatLand(plane) {
+  if (!plane) return false;
+  return (plane.wingspan || 40) <= 46 && (plane.vStall || 70) <= 58;
+}

@@ -8,9 +8,9 @@ import { applyTargetDamage } from './damage.js';
  */
 /** 导弹锁定与机枪命中距离上限：必须靠近目标才能击中，不能远距离乱点命中 */
 export const LOCK_RANGE = 1300;
-export const LOCK_COS = 0.90;
+export const LOCK_COS = 0.86;   // 约 30.7°，正面视锥更友好，孩子更容易锁定
 export const GUN_RANGE = 1100;
-export const GUN_COS = 0.985;
+export const GUN_COS = 0.975;   // 约 12.8°
 
 export class MissileSystem {
   constructor(scene, traffic, life = null) {

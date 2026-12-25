@@ -80,6 +80,15 @@ Mint 模型均为 CC0 1.0 Universal（public domain dedication），可商用、
 | `public/models/stadium.glb` | 城市体育场 | Football Stadium |
 | `public/models/bridge.glb` | 悬索桥（备用池） | Red Suspension Bridge |
 
+### 1.2c 敌军防空车辆（Mint CC0 1.0）
+
+来源：https://mint.gg/free-3d-models 与 https://github.com/mintdotgg/free-3d-models（`catalog.json`），全部 **CC0 1.0 Universal**；本项目仅做 Meshopt + WebP（512px 上限）压缩与尺寸归一化，并在底盘上叠加程序化 4 联装导弹发射架 / 双管机枪炮塔。
+
+| 文件 | 用途 | 原始模型 | 来源 URL |
+|---|---|---|---|
+| `public/models/missile-truck.glb` | 敌军防空导弹车底盘 | Military Cargo Truck | https://mint.gg/free-3d-models/military-cargo-truck |
+| `public/models/machinegun-truck.glb` | 敌军防空机枪车底盘 | Military Utility Truck | https://mint.gg/free-3d-models/military-utility-truck |
+
 ### 1.3 已下载但未接入（备选池）
 
 `A320.glb` / `A350.glb` / `A380.glb` / `B737.glb` / `B787.glb` / `EVTOL.glb` / `drone.glb`（amvlab，含商标版本）与各 `_nologo` 版本为备选池。当前机型列表优先使用 CC0 与无商标版本。

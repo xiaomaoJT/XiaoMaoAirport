@@ -53,9 +53,6 @@
         <span id="hud-mode" class="mode-badge">L1 小小副驾</span>
         <span id="hud-plane" class="plane-name">A320 客机</span>
       </div>
-      <button id="gear-btn" class="chip chip-icon" aria-label="家长设置" title="长按进入家长设置">
-        <svg viewBox="0 0 24 24" width="20" height="20"><path fill="currentColor" d="M19.4 13a7.8 7.8 0 0 0 0-2l2-1.6-2-3.4-2.4 1a7.6 7.6 0 0 0-1.7-1L14.8 3H9.2l-.5 2a7.6 7.6 0 0 0-1.7 1l-2.4-1-2 3.4L4.6 11a7.8 7.8 0 0 0 0 2l-2 1.6 2 3.4 2.4-1a7.6 7.6 0 0 0 1.7 1l.5 2h5.6l.5-2a7.6 7.6 0 0 0 1.7-1l2.4 1 2-3.4-2-1.6ZM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7Z"/></svg>
-      </button>
     </div>
 
     <div id="hud-top-center" class="hud-top-center">
@@ -95,6 +92,9 @@
       </button>
       <button id="ground-toggle" class="env-chip ground-chip" aria-label="下飞机步行">
         <span class="env-icon">🚶</span><span>下飞机</span>
+      </button>
+      <button id="btn-parachute" class="env-chip chute-chip" aria-label="飞行中途跳伞">
+        <span class="env-icon">🪂</span><span>跳伞</span>
       </button>
       <button id="view-cycle" class="env-chip" aria-label="切换视角">
         <span id="view-chip-icon">▶</span><span id="view-chip-name">追尾</span>
@@ -145,6 +145,7 @@
         <span>僚机 <b id="ep-wings">0/0</b></span>
         <span>敌兵 <b id="ep-soldiers">0/0</b></span>
         <span>油桶 <b id="ep-barrels">0/0</b></span>
+        <span>战车 <b id="ep-vehicles">0/0</b></span>
       </div>
       <div class="ep-flare-row"><span>干扰弹</span><b id="ep-flares" class="ep-flares">∞ 无限</b></div>
     </div>
@@ -157,6 +158,7 @@
 
     <div id="hud-notices" class="hud-notices">
       <div id="threat-bar" class="threat-bar hidden"><span id="threat-text"></span></div>
+      <div id="range-hint" class="range-hint hidden"><span id="range-text"></span></div>
       <div id="alert-banner" class="alert-banner hidden"></div>
       <div id="stall-warn" class="stall-warn hidden">STALL · 失速</div>
       <div id="nav-status" class="nav-status hidden"><span id="nav-status-text">导航中</span><button id="nav-cancel" aria-label="取消导航">✕</button></div>
@@ -308,6 +310,18 @@
     </div>
   </div>
 
+  <!-- 跳伞 HUD：伞降高度、开伞/收伞、伞下降落伞操纵杆 -->
+  <div id="chute-hud" class="chute-hud hidden">
+    <div class="chute-banner">
+      <span id="chute-phase">🪂 自由落体</span>
+      <span id="chute-alt">高度 0m</span>
+      <button id="btn-canopy" class="chute-btn">☂ 开伞</button>
+      <button id="chute-home" class="chute-btn">返回机库</button>
+    </div>
+    <div id="chute-stick-slot"></div>
+    <p class="chute-hint">拖动摇杆 / WASD / 方向键转向 · 上推加速滑翔、下拉减速 · 空格开伞/收伞 · 飞机会自动降落</p>
+  </div>
+
   <!-- 受击闪屏（敌机导弹 / 敌兵命中时一闪） -->
   <div id="damage-flash" class="damage-flash" aria-hidden="true"></div>
 
@@ -335,6 +349,7 @@
             <button class="menu-tab" data-tab="maps" role="tab"><span class="tab-ico">🗺</span><span>地图</span></button>
             <button class="menu-tab" data-tab="weather" role="tab"><span class="tab-ico">🌤</span><span>天气</span></button>
             <button class="menu-tab" data-tab="view" role="tab"><span class="tab-ico">🎥</span><span>视角</span></button>
+            <button class="menu-tab" data-tab="parent" role="tab"><span class="tab-ico">⚙</span><span>家长</span></button>
           </div>
           <div class="menu-stars-inline">
             <div class="rail-stat"><span class="rail-stat-label">FLIGHT HOURS</span><span class="rail-stat-val">★ <b id="menu-stars">0</b></span></div>
@@ -446,6 +461,45 @@
               <p class="env-hint">飞行中滑动屏幕可自由旋转视角 · 双指缩放 · 双击回正</p>
             </div>
           </div>
+
+          <div class="menu-tab-pane" data-tab="parent">
+            <div class="menu-section">
+              <h2>家长控制台 <span>PARENT CONSOLE · 答题进入</span></h2>
+              <div id="parent-gate" class="parent-gate">
+                <div class="modal-kicker">XIAOMAO AIRPORT · PARENT ONLY</div>
+                <p id="parent-question" class="parent-question">请回答：7 + 5 = ？</p>
+                <div class="parent-gate-row">
+                  <input id="parent-answer" class="parent-input" type="number" inputmode="numeric" placeholder="输入答案" />
+                  <button id="parent-ok" class="primary-btn">确认答案</button>
+                </div>
+                <p id="parent-gate-hint" class="env-hint">答对后可调整操作档位、休息提醒与音量；切走再回来需重新答题</p>
+              </div>
+              <div id="parent-controls" class="parent-controls hidden">
+                <label class="setting-row">操作档位
+                  <select id="setting-mode">
+                    <option value="L1">L1 小小副驾（自动辅助）</option>
+                    <option value="L2">L2 实习机长（手动油门起降）</option>
+                    <option value="L3">L3 真实机长（完整仪表）</option>
+                  </select>
+                </label>
+                <label class="setting-row">休息提醒间隔
+                  <select id="setting-rest">
+                    <option value="10">10 分钟</option>
+                    <option value="15">15 分钟</option>
+                    <option value="20">20 分钟</option>
+                    <option value="0">关闭</option>
+                  </select>
+                </label>
+                <label class="setting-row">语音音量
+                  <input id="setting-volume" type="range" min="0" max="1" step="0.1" value="0.8" />
+                </label>
+                <div class="parent-controls-actions">
+                  <button id="parent-reset" class="link-btn">重置进度与星星</button>
+                  <button id="parent-save" class="primary-btn">保存设置</button>
+                </div>
+              </div>
+            </div>
+          </div>
           </div>
           <div id="livery-row" class="livery-row"></div>
           </div>
@@ -456,7 +510,7 @@
         <div id="launch-summary" class="launch-summary"></div>
         <button id="start-btn" class="primary-btn">开始飞行 <span>START FLIGHT</span></button>
       </div>
-      <p class="menu-foot">XiaoMao Airport · 仅本地个人测试 · 长按齿轮进入家长设置</p>
+      <p class="menu-foot">XiaoMao Airport · 仅本地个人测试 · 首页「家长」Tag 答题进入</p>
     </div>
   </div>
 
@@ -490,40 +544,6 @@
     <button id="replay-exit" class="mini-btn">✕ 退出</button>
   </div>
 
-  <div id="parent-modal" class="overlay modal hidden">
-    <div class="modal-card">
-      <div class="modal-kicker">XIAOMAO AIRPORT · PARENT CONSOLE</div>
-      <h2>家长设置</h2>
-      <p id="parent-question" class="parent-question">请回答：7 + 5 = ？</p>
-      <input id="parent-answer" class="parent-input" type="number" inputmode="numeric" placeholder="输入答案" />
-      <div id="parent-controls" class="parent-controls hidden">
-        <label class="setting-row">操作档位
-          <select id="setting-mode">
-            <option value="L1">L1 小小副驾（自动辅助）</option>
-            <option value="L2">L2 实习机长（手动油门起降）</option>
-            <option value="L3">L3 真实机长（完整仪表）</option>
-          </select>
-        </label>
-        <label class="setting-row">休息提醒间隔
-          <select id="setting-rest">
-            <option value="10">10 分钟</option>
-            <option value="15">15 分钟</option>
-            <option value="20">20 分钟</option>
-            <option value="0">关闭</option>
-          </select>
-        </label>
-        <label class="setting-row">语音音量
-          <input id="setting-volume" type="range" min="0" max="1" step="0.1" value="0.8" />
-        </label>
-        <button id="parent-reset" class="link-btn">重置进度与星星</button>
-      </div>
-      <div class="modal-actions">
-        <button id="parent-cancel" class="secondary-btn">关闭</button>
-        <button id="parent-ok" class="primary-btn">确认</button>
-      </div>
-    </div>
-  </div>
-
   <div id="rest-modal" class="overlay modal hidden">
     <div class="modal-card rest-card">
       <div class="modal-kicker">FLIGHT REST · 休息提醒</div>
@@ -544,10 +564,14 @@
         <label>目标跑道
           <select id="nav-runway"></select>
         </label>
+        <label>平地降落点
+          <select id="nav-flatspot"></select>
+        </label>
       </div>
       <div class="nav-actions">
         <button id="nav-cruise" class="primary-btn">∞ 无限巡航</button>
         <button id="nav-land" class="primary-btn">🛬 跑道自动降落</button>
+        <button id="nav-flatland" class="primary-btn">🌿 指定平地降落</button>
         <button id="nav-quickland" class="primary-btn">🛬 一键就近降落</button>
         <button id="nav-turn" class="secondary-btn">↩ 自动掉头</button>
         <button id="nav-off" class="secondary-btn">✕ 关闭导航</button>
@@ -559,12 +583,24 @@
     </div>
   </div>
 
+  <div id="eject-modal" class="overlay modal hidden">
+    <div class="modal-card">
+      <div class="modal-kicker">EMERGENCY EXIT · 跳伞逃生</div>
+      <h2>🪂 要跳伞吗？</h2>
+      <p>跳出飞机后可以用降落伞滑翔，左右转向、轻柔落地；<b>飞机将自动寻找平地或跑道降落</b>，不会判你失败哦！</p>
+      <div class="modal-actions">
+        <button id="eject-cancel" class="secondary-btn">继续飞行</button>
+        <button id="eject-confirm" class="primary-btn">确认跳伞</button>
+      </div>
+    </div>
+  </div>
+
   <div id="crash-flash" class="crash-flash hidden"></div>
 
   <div id="crash-modal" class="overlay modal hidden">
     <div class="modal-card rest-card">
-      <div class="modal-kicker">CRASH · 碰撞提醒</div>
-      <h2>飞机撞到啦</h2>
+      <div id="crash-kicker" class="modal-kicker">CRASH · 碰撞提醒</div>
+      <h2 id="crash-title">飞机撞到啦</h2>
       <p>没关系，小机长！每次失败都是练习的一部分。我们再飞一次，这次一定会更稳！</p>
       <div class="modal-actions">
         <button id="crash-retry" class="primary-btn">再飞一次</button>

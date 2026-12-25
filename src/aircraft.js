@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { createGLTFLoader } from './gltf-loader.js';
+import { createJetMaterial, glowTexture } from './fx.js';
 
 const loader = createGLTFLoader();
 const cache = new Map();
@@ -110,28 +111,48 @@ function addProceduralParts(result) {
 
   // 精模自带航行灯、襟翼、副翼、舵面与起落架；不再叠加程序补件，
   // 避免坐标系差异导致零件悬浮在机翼外。这里只保留随油门变化的发动机尾焰。
+  // 多层喷气尾焰：外层长焰 + 内层白热焰心 + 喷口辉光 + 加力激波菱形
   const jets = [];
-  const outerMat = new THREE.MeshBasicMaterial({
-    color: '#ff9b3d', transparent: true, opacity: 0,
-    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
-  });
-  const coreMat = new THREE.MeshBasicMaterial({
-    color: '#cdeaff', transparent: true, opacity: 0,
-    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
-  });
+  const outerGeo = new THREE.ConeGeometry(0.62, 4.6, 14, 1, true);
+  const coreGeo = new THREE.ConeGeometry(0.30, 2.9, 12, 1, true);
+  const diamondGeo = new THREE.SphereGeometry(0.22, 8, 6);
+  const glowTex = glowTexture();
   for (const side of [-1, 1]) {
     const jet = new THREE.Group();
-    const outer = new THREE.Mesh(new THREE.ConeGeometry(0.52, 3.4, 12, 1, true), outerMat.clone());
-    const core = new THREE.Mesh(new THREE.ConeGeometry(0.26, 2.1, 10, 1, true), coreMat.clone());
-    outer.rotation.x = Math.PI / 2;  // 尖端朝 +Z（机尾方向）
+    const outer = new THREE.Mesh(outerGeo, createJetMaterial({
+      hot: '#ffe2a8', mid: '#ff8b28', cool: '#c4320e'
+    }));
+    const core = new THREE.Mesh(coreGeo, createJetMaterial({
+      hot: '#ffffff', mid: '#fff0c4', cool: '#ff9b38'
+    }));
+    outer.rotation.x = Math.PI / 2;  // 尖端朝 +Z（机尾方向），uv.y=0 在喷口
     core.rotation.x = Math.PI / 2;
-    outer.position.z = 1.3;
-    core.position.z = 0.75;
+    outer.position.z = 2.0;
+    core.position.z = 1.15;
     jet.add(outer, core);
+
+    const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTex, color: '#ffb257', transparent: true, opacity: 0,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+    }));
+    halo.position.z = 0.25;
+    jet.add(halo);
+
+    const diamonds = [];
+    for (let k = 0; k < 3; k++) {
+      const dm = new THREE.Mesh(diamondGeo, new THREE.MeshBasicMaterial({
+        color: '#fff4cc', transparent: true, opacity: 0,
+        blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+      }));
+      dm.position.z = 1.0 + k * 1.05;
+      dm.scale.set(0.85 - k * 0.14, 0.85 - k * 0.14, 1.6 - k * 0.3);
+      jet.add(dm);
+      diamonds.push(dm);
+    }
     jet.position.set(side * span * 0.175, 1.15, len * 0.055);
     jet.visible = false;
     group.add(jet);
-    jets.push({ group: jet, outer, core });
+    jets.push({ group: jet, outer, core, halo, diamonds });
   }
 
   // 可收放起落架：多数 GLB 把轮子烘焙进单一网格，无法单独旋转；
@@ -470,21 +491,49 @@ export function updateAircraftVisuals(aircraft, state, time) {
     for (const w of wheelNodes) w.scale.setScalar(Math.max(0.02, g));
   }
 
-  // 发动机尾焰：随油门推力增长而拉长、变亮，带轻微高频抖动
+  // 发动机尾焰：随油门与加力拉长、变亮，高频脉动 + 激波菱形
   const t = state.throttle || 0;
-  const thrustFx = Math.max(0, (t - 0.35) / 0.65);
+  const thrustFx = Math.max(0, (t - 0.30) / 0.70);
   const boostFx = state.boostActive ? 1 : 0;
   const flicker = 0.92 + Math.sin(time * 37) * 0.06 + Math.sin(time * 63) * 0.03;
-  const speedBoost = 1 + Math.min(0.5, (state.speed || 0) / 260);
+  const speedBoost = 1 + Math.min(0.45, (state.speed || 0) / 280);
+  const power = Math.min(1.6, thrustFx + boostFx * 0.65);
   for (const jet of parts.jets) {
     jet.group.visible = thrustFx > 0.02 || boostFx > 0;
     if (!jet.group.visible) continue;
-    const lenScale = (0.45 + thrustFx * 1.35 + boostFx * 1.4) * speedBoost * flicker;
-    jet.outer.scale.set(0.7 + thrustFx * 0.45 + boostFx * 0.35, 0.7 + thrustFx * 0.45 + boostFx * 0.35, lenScale);
-    jet.core.scale.set(0.65 + thrustFx * 0.35 + boostFx * 0.25, 0.65 + thrustFx * 0.35 + boostFx * 0.25, lenScale * 0.9);
-    jet.outer.material.color.set(boostFx ? '#6ee8ff' : '#ff9b3d');
-    jet.core.material.color.set(boostFx ? '#ffffff' : '#cdeaff');
-    jet.outer.material.opacity = Math.min(0.95, 0.14 + thrustFx * 0.42 + boostFx * 0.32);
-    jet.core.material.opacity = Math.min(0.98, 0.18 + thrustFx * 0.55 + boostFx * 0.25);
+    const lenScale = (0.50 + thrustFx * 1.25 + boostFx * 1.45) * speedBoost * flicker;
+    const rad = 0.72 + thrustFx * 0.42 + boostFx * 0.30;
+    jet.outer.scale.set(rad, rad, lenScale);
+    jet.core.scale.set(rad * 0.88, rad * 0.88, lenScale * 0.86);
+    // 加力时整体转为蓝白等离子色，巡航为琥珀色
+    jet.outer.material.uniforms.uTime.value = time;
+    jet.outer.material.uniforms.uPower.value = power;
+    jet.outer.material.uniforms.uBoost.value = boostFx;
+    jet.outer.material.uniforms.uHot.value.set(boostFx ? '#e8fbff' : '#ffe6ab');
+    jet.outer.material.uniforms.uMid.value.set(boostFx ? '#52c8ff' : '#ff8f2c');
+    jet.outer.material.uniforms.uCool.value.set(boostFx ? '#1f6dff' : '#b8320d');
+    jet.core.material.uniforms.uTime.value = time + 0.37;
+    jet.core.material.uniforms.uPower.value = power;
+    jet.core.material.uniforms.uBoost.value = boostFx;
+    jet.core.material.uniforms.uHot.value.set('#ffffff');
+    jet.core.material.uniforms.uMid.value.set(boostFx ? '#b9f4ff' : '#fff0c6');
+    jet.core.material.uniforms.uCool.value.set(boostFx ? '#4fd4ff' : '#ff9c35');
+
+    const haloK = Math.min(1, 0.16 + thrustFx * 0.52 + boostFx * 0.42);
+    jet.halo.material.opacity = haloK * (0.9 + 0.1 * Math.sin(time * 41));
+    jet.halo.material.color.set(boostFx ? '#7ce2ff' : '#ffa94d');
+    jet.halo.scale.setScalar((1.2 + thrustFx * 1.1 + boostFx * 1.6) * (0.95 + 0.05 * Math.sin(time * 29)));
+
+    const showDiamonds = boostFx > 0 || thrustFx > 0.55;
+    for (let k = 0; k < jet.diamonds.length; k++) {
+      const dm = jet.diamonds[k];
+      dm.visible = showDiamonds;
+      if (!showDiamonds) continue;
+      const pulse = 0.75 + 0.25 * Math.sin(time * 47 - k * 2.1);
+      dm.material.opacity = Math.min(0.95, (0.25 + thrustFx * 0.35 + boostFx * 0.5) * pulse);
+      dm.material.color.set(boostFx ? '#c8f7ff' : '#fff0c2');
+      const sc = (0.8 + boostFx * 0.45) * pulse * (1 - k * 0.12);
+      dm.scale.set(sc, sc, sc * 1.7);
+    }
   }
 }

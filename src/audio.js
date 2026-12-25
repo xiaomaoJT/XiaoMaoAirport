@@ -32,7 +32,7 @@ export class SoundEngine {
   static get CUE_KINDS() {
     return ['impact', 'rifle', 'alarm', 'flare', 'throw', 'molotov', 'grenade', 'warn',
       'smoke', 'fire', 'decoy', 'enemyMissile', 'enemyGun', 'jump', 'land', 'step',
-      'thunder', 'board', 'ui', 'boost', 'gun', 'missile', 'flaps', 'gear', 'brake'];
+      'thunder', 'board', 'ui', 'boost', 'gun', 'missile', 'flaps', 'gear', 'brake', 'lock'];
   }
 
   /** 惰性创建音频图；重复调用安全 */
@@ -420,6 +420,12 @@ export class SoundEngine {
     if (kind === 'warn') {
       // 敌机接近提示：短促低鸣
       tone('sine', 520, 380, 0.07, 0.2);
+      return;
+    }
+    if (kind === 'lock') {
+      // 目标进入射程：清脆双声雷达锁定「嘀-嘀」
+      tone('sine', 880, 1180, 0.055, 0.07);
+      tone('sine', 1180, 1560, 0.055, 0.09, 0.09);
       return;
     }
     if (kind === 'smoke') {

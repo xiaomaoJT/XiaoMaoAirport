@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { applyTargetDamage } from './damage.js';
+import { createFireMaterial, glowTexture } from './fx.js';
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const wrapPi = (a) => {
@@ -63,14 +64,22 @@ export class GroundMode {
 
   /** 战斗特效共享几何 / 材质（一次性创建） */
   _initFx() {
+    const flameGeo = new THREE.ConeGeometry(0.52, 2.4, 10, 1, true);
+    flameGeo.translate(0, 1.2, 0); // 底部对齐原点，便于从地面窜起
     this.fx = {
-      flameGeo: new THREE.ConeGeometry(0.62, 2.1, 7),
+      flameGeo,
       glowGeo: new THREE.CircleGeometry(1, 24).rotateX(-Math.PI / 2),
+      charGeo: new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2),
       puffGeo: new THREE.SphereGeometry(0.42, 6, 5),
+      emberGeo: new THREE.IcosahedronGeometry(0.10, 0),
       tracerGeo: new THREE.BoxGeometry(0.07, 0.07, 1),
       projGeo: new THREE.SphereGeometry(0.17, 8, 6),
       blastGeo: new THREE.SphereGeometry(1, 12, 10),
       ringGeo: new THREE.RingGeometry(0.82, 1, 28).rotateX(-Math.PI / 2),
+      glowTex: glowTexture(),
+      fireCoreMat: createFireMaterial({ hot: '#fffbe0', mid: '#ffd45a', cool: '#ff8a22', opacity: 0.95 }),
+      fireMidMat: createFireMaterial({ hot: '#ffe39a', mid: '#ff7e1c', cool: '#b62a08', opacity: 0.82 }),
+      fireOuterMat: createFireMaterial({ hot: '#ffae45', mid: '#e64a12', cool: '#7a1a06', opacity: 0.55 }),
       smokeMat: new THREE.MeshBasicMaterial({ color: '#d7dde3', transparent: true, opacity: 0.5, depthWrite: false }),
       tracerMat: new THREE.MeshBasicMaterial({ color: '#ffe08a', transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
       blastMat: new THREE.MeshBasicMaterial({ color: '#ffb347', transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
@@ -113,15 +122,19 @@ export class GroundMode {
     this.legR = makeLimb(0.16, 0.76, pants, 0.74);
     this.armL = makeLimb(-0.40, 1.42, uniform, 0.58);
     this.armR = makeLimb(0.40, 1.42, uniform, 0.58);
-    // 右手的水枪/玩具步枪：平时垂在身侧，开枪与投掷时抬起
+    // 右手的水枪/玩具步枪：平时垂在身侧，抬臂时用枪座反向补偿，枪口始终朝前
+    const gunPivot = new THREE.Group();
+    gunPivot.position.set(0, -0.58, 0);
     const gunMat = new THREE.MeshStandardMaterial({ color: '#1d2530', roughness: 0.45, metalness: 0.5 });
     const gunBody = new THREE.Mesh(new THREE.BoxGeometry(0.12, 0.14, 0.74), gunMat);
-    gunBody.position.set(0, -0.62, -0.28); gunBody.castShadow = true;
+    gunBody.position.set(0, -0.04, -0.28); gunBody.castShadow = true;
     const gunGrip = new THREE.Mesh(new THREE.BoxGeometry(0.1, 0.24, 0.14), gunMat);
-    gunGrip.position.set(0, -0.56, -0.06);
+    gunGrip.position.set(0, 0.02, -0.06);
     const gunMuzzle = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, 0.2, 6), new THREE.MeshStandardMaterial({ color: '#ffb347', emissive: '#7a3c00', emissiveIntensity: 0.4 }));
-    gunMuzzle.rotation.x = Math.PI / 2; gunMuzzle.position.set(0, -0.62, -0.72);
-    this.armR.add(gunBody, gunGrip, gunMuzzle);
+    gunMuzzle.rotation.x = Math.PI / 2; gunMuzzle.position.set(0, -0.04, -0.72);
+    gunPivot.add(gunBody, gunGrip, gunMuzzle);
+    this.armR.add(gunPivot);
+    this.gunPivot = gunPivot;
     this.rifle = gunBody;
     // 背包，让背影也更好认
     const pack = new THREE.Mesh(new THREE.BoxGeometry(0.44, 0.5, 0.2), new THREE.MeshStandardMaterial({ color: '#ff8f43', roughness: 0.6 }));
@@ -129,10 +142,10 @@ export class GroundMode {
     return g;
   }
 
-  /** 从飞机右侧舱门走下，面朝起始机坪 */
-  start() {
+  /** 从飞机右侧舱门走下；传入 spawn={pos,yaw} 时从跳伞落点开始地面探索 */
+  start(spawn = null) {
     const flight = this.getFlight();
-    if (!flight) return false;
+    if (!flight && !spawn) return false;
     this.active = true;
     this.mode = 'walk';
     this.speed = 0;
@@ -145,7 +158,25 @@ export class GroundMode {
     this.airborne = false; this.vy = 0; this.jumpY = 0;
     for (const k of Object.keys(this.cd)) this.cd[k] = 0;
     this._clearCombatFx();
-    this._placeAtPlane(flight);
+    if (spawn?.pos) {
+      const y = this.world.groundHeight(spawn.pos.x, spawn.pos.z);
+      this.character.position.set(spawn.pos.x, y, spawn.pos.z);
+      this.yaw = spawn.yaw ?? 0;
+      this.camYaw = wrapPi(this.yaw + Math.PI);
+      this.camDist = 15;
+      this.character.rotation.y = this.yaw;
+      this.character.visible = true;
+      this.camPos.set(
+        this.character.position.x + Math.sin(this.camYaw) * this.camDist,
+        y + 5.4,
+        this.character.position.z + Math.cos(this.camYaw) * this.camDist
+      );
+      this.camLook.set(this.character.position.x, y + 1.5, this.character.position.z);
+      this.snapCamera();
+      this.updatePrompt();
+    } else {
+      this._placeAtPlane(flight);
+    }
     return true;
   }
 
@@ -223,7 +254,12 @@ export class GroundMode {
   /** 清理投掷物 / 火焰 / 爆炸 / 曳光等临时特效 */
   _clearCombatFx() {
     for (const p of this.projectiles) this.scene.remove(p.mesh);
-    for (const f of this.fires) { this.scene.remove(f.group); f.mats.forEach(m => m.dispose()); }
+    for (const f of this.fires) {
+      this.scene.remove(f.group);
+      f.charMat?.dispose(); f.bedMat?.dispose(); f.smokeMat?.dispose(); f.emberMat?.dispose();
+      for (const s of f.smoke || []) s.mesh.material.dispose();
+      for (const em of f.embers || []) em.mesh.material.dispose();
+    }
     for (const b of this.blasts) this.scene.remove(b.group);
     for (const p of this.puffs) this.scene.remove(p.mesh);
     for (const t of this.tracers) this.scene.remove(t.mesh);
@@ -368,6 +404,30 @@ export class GroundMode {
     return null;
   }
 
+  /** 投掷辅助：优先锁定身前/近处目标（含大型停放飞机、车辆、NPC） */
+  _throwAimTarget(maxDist = 52) {
+    const p = this.character.position;
+    const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
+    let best = null, bestScore = Infinity;
+    for (const t of this._targetPool()) {
+      const tp = t.position;
+      if (!tp) continue;
+      const dx = tp.x - p.x, dz = tp.z - p.z;
+      const d = Math.hypot(dx, dz);
+      const reach = maxDist + (t.radius || 1) * 0.5;
+      if (d > reach || d < 0.8) continue;
+      const dot = d > 0.001 ? (dx * fx + dz * fz) / d : 1;
+      // 身前优先，正后方大幅降权，避免把背后目标当作瞄准点
+      const score = d * (1.35 - dot);
+      if (score < bestScore) { bestScore = score; best = t; }
+    }
+    if (best) {
+      this.yaw = Math.atan2(-(best.position.x - p.x), -(best.position.z - p.z));
+      this.character.rotation.y = this.yaw;
+    }
+    return best;
+  }
+
   /** 受击：扣体力；归零则撤回飞机旁并恢复（孩子不会卡死） */
   takeHit(info = {}) {
     if (!this.active) return { hit: false, hp: this.hp, maxHp: this.maxHp };
@@ -414,16 +474,25 @@ export class GroundMode {
     return out;
   }
 
+  /** 是否大型飞行器（手榴弹/燃烧瓶直接命中可一次性引爆，孩子玩起来更痛快） */
+  _isAircraftTarget(t) {
+    return t?.kind === 'parked-plane' || t?.kind === 'plane' || t?.kind === 'enemy-plane' || t?.kind === 'traffic';
+  }
+
   /** 范围伤害：所有地面目标统一走三阶段（每次 1 点，第 3 次爆炸） */
-  _aoeTargets(pos, radius, damage, source) {
+  _aoeTargets(pos, radius, damage, source, damageFor = null) {
     const hits = [];
     for (const t of this._targetPool()) {
       const tp = t.position;
       if (!tp) continue;
+      const r = t.radius || 1;
+      // 大型飞机/地标按机身尺度放宽范围，避免站在机翼外投掷「打空」
+      const reach = radius + (this._isAircraftTarget(t) || t.kind === 'landmark' ? r * 0.85 : r * 0.55);
       const dh = Math.hypot(tp.x - pos.x, tp.z - pos.z);
-      if (dh > radius + (t.radius || 1) * 0.5) continue;
-      if (Math.abs(tp.y - pos.y) > 14) continue;
-      const res = applyTargetDamage(t, damage, pos, source);
+      if (dh > reach) continue;
+      if (Math.abs(tp.y - pos.y) > 18) continue;
+      const dmg = damageFor ? damageFor(t, dh) : damage;
+      const res = applyTargetDamage(t, dmg, pos, source);
       if (!res || res.skipped) continue;
       hits.push({ name: t.name, target: t, destroyed: res.destroyed, stage: res.stage, hp: res.hp });
     }
@@ -503,8 +572,9 @@ export class GroundMode {
     this.tracers.push({ mesh, age: 0, life: 0.09 });
   }
 
-  /** 投出抛物线道具（燃烧瓶 / 手榴弹） */
+  /** 投出抛物线道具（燃烧瓶 / 手榴弹）：自动瞄准最近目标并计算落点 */
   _throw(kind) {
+    const aim = this._throwAimTarget(kind === 'molotov' ? 48 : 52);
     const p = this.character.position;
     const fx = -Math.sin(this.yaw), fz = -Math.cos(this.yaw);
     const mesh = new THREE.Mesh(this.fx.projGeo, kind === 'molotov' ? this.fx.molotovMat : this.fx.grenadeMat);
@@ -512,44 +582,90 @@ export class GroundMode {
     const pos = new THREE.Vector3(p.x + fx * 0.7, p.y + 1.55, p.z + fz * 0.7);
     mesh.position.copy(pos);
     this.scene.add(mesh);
-    const speed = kind === 'molotov' ? 13.5 : 16.5;
-    const lift = kind === 'molotov' ? 5.0 : 6.4;
+    // 目标距离决定飞行时间，保证能越过 21m 的机坪安全距离落在飞机机身附近
+    let dist = kind === 'molotov' ? 12 : 15;
+    let targetY = p.y;
+    if (aim?.position) {
+      dist = clamp(Math.hypot(aim.position.x - p.x, aim.position.z - p.z), 5, 48);
+      targetY = aim.position.y + (this._isAircraftTarget(aim) ? 3.2 : 1.2);
+    }
+    const flightT = clamp(0.42 + dist / 34, 0.45, 1.32);
+    const speed = clamp(dist / flightT, 10, 34);
+    const lift = clamp(0.5 * 18 * flightT - (targetY - pos.y) / flightT, 4.2, 12);
     this.projectiles.push({
-      kind, mesh, pos, age: 0, trail: 0,
+      kind, mesh, pos, age: 0, trail: 0, aim: aim || null,
       vel: new THREE.Vector3(fx * speed, lift, fz * speed)
     });
   }
 
-  /** 燃烧瓶落地：范围火焰 + 持续灼烧（每跳都调 EnemySystem.burnTick，三阶段照常生效） */
-  _ignite(pos, gy) {
+  /** 燃烧瓶落地：焦痕 + 炭火余烬 + 多层渐变火舌 + 黑烟火星 + 持续灼烧（三阶段照常生效） */
+  _ignite(pos, gy, directTarget = null) {
     const radius = 5.4;
     const group = new THREE.Group();
-    const matO = new THREE.MeshBasicMaterial({ color: '#ff7a1c', transparent: true, opacity: 0.8, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
-    const matY = new THREE.MeshBasicMaterial({ color: '#ffd24a', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
-    const matG = new THREE.MeshBasicMaterial({ color: '#ff8a2a', transparent: true, opacity: 0.42, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false });
-    const glow = new THREE.Mesh(this.fx.glowGeo, matG);
-    glow.position.set(pos.x, gy + 0.07, pos.z);
-    glow.scale.setScalar(radius * 1.15);
-    group.add(glow);
+    // 地面焦痕与红热炭火
+    const charMat = new THREE.MeshBasicMaterial({ color: '#1b1410', transparent: true, opacity: 0.55, depthWrite: false });
+    const char = new THREE.Mesh(this.fx.charGeo, charMat);
+    char.position.set(pos.x, gy + 0.04, pos.z);
+    char.scale.setScalar(radius * 1.05);
+    group.add(char);
+    const bedMat = new THREE.MeshBasicMaterial({
+      map: this.fx.glowTex, color: '#ff6b1c', transparent: true, opacity: 0.85,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+    });
+    const bed = new THREE.Mesh(this.fx.glowGeo, bedMat);
+    bed.position.set(pos.x, gy + 0.08, pos.z);
+    bed.scale.setScalar(radius * 2.1);
+    group.add(bed);
+
     const flames = [];
-    for (let i = 0; i < 6; i++) {
-      const a = i * 1.05, r = i === 0 ? 0 : radius * (0.28 + (i % 3) * 0.14);
-      const base = 0.8 + (i % 3) * 0.35;
-      const fm = new THREE.Mesh(this.fx.flameGeo, i % 2 ? matY : matO);
-      fm.position.set(pos.x + Math.cos(a) * r, gy + base * 0.95, pos.z + Math.sin(a) * r);
-      fm.scale.set(0.9 + (i % 2) * 0.4, base, 0.9 + (i % 2) * 0.4);
+    for (let i = 0; i < 15; i++) {
+      const a = i * 2.399 + Math.random() * 0.3;
+      const r = i < 3 ? Math.random() * 0.6 : radius * (0.16 + Math.random() * 0.68);
+      const mat = i < 4 ? this.fx.fireCoreMat : i < 10 ? this.fx.fireMidMat : this.fx.fireOuterMat;
+      const fm = new THREE.Mesh(this.fx.flameGeo, mat);
+      const base = (i < 4 ? 1.55 : 0.9) + Math.random() * 0.9;
+      fm.position.set(pos.x + Math.cos(a) * r, gy + 0.06, pos.z + Math.sin(a) * r);
+      const rad = (i < 4 ? 0.85 : 0.55) + Math.random() * 0.35;
+      fm.scale.set(rad, base, rad);
+      fm.rotation.y = Math.random() * Math.PI * 2;
       group.add(fm);
-      flames.push({ mesh: fm, base, phase: i * 1.7 });
+      flames.push({ mesh: fm, rad, base, phase: i * 1.37 + Math.random() * 2, lean: (Math.random() - 0.5) * 0.32 });
+    }
+    const smoke = [];
+    const smokeMat = new THREE.MeshBasicMaterial({ color: '#3c3a38', transparent: true, opacity: 0.35, depthWrite: false });
+    for (let i = 0; i < 8; i++) {
+      const sm = new THREE.Mesh(this.fx.puffGeo, smokeMat.clone());
+      group.add(sm);
+      smoke.push({ mesh: sm, phase: i / 8, a: Math.random() * 6.28, r: Math.random() * radius * 0.5, rate: 0.26 + Math.random() * 0.14 });
+    }
+    const embers = [];
+    const emberMat = new THREE.MeshBasicMaterial({ color: '#ffd05a', transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    for (let i = 0; i < 12; i++) {
+      const em = new THREE.Mesh(this.fx.emberGeo, emberMat.clone());
+      group.add(em);
+      embers.push({ mesh: em, phase: Math.random(), rate: 0.45 + Math.random() * 0.5, a: Math.random() * 6.28, r: Math.random() * radius * 0.9, rise: 3 + Math.random() * 3.5 });
     }
     this.scene.add(group);
-    this.fires.push({ group, mats: [matO, matY, matG], flames, x: pos.x, y: gy, z: pos.z, radius, age: 0, life: 6.5, tick: 0.05, hitAt: new Map() });
+    // 直接命中大型飞机时一次点燃油箱；其余按三阶段逐次灼烧
+    const hitAt = new Map();
+    const hits = this._aoeTargets(new THREE.Vector3(pos.x, gy, pos.z), radius, 1, 'molotov', (t) =>
+      (directTarget === t && this._isAircraftTarget(t)) ? 2 : 1);
+    for (const h of hits) {
+      hitAt.set(h.target.id, 0);
+      this.onEvent?.(h.destroyed ? 'kill' : 'hit', { name: h.name, stage: h.stage, source: 'molotov' });
+    }
+    this.fires.push({
+      group, x: pos.x, y: gy, z: pos.z, radius, age: 0, life: 6.5,
+      charMat, bedMat, smokeMat, emberMat, flames, smoke, embers, tick: 0.05, hitAt
+    });
     this.onEvent?.('ignite', { pos: pos.clone(), radius });
   }
 
   /** 手榴弹落地：范围爆炸，所有地面目标统一按 1 点/次计（第 3 次爆炸），油桶连锁引爆 */
-  _blast(pos, gy) {
+  _blast(pos, gy, directTarget = null) {
     const radius = 9.5;
-    const hits = this._aoeTargets(pos, radius, 1, 'grenade');
+    const hits = this._aoeTargets(pos, radius, 1, 'grenade', (t) =>
+      (directTarget === t && this._isAircraftTarget(t)) ? 3 : 1);
     for (const h of hits) this.onEvent?.(h.destroyed ? 'kill' : 'hit', { name: h.name, stage: h.stage, source: 'grenade' });
     // 爆炸闪光 + 冲击环
     const group = new THREE.Group();
@@ -593,9 +709,23 @@ export class GroundMode {
       pr.trail += dt;
       if (pr.trail >= 0.055) { pr.trail = 0; this._spawnPuff(pr.pos); }
       const gy = gh(pr.pos.x, pr.pos.z);
-      if (pr.pos.y <= gy + 0.35 || pr.age > 3.4) {
-        pr.mesh.position.y = Math.max(pr.pos.y, gy + 0.25);
-        if (pr.kind === 'molotov') this._ignite(pr.pos, gy); else this._blast(pr.pos, gy);
+      // 途中撞到机身/车辆/NPC 直接引爆，避免从机体内穿过才落地
+      let direct = null;
+      for (const t of this._targetPool()) {
+        const tp = t.position;
+        if (!tp) continue;
+        const r = t.radius || 1;
+        const dh = Math.hypot(tp.x - pr.pos.x, tp.z - pr.pos.z);
+        const top = this._isAircraftTarget(t) ? 11 : 2.6;
+        if (dh <= r * 0.85 && pr.pos.y >= tp.y - 1 && pr.pos.y <= tp.y + top) {
+          direct = t; break;
+        }
+      }
+      const hitGround = pr.pos.y <= gy + 0.35;
+      if (direct || hitGround || pr.age > 3.4) {
+        const detY = direct ? Math.max(gy, Math.min(pr.pos.y, gy + 4.5)) : Math.max(pr.pos.y, gy + 0.25);
+        const detPos = new THREE.Vector3(pr.pos.x, detY, pr.pos.z);
+        if (pr.kind === 'molotov') this._ignite(detPos, gy, direct); else this._blast(detPos, gy, direct);
         this.scene.remove(pr.mesh);
         this.projectiles.splice(i, 1);
       }
@@ -605,18 +735,48 @@ export class GroundMode {
       const f = this.fires[i];
       f.age += dt;
       const fade = clamp((f.life - f.age) / 1.4, 0, 1);
-      f.mats[2].opacity = 0.42 * fade;
+      const t = f.age;
+      f.charMat.opacity = 0.55 * Math.min(1, t * 3) * fade;
+      f.bedMat.opacity = (0.68 + 0.2 * Math.sin(t * 11)) * fade;
+      f.bedMat.color.set(t % 0.5 < 0.25 ? '#ff7a22' : '#ff9d34');
+      // 火舌着色器的湍流时间统一推进（共享材质，只设一次）
+      this.fx.fireCoreMat.uniforms.uTime.value = t;
+      this.fx.fireMidMat.uniforms.uTime.value = t + 1.7;
+      this.fx.fireOuterMat.uniforms.uTime.value = t + 3.4;
       for (const fl of f.flames) {
-        const s = 1 + Math.sin(f.age * 17 + fl.phase) * 0.22;
-        fl.mesh.scale.y = fl.base * (0.8 + 0.35 * fade) * s;
-        fl.mesh.rotation.y += dt * 2.2;
+        const flick = 0.78 + 0.22 * Math.sin(t * 14 + fl.phase) + 0.12 * Math.sin(t * 29 + fl.phase * 2.1);
+        const w = fl.rad * (0.86 + 0.16 * Math.sin(t * 10 + fl.phase));
+        fl.mesh.scale.set(w, fl.base * (0.75 + 0.3 * fade) * flick, w);
+        fl.mesh.rotation.y += dt * 2.6;
+        fl.mesh.rotation.z = fl.lean + Math.sin(t * 6.5 + fl.phase) * 0.16;
+      }
+      for (const s of f.smoke) {
+        const a = (t * s.rate + s.phase) % 1;
+        s.mesh.position.set(
+          f.x + Math.cos(s.a) * s.r * (0.6 + a * 1.4) + Math.sin(t * 2 + s.a) * 0.35 * a,
+          f.y + 1.4 + a * 6.2,
+          f.z + Math.sin(s.a) * s.r * (0.6 + a * 1.4)
+        );
+        s.mesh.scale.setScalar(0.35 + a * 1.45);
+        s.mesh.material.opacity = 0.32 * Math.sin(Math.PI * a) * fade;
+      }
+      for (const em of f.embers) {
+        const a = (t * em.rate + em.phase) % 1;
+        const ang = em.a + a * 2.4;
+        em.mesh.position.set(
+          f.x + Math.cos(ang) * em.r * (0.4 + a * 0.9),
+          f.y + 0.5 + em.rise * a,
+          f.z + Math.sin(ang) * em.r * (0.4 + a * 0.9)
+        );
+        em.mesh.scale.setScalar(Math.max(0.01, (1 - a) * 1.25));
+        em.mesh.material.opacity = (1 - a) * fade;
       }
       f.tick -= dt;
       if (f.tick <= 0) {
         f.tick = 0.36;
+        // 消除初始直击那一跳的重复扣血，保持三阶段节奏
         const hits = this._aoeTargets(new THREE.Vector3(f.x, f.y, f.z), f.radius, 1, 'molotov');
         for (const h of hits) {
-          // 每个目标每 1.35s 才扣 1 点，让「冒烟 → 着火 → 爆炸」三个阶段清晰可见
           const last = f.hitAt.get(h.target.id) ?? -99;
           if (f.age - last < 1.35) continue;
           f.hitAt.set(h.target.id, f.age);
@@ -625,7 +785,12 @@ export class GroundMode {
       }
       if (f.age >= f.life) {
         this.scene.remove(f.group);
-        f.mats.forEach(m => m.dispose());
+        f.charMat.dispose();
+        f.bedMat.dispose();
+        f.smokeMat.dispose();
+        f.emberMat.dispose();
+        for (const s of f.smoke) s.mesh.material.dispose();
+        for (const em of f.embers) em.mesh.material.dispose();
         this.fires.splice(i, 1);
       }
     }
@@ -841,12 +1006,21 @@ export class GroundMode {
         this.legR.rotation.x = -swing;
         this.armL.rotation.x = -swing * 0.7;
       }
-      // 右臂：投掷抬臂 > 近战挥臂 > 开枪抬枪 > 行走摆臂
+      // 右臂：+rotation.x 为朝身前(-Z)挥出，-rotation.x 才是向后蓄力
       let armTarget = swing * 0.7;
-      if (this.throwTimer > 0) armTarget = -2.5 + (1 - this.throwTimer / 0.34) * 1.2;
-      else if (this.armSwing > 0) armTarget = -1.9 + (1 - this.armSwing / 0.32) * 1.5;
-      else if (this.shootKick > 0) armTarget = -1.42 - this.shootKick * 2.2;
-      this.armR.rotation.x += (armTarget - this.armR.rotation.x) * Math.min(1, dt * (this.throwTimer > 0 || this.armSwing > 0 || this.shootKick > 0 ? 30 : 9));
+      if (this.throwTimer > 0) {
+        const k = 1 - this.throwTimer / 0.34;
+        armTarget = k < 0.32 ? -0.95 * (k / 0.32) : -0.95 + 2.65 * ((k - 0.32) / 0.68);
+      } else if (this.armSwing > 0) {
+        const k = 1 - this.armSwing / 0.32;
+        // 打击：先小幅收拳蓄力，随即正直向前出拳
+        armTarget = k < 0.18 ? -0.35 * (k / 0.18) : -0.35 + 2.15 * ((k - 0.18) / 0.82);
+      } else if (this.shootKick > 0) {
+        armTarget = 0.55 + this.shootKick * 1.6;
+      }
+      this.armR.rotation.x += (armTarget - this.armR.rotation.x) * Math.min(1, dt * (this.throwTimer > 0 || this.armSwing > 0 || this.shootKick > 0 ? 34 : 9));
+      // 枪座反向补偿，抬臂开枪时枪口仍指向前方
+      if (this.gunPivot) this.gunPivot.rotation.x = -this.armR.rotation.x * 0.92;
       const cd = this.camDist || 9.5;
       const wantPos = new THREE.Vector3(
         p.x + Math.sin(this.camYaw) * cd,

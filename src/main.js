@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLANES, MODES, MISSIONS, ENEMY_LEVELS } from './config.js';
+import { PLANES, MODES, MISSIONS, ENEMY_LEVELS, canFlatLand } from './config.js';
 import { EnemySystem } from './enemy.js';
 import { MAPS, getMap } from './maps.js';
 import { World, worldTerrainHeight, worldReady, WEATHER_PRESETS } from './world.js';
@@ -14,9 +14,10 @@ import { VoiceGuide } from './voice.js';
 import { SoundEngine } from './audio.js';
 import { Hangar } from './hangar.js';
 import { Explosion } from './explosion.js';
-import { MissileSystem } from './missiles.js';
+import { MissileSystem, LOCK_RANGE, LOCK_COS, GUN_RANGE, GUN_COS } from './missiles.js';
 import { NavController, listRunways, getRunwayInfo } from './nav.js';
 import { GroundMode } from './ground.js';
+import { ParachuteMode } from './parachute.js';
 import { QUALITY_PRESET, QUALITY_TIERS, applyQualityTier, IS_PHONE } from './device.js';
 import { applyTargetDamage } from './damage.js';
 import { createFlightLog, sampleFlight, markEvent, logSummary, exportLogCSV, exportReportPNG, downloadText } from './flightlog.js';
@@ -103,6 +104,7 @@ const explosion = new Explosion(scene);
 let missiles = null;      // 战斗机导弹系统
 let nav = null;           // 自动导航 / 掉头 / 降落
 let ground = null;        // 地面人物步行与车辆驾驶
+let chute = null;         // 飞行中途跳伞模式
 let clearMoveKeys = () => {}; // 切换飞行/地面时清空摇杆键盘按住状态
 let enemy = null;         // 敌军演习系统（EnemySystem）
 let enemyHudSig = '';     // 敌军 HUD 上次渲染特征，避免每帧重排 DOM
@@ -111,6 +113,9 @@ const _arrowCamDir = new THREE.Vector3();
 let threatVoiceAt = 0;
 let threatAlarmAt = 0;
 let nearWarnAt = 0;
+let rangeLockAt = 0;
+let lastRangeTargetId = null;
+let lastRangeSig = '';
 let lastEnemyGunSfx = 0;
 let lastEnemyFireSfx = 0;
 let lastWingFireSfx = 0;
@@ -134,6 +139,18 @@ const show = (id, visible) => {
   }
   node.classList.toggle('hidden', !visible);
 };
+
+const groundStickEl = el('ground-stick');
+const groundStickHome = groundStickEl?.parentElement || null;
+/** 复用同一只万向摇杆：地面模式与伞降模式之间搬运 DOM，保持指针事件绑定不变 */
+function moveStickToChute() {
+  if (groundStickEl) el('chute-stick-slot')?.appendChild(groundStickEl);
+}
+function restoreStickToGround() {
+  if (groundStickEl && groundStickHome && groundStickEl.parentElement !== groundStickHome) {
+    groundStickHome.appendChild(groundStickEl);
+  }
+}
 
 function hideLoading() {
   const node = el('loading');
@@ -708,7 +725,7 @@ function setPreviewSpecs(keys, vals, badge) {
 
 /** 首页中央 3D 模拟展示：按当前 Tab 与选择实时切换 */
 function refreshMenuPreview(force = false) {
-  if (phase !== 'menu' || !hangar?.renderer || activeMenuTab === 'planes') return;
+  if (phase !== 'menu' || !hangar?.renderer || activeMenuTab === 'planes' || activeMenuTab === 'parent') return;
   const key = activeMenuTab === 'vehicles' ? `veh:${store.vehicle}`
     : activeMenuTab === 'maps' ? `map:${store.map}`
       : activeMenuTab === 'weather' ? `wx:${store.weather}:${store.hour}`
@@ -761,6 +778,13 @@ function startMission(spawn = null, planeId = null) {
   sfx.start();
   show('pause-modal', false);
   pauseReason = null;
+  chute?.dispose();
+  chute = null;
+  show('chute-hud', false);
+  show('eject-modal', false);
+  restoreStickToGround();
+  el('ground-exit')?.classList.remove('hidden');
+  document.body.classList.remove('in-chute');
   world.clearMarkers();
   // 成就统计：起飞次数、机型、天气、夜航
   store.stats.flights += 1;
@@ -1246,10 +1270,19 @@ function triggerCrash(reason = '') {
   lastSummary = logSummary(flightLog, { stars: 0, crashed: true });
   show('crash-flash', true);
   setTimeout(() => show('crash-flash', false), 350);
-  setPhaseBanner(reason ? `CRASH · ${reason}` : 'CRASH · 发生碰撞');
-  if (reason) {
-    const p = el('crash-modal').querySelector('p');
-    if (p) p.textContent = `没关系，小机长！${reason}。我们再飞一次，这次一定会更稳！`;
+  const shotDown = /击落|击中|导弹|敌军|敌机/.test(reason || '');
+  setPhaseBanner(shotDown ? `HIT · ${reason}` : (reason ? `CRASH · ${reason}` : 'CRASH · 发生碰撞'));
+  const kicker = el('crash-kicker'), title = el('crash-title'), p = el('crash-modal')?.querySelector('p');
+  if (shotDown) {
+    if (kicker) kicker.textContent = 'HIT · 被击中提醒';
+    if (title) title.textContent = '飞机被击中啦';
+    if (p) p.textContent = `没关系，小机长！${reason}。下次记得按「干扰弹」或急转弯躲避哦！`;
+  } else {
+    if (kicker) kicker.textContent = 'CRASH · 碰撞提醒';
+    if (title) title.textContent = '飞机撞到啦';
+    if (p) p.textContent = reason
+      ? `没关系，小机长！${reason}。我们再飞一次，这次一定会更稳！`
+      : '没关系，小机长！每次失败都是练习的一部分。我们再飞一次，这次一定会更稳！';
   }
   voice.chime('warn');
   voice.say(reason ? `${reason}，我们再试一次` : '发生碰撞，请重试', { force: true });
@@ -1264,6 +1297,7 @@ function finishMission() {
   phase = 'result';
   el('enemy-panel')?.classList.add('hidden');
   el('threat-bar')?.classList.add('hidden');
+  el('range-hint')?.classList.add('hidden');
   voice.stop();
   sfx.silence();
 
@@ -1307,6 +1341,12 @@ function backToMenu() {
   disposeEnemy();
   updateEnemyHUD();
   el('damage-flash')?.classList.remove('show');
+  chute?.dispose();
+  chute = null;
+  show('chute-hud', false);
+  show('eject-modal', false);
+  restoreStickToGround();
+  document.body.classList.remove('in-chute');
   ground?.stop();
   show('ground-hud', false);
   show('nav-modal', false);
@@ -1473,61 +1513,58 @@ function toggleAP(axis) {
   updateAdvancedHUD();
 }
 
-/* ---------- 家长锁与休息提醒 ---------- */
+/* ---------- 家长锁（首页独立 Tag + 算术问答）与休息提醒 ---------- */
 let parentQuestion = null;
-let gearPressTimer = null;
 
-function openParent() {
-  if (!el('parent-modal')?.classList.contains('hidden')) return;
+/** 切到「家长」Tag 或离开时重新上锁：每次展示设置都需先答对算术题 */
+function openParentGate() {
   const a = 3 + Math.floor(Math.random() * 8);
   const b = 2 + Math.floor(Math.random() * 9);
   parentQuestion = a + b;
   el('parent-question').textContent = `请回答：${a} + ${b} = ？`;
   el('parent-answer').value = '';
+  el('parent-gate-hint').textContent = '答对后可调整操作档位、休息提醒与音量；切走再回来需重新答题';
+  el('parent-gate').classList.remove('hidden');
   el('parent-controls').classList.add('hidden');
-  el('parent-ok').textContent = '确认';
-  show('parent-modal', true);
-  setTimeout(() => el('parent-answer').focus(), 100);
+  setTimeout(() => el('parent-answer')?.focus(), 80);
 }
 
-el('gear-btn').onclick = () => openParent();
-el('gear-btn').addEventListener('pointerdown', () => {
-  gearPressTimer = setTimeout(openParent, 1600);
-});
-const cancelGear = () => clearTimeout(gearPressTimer);
-el('gear-btn').addEventListener('pointerup', cancelGear);
-el('gear-btn').addEventListener('pointerleave', cancelGear);
-el('gear-btn').addEventListener('pointercancel', cancelGear);
-
 el('parent-ok').onclick = () => {
-  if (el('parent-controls').classList.contains('hidden')) {
-    if (Number(el('parent-answer').value) === parentQuestion) {
-      el('parent-question').textContent = '设置已解锁';
-      el('parent-controls').classList.remove('hidden');
-      el('setting-mode').value = store.mode;
-      el('setting-rest').value = String(store.restMinutes);
-      el('setting-volume').value = String(store.volume);
-    } else {
-      showAlert('答案不对哦，请再试一次');
-      el('parent-answer').value = '';
-    }
+  if (Number(el('parent-answer').value) === parentQuestion) {
+    el('parent-gate').classList.add('hidden');
+    el('parent-controls').classList.remove('hidden');
+    el('setting-mode').value = store.mode;
+    el('setting-rest').value = String(store.restMinutes);
+    el('setting-volume').value = String(store.volume);
+    sfx.cue('ui');
   } else {
-    store.mode = el('setting-mode').value;
-    store.restMinutes = Number(el('setting-rest').value);
-    store.volume = Number(el('setting-volume').value);
-    voice.volume = store.volume;
-sfx.setVolume(store.volume);
-    save(store);
-    if (flight && cockpit) {
-      flight.mode = MODES[store.mode];
-      cockpit.applyMode(flight.mode);
-      if (missionState) missionState.mode = flight.mode;
-    }
-    show('parent-modal', false);
-    renderMenu();
+    showAlert('答案不对哦，请再试一次');
+    el('parent-gate-hint').textContent = '答案不对，请重新计算后再输入';
+    el('parent-answer').value = '';
+    el('parent-answer')?.focus();
   }
 };
-el('parent-cancel').onclick = () => show('parent-modal', false);
+el('parent-answer').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') el('parent-ok').click();
+});
+
+function saveParentSettings() {
+  store.mode = el('setting-mode').value;
+  store.restMinutes = Number(el('setting-rest').value);
+  store.volume = Number(el('setting-volume').value);
+  voice.volume = store.volume;
+  sfx.setVolume(store.volume);
+  save(store);
+  if (flight && cockpit) {
+    flight.mode = MODES[store.mode];
+    cockpit.applyMode(flight.mode);
+    if (missionState) missionState.mode = flight.mode;
+  }
+  sfx.cue('ok');
+  showAlert('家长设置已保存');
+  renderMenu();
+}
+el('parent-save').onclick = saveParentSettings;
 el('parent-reset').onclick = () => {
   store.stars = 0;
   store.mode = 'L1';
@@ -2073,7 +2110,59 @@ function fireFlares() {
   return r;
 }
 
-/** 敌军 HUD：左侧战况面板 + 顶部威胁警告条（导弹来袭 / 敌机接近 / 敌军接近） */
+/** 前方可打击目标进入射程检测（与导弹/机炮锁定锥保持同一判定） */
+function findInRangeTarget() {
+  if (!missiles || !flight || phase !== 'flying' || !missiles.unlimited) return null;
+  const yaw = flight.yaw || 0, pitch = flight.pitch || 0;
+  const fwd = new THREE.Vector3(
+    -Math.sin(yaw) * Math.cos(pitch),
+    Math.sin(pitch),
+    -Math.cos(yaw) * Math.cos(pitch)
+  );
+  let best = null, bestScore = Infinity;
+  for (const t of missiles.getTargets()) {
+    const to = t.position.clone().sub(flight.pos);
+    const d = to.length();
+    if (d > LOCK_RANGE || d < 1) continue;
+    const cos = to.dot(fwd) / d;
+    if (cos < LOCK_COS) continue;
+    const score = d * (1.5 - cos);
+    if (score < bestScore) {
+      bestScore = score;
+      best = { target: t, dist: d, cos, gun: d <= GUN_RANGE && cos >= GUN_COS };
+    }
+  }
+  return best;
+}
+
+/** 射程提示：无论敌军模式是否开启，只要有可打击目标进入前方锁定锥就提示 */
+function updateRangeHint() {
+  const box = el('range-hint');
+  if (!box) return;
+  const inRange = findInRangeTarget();
+  box.classList.toggle('hidden', !inRange);
+  if (!inRange) {
+    lastRangeSig = '';
+    lastRangeTargetId = null;
+    return;
+  }
+  const weapon = inRange.gun ? '导弹 / 机炮' : '导弹';
+  const sig = `${inRange.target.id}|${weapon}|${Math.round(inRange.dist / 25)}`;
+  if (sig !== lastRangeSig) {
+    lastRangeSig = sig;
+    el('range-text').textContent = `🎯 目标进入射程：${inRange.target.name} · ${Math.round(inRange.dist)}m · 可发射${weapon}`;
+  }
+  box.classList.toggle('gun', !!inRange.gun);
+  const now = performance.now();
+  if (inRange.target.id !== lastRangeTargetId && now - rangeLockAt > 1800) {
+    lastRangeTargetId = inRange.target.id;
+    rangeLockAt = now;
+    sfx.cue('lock');
+    voice.subtitle('目标进入射程，可以开火');
+  }
+}
+
+/** 敌军 HUD：左侧战况面板 + 顶部威胁警告条 */
 function updateEnemyHUD() {
   const panel = el('enemy-panel'), bar = el('threat-bar');
   if (!panel || !bar) return;
@@ -2109,8 +2198,8 @@ function updateEnemyHUD() {
     barTxt = `⚠ 敌机接近 · ${st.near.name} ${Math.round(st.near.dist)}m`;
     barCls = 'near';
     if (now - nearWarnAt > 2600) { nearWarnAt = now; sfx.cue('warn'); }
-  } else if (st.near && st.near.kind === 'soldier' && st.near.dist < 140) {
-    barTxt = `⚠ 敌军接近 · ${Math.round(st.near.dist)}m · 按「打击」或「开枪」反击`;
+  } else if (st.near && (st.near.kind === 'soldier' || st.near.kind === 'vehicle') && st.near.dist < 140) {
+    barTxt = `⚠ ${st.near.kind === 'vehicle' ? '敌军战车' : '敌军'}接近 · ${Math.round(st.near.dist)}m · 按「打击」或「投掷」反击`;
     barCls = 'near';
     if (now - nearWarnAt > 2600) { nearWarnAt = now; sfx.cue('warn'); }
   }
@@ -2122,7 +2211,7 @@ function updateEnemyHUD() {
   // ---- 战况面板（按特征串比对，变化才写 DOM） ----
   const hpPct = Math.max(0, Math.min(100, Math.round(st.playerHp / st.playerMaxHp * 100)));
   const sig = [st.levelId, st.kills, st.losses, st.playerHp, st.playerMaxHp, st.fightersAlive, st.fightersTotal, st.soldiersAlive, st.soldiersTotal,
-    st.barrelsAlive, st.barrelsTotal, st.wingmenAlive, st.wingmenTotal].join('|');
+    st.barrelsAlive, st.barrelsTotal, st.vehiclesAlive, st.vehiclesTotal, st.wingmenAlive, st.wingmenTotal].join('|');
   if (sig !== enemyHudSig) {
     enemyHudSig = sig;
     el('ep-level').textContent = `${enemy.level.icon} 敌军 · ${st.levelName}`;
@@ -2134,6 +2223,7 @@ function updateEnemyHUD() {
     el('ep-wings').textContent = `${st.wingmenAlive}/${st.wingmenTotal}`;
     el('ep-soldiers').textContent = `${st.soldiersAlive}/${st.soldiersTotal}`;
     el('ep-barrels').textContent = `${st.barrelsAlive}/${st.barrelsTotal}`;
+    el('ep-vehicles').textContent = `${st.vehiclesAlive}/${st.vehiclesTotal}`;
     el('ep-flares').textContent = st.flareUnlimited ? '∞ 无限' : `${st.flareCharges}/${st.flareMax}`;
     el('ep-flares').title = '干扰弹无限，仅 1 秒发射冷却';
   }
@@ -2176,9 +2266,21 @@ function updateEnemyArrows() {
   const ux = _arrowCamDir.x / fl, uz = _arrowCamDir.z / fl;
   const rx = -uz, rz = ux; // 屏幕右方向（Three.js 右手系）
   const cam = camera.position;
+  // 正前方射程内敌机箭头高亮为青绿色，配合射程提示一眼找到可锁定目标
+  const inRangeIds = new Set();
+  if (flight && missiles?.unlimited && phase === 'flying') {
+    const yaw = flight.yaw || 0, pitch = flight.pitch || 0;
+    const fwd = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+    for (const f of live) {
+      const to = f.pos.clone().sub(flight.pos);
+      const d = to.length();
+      if (d <= LOCK_RANGE && d >= 1 && to.dot(fwd) / d >= LOCK_COS) inRangeIds.add(f.id);
+    }
+  }
   for (const f of live) {
     const node = layer.querySelector(`[data-id="${f.id}"]`);
     if (!node) continue;
+    node.classList.toggle('in-range', inRangeIds.has(f.id));
     const dx = f.pos.x - cam.x, dz = f.pos.z - cam.z;
     const dotF = dx * ux + dz * uz;
     const dotR = dx * rx + dz * rz;
@@ -2227,6 +2329,35 @@ function populateNavSelectors() {
   };
   fillRunways();
   apSel.onchange = () => { fillRunways(); save(store); };
+  // 平地降落点按与当前飞机的距离排序，支持平地机型可任选
+  const fsSel = el('nav-flatspot');
+  if (fsSel) {
+    const flatCapable = canFlatLand(flight?.config);
+    const fp = flight?.pos || { x: aps[0].x, z: aps[0].z };
+    const spots = (world.flatSpots || []).slice().sort((a, b) =>
+      Math.hypot(a.x - fp.x, a.z - fp.z) - Math.hypot(b.x - fp.x, b.z - fp.z));
+    fsSel.innerHTML = '';
+    if (!flatCapable) {
+      const o = document.createElement('option');
+      o.value = ''; o.textContent = '当前机型需跑道降落';
+      fsSel.appendChild(o);
+      fsSel.disabled = true;
+    } else if (!spots.length) {
+      const o = document.createElement('option');
+      o.value = ''; o.textContent = '附近暂无标记平地';
+      fsSel.appendChild(o);
+      fsSel.disabled = true;
+    } else {
+      fsSel.disabled = false;
+      spots.forEach((s, i) => {
+        const o = document.createElement('option');
+        o.value = String(i);
+        const d = Math.round(Math.hypot(s.x - fp.x, s.z - fp.z));
+        o.textContent = `${s.name} · ${(d / 1000).toFixed(1)}km`;
+        fsSel.appendChild(o);
+      });
+    }
+  }
   rwSel.onchange = () => {
     selectedRunway = { airport: apSel.value, index: Number(rwSel.value) };
     const r = getRunwayInfo(aps.find(a => a.id === apSel.value), selectedRunway.index);
@@ -2269,10 +2400,12 @@ function runNavAction(action) {
   updateNavHUD();
 }
 
-/** 一键就近降落：搜索最近平坦区域，点亮安全降落区并自动引导接地刹停 */
-function runQuickLand() {
+/** 一键就近降落：搜索最近平坦区域（含命名平地降落点），点亮安全区并自动引导接地刹停 */
+function runQuickLand(forcedSpot = null) {
   if (phase !== 'flying' || !flight || crashed) return;
-  const spot = world.findFlatLandingSpot(flight.pos, flight.yaw);
+  const spot = forcedSpot || world.findFlatLandingSpot(flight.pos, flight.yaw, {
+    flatCapable: canFlatLand(flight.config)
+  });
   if (!spot) {
     showAlert('附近没有足够平坦的降落点，请继续飞行寻找', 1800);
     voice.subtitle('未找到平坦降落点');
@@ -2288,9 +2421,21 @@ function runQuickLand() {
 
 el('quick-land').addEventListener('pointerdown', (e) => {
   e.preventDefault(); e.stopPropagation();
-  runQuickLand();
+  runQuickLand(null);
 });
 el('nav-quickland').onclick = () => { show('nav-modal', false); runQuickLand(); };
+el('nav-flatland').onclick = () => {
+  show('nav-modal', false);
+  if (!canFlatLand(flight?.config)) {
+    showAlert('🌿 当前机型需要跑道降落，换用小型/公务/战斗机可体验平地降落', 2200);
+    return;
+  }
+  const spots = (world.flatSpots || []).slice().sort((a, b) =>
+    Math.hypot(a.x - flight.pos.x, a.z - flight.pos.z) - Math.hypot(b.x - flight.pos.x, b.z - flight.pos.z));
+  const idx = Number(el('nav-flatspot')?.value ?? 0);
+  const spot = spots[idx] || spots[0];
+  if (spot) runQuickLand(spot);
+};
 
 el('nav-toggle').onclick = () => {
   if (phase !== 'flying' || ground?.active) return;
@@ -2317,6 +2462,13 @@ el('nav-off').onclick = () => { runNavAction('off'); show('nav-modal', false); }
       for (const pane of document.querySelectorAll('.menu-tab-pane')) {
         pane.classList.toggle('active', pane.dataset.tab === name);
       }
+      if (name === 'parent') {
+        openParentGate();
+      } else {
+        // 离开家长 Tab 立即重新上锁，孩子切回来无法直接看到设置
+        el('parent-gate')?.classList.remove('hidden');
+        el('parent-controls')?.classList.add('hidden');
+      }
       if (name === 'planes') {
         if (store.startMode !== 'plane') { store.startMode = 'plane'; save(store); renderMenu(); }
         const p = PLANES.find(x => x.id === store.plane) || PLANES[0];
@@ -2324,7 +2476,7 @@ el('nav-off').onclick = () => { runNavAction('off'); show('nav-modal', false); }
         el('preview-badge').textContent = '✈ 3D 机库预览';
         hangar.previewKind = 'planes';
         hangar.resize();
-      } else {
+      } else if (name !== 'parent') {
         refreshMenuPreview(true);
       }
     });
@@ -2396,6 +2548,10 @@ function ensureGround() {
 
 function toggleGroundMode() {
   if ((phase !== 'flying' && phase !== 'ground') || !flight) return;
+  if (flight.ejected) {
+    showAlert('这架飞机已无人，请登上停放飞机或返回机库', 1800);
+    return;
+  }
   clearMoveKeys();
   sfx.cue('board');
   if (ground?.active) {
@@ -2433,6 +2589,105 @@ function toggleGroundMode() {
 }
 el('ground-toggle').onclick = toggleGroundMode;
 el('ground-exit').onclick = () => toggleGroundMode();
+
+/* ---------- 飞行中途跳伞：伞降操控 + 无人飞机自动降落 ---------- */
+function startParachute() {
+  if (phase !== 'flying' || !flight || crashed || chute) return;
+  show('eject-modal', false);
+  const agl = flight.pos.y - world.groundHeight(flight.pos.x, flight.pos.z);
+  if (flight.onGround || agl < 45) {
+    showAlert('飞到 45 米以上再跳伞哦', 1800);
+    voice.subtitle('飞高一点再跳伞');
+    return;
+  }
+  clearMoveKeys();
+  nav?.cancel(flight);
+  cockpit?.clearHeldInputs();
+  // 无人飞机立即接通就近自动降落（跑道或平地降落点）
+  const spot = world.findFlatLandingSpot(flight.pos, flight.yaw, {
+    flatCapable: canFlatLand(flight.config)
+  });
+  if (spot) {
+    world.showLandingZone(spot);
+    nav.startQuickLand(flight, spot);
+  } else {
+    nav.startCruise(flight, selectedRunway.airport, selectedRunway.index, true);
+  }
+  chute = new ParachuteMode({
+    scene, world, flight, nav, stepFlight,
+    hooks: {
+      getGuide: () => ({ phase: missionState?.phase, target: missionState?.guideTarget }),
+      onCanopy: (open) => {
+        sfx.cue(open ? 'board' : 'ui');
+        voice.subtitle(open ? '降落伞打开啦，慢慢滑翔吧' : '收起降落伞');
+      },
+      onPlaneLanded: () => {
+        world.clearLandingZone();
+        el('quick-land')?.classList.remove('active');
+        showAlert('🛬 飞机已自动安全降落', 1800);
+        voice.subtitle('无人飞机已自动降落');
+      },
+      onPlaneCrash: () => {
+        world.clearLandingZone();
+        el('quick-land')?.classList.remove('active');
+        if (aircraft) aircraft.root.visible = false;
+        explosion.trigger(flight.pos, 2.0);
+        sfx.explode();
+        showAlert('💥 无人飞机坠落了，别担心，用降落伞安全落地吧', 2400);
+        voice.subtitle('飞机坠落，降落伞会带你安全着陆');
+      },
+      onPlaneVisual: () => {
+        if (!aircraft) return;
+        aircraft.root.position.copy(flight.pos);
+        aircraft.root.rotation.set(flight.pitch, flight.yaw, flight.roll, 'YXZ');
+        updateAircraftVisuals(aircraft, flight, performance.now() / 1000);
+      },
+      onLanded: (pos, yaw) => onChuteLanded(pos, yaw)
+    }
+  });
+  phase = 'parachute';
+  show('hud', false);
+  show('nav-modal', false);
+  show('pause-modal', false);
+  show('chute-hud', true);
+  moveStickToChute();
+  document.body.classList.add('in-chute');
+  sfx.silence();
+  voice.say('跳伞啦！用摇杆控制方向，降落伞会带你安全落地', { force: true });
+  markEvent(flightLog, flightElapsed, '飞行中途跳伞');
+}
+
+function onChuteLanded(pos, yaw) {
+  if (!chute) return;
+  // 保留实例在后台继续托管无人飞机自动降落，只隐藏伞兵模型并归还摇杆
+  chute.hideVisual();
+  restoreStickToGround();
+  show('chute-hud', false);
+  document.body.classList.remove('in-chute');
+  show('hud', true);
+  show('cockpit', false);
+  const gm = ensureGround();
+  gm.start({ pos, yaw });
+  phase = 'ground';
+  // 跳伞后本架飞机已无人/坠落，禁止从地面 HUD 直接「返回飞行」
+  el('ground-exit')?.classList.add('hidden');
+  lastTime = performance.now();
+  clearMoveKeys();
+  updateGroundHUD();
+  showAlert('🪂 安全着陆！可以步行探索或登上停放飞机', 2200);
+  voice.say('安全着陆啦，去机场逛逛吧', { force: true });
+  markEvent(flightLog, flightElapsed, '跳伞安全着陆');
+}
+
+el('btn-parachute').addEventListener('pointerdown', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  if (phase !== 'flying' || !flight || crashed || chute) return;
+  show('eject-modal', true);
+});
+el('eject-cancel').onclick = () => show('eject-modal', false);
+el('eject-confirm').onclick = () => startParachute();
+el('btn-canopy').onclick = () => { if (chute) chute.toggleCanopy(); };
+el('chute-home').onclick = () => backToMenu();
 el('ground-action').onclick = () => {
   if (!ground?.active) return;
   const msg = ground.action();
@@ -2504,6 +2759,7 @@ window.addEventListener('keydown', (e) => {
     const maxR = stick.getBoundingClientRect().width * 0.34;
     knob.style.transform = `translate(${dx * maxR}px, ${-dy * maxR}px)`;
     ground?.setMove(dx, dy);
+    chute?.setSteer(dx, dy);
   };
   const applyKeys = () => {
     if (activeId !== null) return;
@@ -2555,8 +2811,15 @@ window.addEventListener('keydown', (e) => {
       e.preventDefault();
       if (down) keys.add(e.code); else keys.delete(e.code);
       applyKeys();
+    } else if (phase === 'parachute' && chute) {
+      e.preventDefault();
+      if (down) keys.add(e.code); else keys.delete(e.code);
+      applyKeys();
     }
   };
+  window.addEventListener('keydown', (e) => {
+    if (e.code === 'Space' && phase === 'parachute' && chute) { e.preventDefault(); chute.toggleCanopy(); }
+  });
   window.addEventListener('keydown', (e) => onMoveKey(e, true));
   window.addEventListener('keyup', (e) => onMoveKey(e, false));
   window.addEventListener('blur', () => {
@@ -2752,6 +3015,7 @@ function tick(now) {
   const dt = Math.min((now - lastTime) / 1000, 0.05);
   lastTime = now;
   document.body.classList.toggle('in-ground', phase === 'ground');
+  document.body.classList.toggle('in-chute', phase === 'parachute');
 
   if (phase === 'flying' && flight) {
     flightElapsed += dt;
@@ -2848,12 +3112,14 @@ function tick(now) {
       const ps = enemyPlayerState();
       if (ps) { enemy.update(dt, ps); updateEnemyHUD(); }
     }
+    updateRangeHint();
     // 小地图：每 3 帧刷新一次即可（地图不随帧率抖动）
     if (minimap && !el('minimap-panel').classList.contains('hidden')) {
       minimapTick = (minimapTick + 1) % 3;
       if (minimapTick === 0) minimap.draw(flight, missionState?.rings || []);
     }
   } else if (phase === 'ground' && ground?.active) {
+    chute?.updatePlaneOnly(dt);
     ground.update(dt, now / 1000);
     updateGroundHUD();
     sfx.updateGround(dt, { driving: ground.mode === 'vehicle', speed: ground.speed });
@@ -2866,6 +3132,27 @@ function tick(now) {
       const ps = enemyPlayerState();
       if (ps) { enemy.update(dt, ps); updateEnemyHUD(); }
     }
+    updateRangeHint();
+  } else if (phase === 'parachute' && chute) {
+    const c = chute;
+    const res = c.update(dt, flight?.pos);
+    if (chute === c) {
+      c.updateCamera(camera, dt);
+      el('chute-phase').textContent = c.canopyOpen ? '☂ 伞降滑翔' : '🪂 自由落体';
+      el('chute-alt').textContent = `高度 ${Math.round(res?.agl ?? 0)}m`;
+      el('btn-canopy').textContent = c.canopyOpen ? '✂ 收伞' : '☂ 开伞';
+    }
+    world.update(dt, c.pos, camera.position);
+    if (missiles) missiles.update(dt);
+    if (enemy) {
+      const ps = enemyPlayerState();
+      // 跳伞期间敌军继续巡逻，但不会把伞兵当作可击落目标
+      if (ps) { enemy.update(dt, { ...ps, alive: false }); updateEnemyHUD(); }
+    }
+    sfx.updateAmbient(dt, {
+      rain: WEATHER_PRESETS[store.weather]?.precip === 'rain' ? (store.weather === 'storm' ? 1 : 0.65) : 0,
+      thunder: store.weather === 'storm'
+    });
   } else if (phase === 'replay' && flight) {
     updateReplay(dt);
   } else if (phase === 'paused' && flight) {
@@ -3347,6 +3634,37 @@ window.__quickLand = () => {
   runQuickLand();
   return { spot: world.activeLandingZone, nav: flight?.nav, mode: flight?.nav?.mode };
 };
+window.__landDebug = () => ({
+  flatCapable: canFlatLand(flight?.config),
+  flatSpots: (world?.flatSpots || []).map(s => ({ name: s.name, x: Math.round(s.x), y: +s.y.toFixed(1), z: Math.round(s.z), spread: +s.spread.toFixed(1) })),
+  nearest: world?.activeLandingZone || null,
+  nav: flight?.nav || null
+});
+window.__chuteDebug = () => ({
+  phase,
+  eject: chute?.debugInfo() || null,
+  stickInChute: groundStickEl?.parentElement?.id === 'chute-stick-slot',
+  groundPos: ground?.active ? ground.character.position.toArray().map(v => +v.toFixed(1)) : null
+});
+window.__startParachute = () => { startParachute(); return window.__chuteDebug(); };
+window.__chuteStep = (seconds = 10, dt = 1 / 60) => {
+  let n = 0;
+  for (let t = 0; t < seconds && chute; t += dt) { chute.update(dt, flight?.pos); n++; }
+  return { steps: n, ...window.__chuteDebug() };
+};
+window.__chutePlaneStep = (seconds = 60, dt = 1 / 60) => {
+  let n = 0;
+  for (let t = 0; t < seconds && chute; t += dt) { chute.updatePlaneOnly(dt); n++; }
+  return { steps: n, ...window.__chuteDebug() };
+};
+window.__parentDebug = () => ({
+  activeTab: activeMenuTab,
+  question: document.getElementById('parent-question')?.textContent,
+  answer: parentQuestion,
+  gateOpen: !document.getElementById('parent-gate')?.classList.contains('hidden'),
+  controlsOpen: !document.getElementById('parent-controls')?.classList.contains('hidden'),
+  gearInHud: !!document.getElementById('gear-btn')
+});
 window.__hitBuilding = (x, y, z) => world.checkBuildingHit({ x, y, z }, 12);
 window.__simSteps = (n = 60, dt = 1 / 60) => {
   for (let i = 0; i < n && flight && !crashed; i++) {
@@ -3413,7 +3731,8 @@ window.__enemyHit = (kind = 'plane', damage = 1, index = 0) => {
   const arr = kind === 'plane' || kind === 'fighter' ? e.fighters
     : kind === 'soldier' ? e.soldiers
       : kind === 'barrel' ? e.barrels
-        : kind === 'wingman' ? e.wingmen : [];
+        : kind === 'vehicle' ? e.vehicles
+          : kind === 'wingman' ? e.wingmen : [];
   const ent = arr[index];
   if (!ent) return null;
   const t = ent.ref || ent;
@@ -3537,4 +3856,55 @@ window.__groundAimAt = (kind = 'car', idx = 0) => {
   ground.updatePrompt();
   updateGroundHUD();
   return { id: e.ref.id, name: e.name, dist: +Math.hypot(x - p.x, z - p.z).toFixed(1) };
+};
+window.__npcDebug = () => {
+  const people = (world?.life?.entities || []).filter(e => e.kind === 'person');
+  const p = ground?.active ? ground.character.position : null;
+  const near = people.filter(e => e.alive && p && Math.hypot(e.holder.position.x - p.x, e.holder.position.z - p.z) < 120);
+  return {
+    total: people.length, alive: people.filter(e => e.alive).length,
+    near: near.length,
+    sample: near.slice(0, 6).map(e => ({ id: e.ref.id, name: e.name, hp: e.hp, stage: e.stage,
+      pos: e.holder.position.toArray().map(v => +v.toFixed(1)) }))
+  };
+};
+window.__rangeDebug = () => {
+  updateRangeHint();
+  const r = findInRangeTarget();
+  return {
+    show: !el('range-hint')?.classList.contains('hidden'),
+    text: el('range-text')?.textContent || '',
+    cue: sfx.lastCue,
+    target: r ? { id: r.target.id, name: r.target.name, dist: Math.round(r.dist), gun: r.gun } : null,
+    inRangeArrows: [...(el('enemy-arrow-layer')?.querySelectorAll('.enemy-arrow.in-range') || [])].map(a => a.dataset.id)
+  };
+};
+window.__respawnDebug = () => {
+  const life = world?.life?.entities || [];
+  const traffic = world?.traffic?.planes || [];
+  return {
+    lifeDead: life.filter(e => !e.alive).map(e => ({ kind: e.kind, in: +(e.respawnAt - world.life.clock).toFixed(1) })).slice(0, 8),
+    trafficDead: traffic.filter(p => !p.alive).map(p => ({ name: p.ref.name, in: +(p.respawnAt - world.traffic.clock).toFixed(1) })),
+    enemyDead: enemy ? [...enemy.fighters, ...enemy.soldiers, ...enemy.barrels, ...enemy.vehicles]
+      .filter(e => !e.alive).map(e => ({ type: e.type, in: +(e.respawnAt - enemy.clock).toFixed(1) })) : []
+  };
+};
+window.__jetDebug = () => {
+  const jets = aircraft?.parts?.jets || [];
+  return jets.map(j => ({
+    visible: j.group.visible,
+    power: +j.outer.material.uniforms.uPower.value.toFixed(2),
+    boost: +j.outer.material.uniforms.uBoost.value.toFixed(2),
+    halo: +j.halo.material.opacity.toFixed(2),
+    diamonds: j.diamonds.filter(d => d.visible).length
+  }));
+};
+window.__armDebug = () => ({
+  armR: +(ground?.armR?.rotation.x ?? 0).toFixed(3),
+  gunPivot: +(ground?.gunPivot?.rotation.x ?? 0).toFixed(3),
+  armSwing: +(ground?.armSwing ?? 0).toFixed(3)
+});
+window.__crashReason = (reason = '被敌军导弹击落') => {
+  triggerCrash(reason);
+  return { kicker: el('crash-kicker')?.textContent, title: el('crash-title')?.textContent, desc: el('crash-modal')?.querySelector('p')?.textContent };
 };
