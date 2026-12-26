@@ -149,6 +149,7 @@ const net = new NetSession();
 const MP_BUILD = 'xm-mp-1';
 let mp = null;
 let mpMode = 'coop';
+let guestLocal = null; // 联机客机本地操纵杆（与主机快照回放隔离，避免油门反馈抖动）
 
 /**
  * 多点触控安全的按钮绑定：用 pointerdown 直接响应，避免 iOS Safari 在另一指按住摇杆时
@@ -1206,7 +1207,7 @@ function startMission(spawn = null, planeId = null) {
       : `${planeConfig.name}，准备起飞`;
     if (phase === 'flying') voice.say(opening, { priority: true });
     if (mp?.active && phase === 'flying') {
-      if (mp.role === 'host') mp.setupHost({ planeId: store.plane, mode: mpMode });
+      if (mp.role === 'host') mp.setupHost({ planeId: mp.guestPlaneId || store.plane, mode: mpMode });
       else mp.setupGuest({ planeId: store.plane });
       mp.running = true;
       mpUpdateHud();
@@ -1218,11 +1219,11 @@ function startMission(spawn = null, planeId = null) {
   });
 }
 
-/** 语音播报用的目标简称：去掉航班编号与末尾序号，保留机型，读起来简短清楚 */
+/** 语音播报用的目标简称：仅去掉 XM 航班编号，完整保留「波音 737 / 空客 A320」等具体机型 */
 function voiceTargetName(name = '') {
   return String(name)
     .replace(/^XM\d+\s*/, '')
-    .replace(/\s+\d+$/, '')
+    .replace(/\s+#\d+$/, '')
     .trim() || '目标';
 }
 
@@ -1974,8 +1975,10 @@ el('aux-panel')?.addEventListener('pointerdown', () => {
 }, true);
 
 /* ---------- 暂停菜单与成就墙 ---------- */
+let pauseReturnPhase = 'flying';
 function pauseGame(reason = 'manual') {
-  if (phase !== 'flying' || crashed) return;
+  if ((phase !== 'flying' && phase !== 'ground' && phase !== 'parachute') || crashed) return;
+  pauseReturnPhase = phase;
   phase = 'paused';
   clearGunHold();
   pauseReason = reason;
@@ -1992,7 +1995,7 @@ function pauseGame(reason = 'manual') {
 
 function resumeGame() {
   if (phase !== 'paused') return;
-  phase = 'flying';
+  phase = pauseReturnPhase || 'flying';
   pauseReason = null;
   lastTime = performance.now();
   accumulator = 0;
@@ -3055,12 +3058,15 @@ function startParachute() {
     }
   });
   phase = 'parachute';
-  show('hud', false);
+  // 保留 HUD 顶部通用操作按钮（暂停 / 视角 / 更多 / 静音 / 主页），只隐藏飞行专属面板
+  show('hud', true);
+  show('cockpit', false);
+  document.body.classList.add('in-chute');
+  updateHudButtons();
   show('nav-modal', false);
   show('pause-modal', false);
   show('chute-hud', true);
   moveStickToChute();
-  document.body.classList.add('in-chute');
   sfx.silence();
   voice.say('跳伞', { priority: true });
   markEvent(flightLog, flightElapsed, '飞行中途跳伞');
@@ -3074,10 +3080,15 @@ function onChuteLanded(pos, yaw) {
   show('chute-hud', false);
   document.body.classList.remove('in-chute');
   show('hud', true);
+  show('ground-hud', true);
   show('cockpit', false);
+  setPhaseBanner('GROUND · 地面探索');
+  const gt = el('guide-text');
+  if (gt) gt.textContent = '地面自由探索';
   const gm = ensureGround();
   gm.start({ pos, yaw });
   phase = 'ground';
+  updateHudButtons();
   // 跳伞后本架飞机已无人/坠落，禁止从地面 HUD 直接「返回飞行」
   el('ground-exit')?.classList.add('hidden');
   lastTime = performance.now();
@@ -3100,9 +3111,13 @@ function updateHudButtons() {
   const agl = flight ? flight.pos.y - world.groundHeight(flight.pos.x, flight.pos.z) : 0;
   const show = (id, visible) => el(id)?.classList.toggle('hidden', !visible);
 
-  // 环境快捷条：暂停 / 视角 / 进阶仪表 / 导航只在飞行驾驶阶段有意义
-  show('pause-btn', flying);
-  show('view-cycle', flying);
+  // 通用顶部按钮：飞行 / 地面 / 跳伞全程保留，杜绝「跳伞或落地后顶部按钮全不见」
+  const activeSession = phase === 'flying' || phase === 'ground' || phase === 'parachute';
+  show('pause-btn', activeSession && !crashed && !mp?.active);
+  show('view-cycle', activeSession);
+  show('minimap-toggle', activeSession);
+  show('weather-cycle', activeSession);
+  show('hour-cycle', activeSession);
   show('view-reset', flying);
   show('adv-toggle', flying);
   show('nav-toggle', flying);
@@ -3399,6 +3414,7 @@ function mpEnsureSession() {
     getMissiles: () => missiles,
     getEnemy: () => enemy,
     hooks: {
+      getLocalInput: () => guestLocal,
       onSetup: (mode) => {
         mpSetStatus(`房间 ${net.roomCode} · ${mode === 'versus' ? '对抗' : '合作'}已开始`, 'ok');
       },
@@ -3409,7 +3425,8 @@ function mpEnsureSession() {
             buildWorld(store.map);
             await worldReady();
           }
-          for (const k of ['mode', 'mission', 'weather', 'hour', 'enemyEnabled', 'enemyLevel', 'plane']) {
+          // 机型由队友自己首页选择，不跟随房主覆盖
+          for (const k of ['mode', 'mission', 'weather', 'hour', 'enemyEnabled', 'enemyLevel']) {
             if (cfg.store[k] !== undefined) store[k] = cfg.store[k];
           }
           save(store);
@@ -3450,6 +3467,8 @@ function mpEnsureSession() {
     if (mp?.role === 'guest') mp.applySnapshot(data);
   });
   net.on('peer', () => {
+    // 数据通道真正打通后再次上报客机机型，确保房主按队友所选机型建模
+    if (net.role === 'guest') net.sendControl({ kind: 'join', planeId: mp?.guestPlaneId || store.plane });
     refreshMpUI();
     voice.say('队友已连接', { priority: true });
     mpUpdateHud();
@@ -3511,7 +3530,7 @@ async function mpOpenRoom(role) {
   try {
     const relay = (el('mp-relay')?.value || '').trim();
     try { if (relay) localStorage.setItem('xm-mp-relay', relay); } catch (_) {}
-    await net.open({ code, role, mode: mpMode, build: MP_BUILD, relay });
+    await net.open({ code, role, mode: mpMode, build: MP_BUILD, relay, planeId: store.plane });
     if (role === 'host') {
       el('mp-code').value = code;
       mpSetStatus(`房间 ${code} 已创建，把邀请链接发给队友`, 'ok');
@@ -3528,18 +3547,21 @@ async function mpOpenRoom(role) {
   }
 }
 
-function mpStartGame() {
+async function mpStartGame() {
   if (!net.room || net.role !== 'host') return;
   if (!net.connected) {
     mpSetStatus('等待队友加入后再开始', 'warn');
     return;
   }
+  // 主机侧以队友实际选择的机型生成权威客机，避免 Guest 被强制换成房主机型
+  const guestPlane = mp?.guestPlaneId || store.plane;
+  await mp?.ensureGuestPlane?.(guestPlane);
   net.sendControl({
-    kind: 'start', mode: mpMode, planeId: store.plane,
+    kind: 'start', mode: mpMode, planeId: guestPlane,
     store: {
       map: store.map, mode: store.mode, mission: store.mission,
       weather: store.weather, hour: store.hour,
-      enemyEnabled: store.enemyEnabled, enemyLevel: store.enemyLevel, plane: store.plane
+      enemyEnabled: store.enemyEnabled, enemyLevel: store.enemyLevel
     }
   });
   show('menu', false);
@@ -3697,8 +3719,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     voice.stop();
     sfx.silence();
-    // 切后台自动暂停：避免 iOS 回收 WebGL 或返回时物理时间大跳变
-    if (phase === 'flying') pauseGame('manual');
+    // 切后台自动暂停：避免 iOS 回收 WebGL 或返回时物理时间大跳变；联机时不冻结主机，防止队友卡住
+    if (phase === 'flying' && !mp?.active) pauseGame('manual');
   }
 });
 
@@ -3792,12 +3814,23 @@ function tick(now) {
   lastTime = now;
   document.body.classList.toggle('in-ground', phase === 'ground');
   document.body.classList.toggle('in-chute', phase === 'parachute');
-  // 联机客机：不跑任何本地世界/物理逻辑，只上报输入并回放主机快照
+  // 联机客机：不跑任何本地世界/物理逻辑，只上报输入并插值回放主机快照
   if (mp?.active && mp.role === 'guest' && phase === 'flying' && flight) {
+    // 在快照回放覆盖前保存本地操纵杆，避免油门/起落架反馈环导致一顿一顿
+    guestLocal = {
+      throttle: flight.throttle, brakes: !!flight.brakes,
+      gear: flight.gear, flaps: flight.flaps
+    };
     mp.updateGuestInput(dt);
+    mp.interpolate(dt);
+    world.update(dt, flight.pos, flight.pos, false); // 只推进天空/波纹/地服/降水等环境动画
     missiles?.updateBursts(dt);
+    cockpit?.update();
     updateCamera(dt);
+    mp?.updateTags?.(camera);
     updateHudButtons();
+    updateBoostMissileHUD();
+    if (store.enemyEnabled) updateEnemyHUD();
     mpUpdateHud();
     updateAdaptiveResolution(dt);
     renderer.render(scene, camera);
@@ -3910,6 +3943,7 @@ function tick(now) {
     });
     world.update(dt, flight.pos, camera.position);
     mp?.updateHost?.(dt, now);
+    mp?.updateTags?.(camera);
     if (missiles) missiles.update(dt);
     if (enemy) {
       const ps = enemyPlayerState();
@@ -4865,10 +4899,39 @@ window.__mpDebug = () => ({
   net: net.debug(),
   mp: mp?.debug() || null,
   snapAcc: mp?.snapAcc ?? null,
+  snapQueue: mp?.snapQueue?.length || 0,
+  guestPlaneId: mp?.guestPlaneId || null,
+  guestCfg: mp?.guestCfg?.name || null,
+  hostPlaneId: mp?.hostPlaneId || null,
+  visibleTags: mp?.tags?.items?.filter(i => i.sprite.visible).length || 0,
+  guestMissileCount: mp?.guestMissiles?.missiles?.length || 0,
   phase,
   mode: mpMode,
   hud: el('mp-hud')?.classList.contains('hidden') ? 'hidden' : 'visible',
   gyroDisabled: el('ctrl-gyro')?.classList.contains('disabled'),
+  flightPos: flight ? flight.pos.toArray().map(v => +v.toFixed(1)) : null,
+  instSpeed: el('inst-speed')?.textContent,
+  missileBtnHidden: el('btn-missile')?.classList.contains('hidden'),
+  topButtons: ['pause-btn', 'view-cycle', 'env-more', 'minimap-toggle', 'weather-cycle',
+    'hour-cycle', 'adv-toggle', 'nav-toggle', 'ground-toggle', 'btn-parachute', 'quick-land']
+    .reduce((o, id) => { o[id] = !el(id)?.classList.contains('hidden'); return o; }, {}),
   vehicleBoost: ground ? { timer: +ground.boostTimer.toFixed(2), cd: +ground.boostCooldown.toFixed(2), speed: +ground.speed.toFixed(1) } : null
 });
-window.__voiceDebug = () => ({ lastText: voice.lastText, minGap: voice.minGap, enabled: voice.enabled });
+window.__voiceDebug = () => ({
+  lastText: voice.lastText, minGap: voice.minGap, enabled: voice.enabled,
+  names: ['XM218 波音 737', 'XM102 空客 A320', 'XM415 波音 747'].map(voiceTargetName)
+});
+window.__riverDebug = () => {
+  const path = world?.riverPaths?.[0]?.points || [];
+  let maxTurn = 0;
+  for (let i = 2; i < path.length; i++) {
+    const ax = path[i - 1].x - path[i - 2].x, az = path[i - 1].z - path[i - 2].z;
+    const bx = path[i].x - path[i - 1].x, bz = path[i].z - path[i - 1].z;
+    const la = Math.hypot(ax, az), lb = Math.hypot(bx, bz);
+    if (la > 0 && lb > 0) {
+      const deg = Math.acos(Math.max(-1, Math.min(1, (ax * bx + az * bz) / (la * lb)))) * 180 / Math.PI;
+      if (deg > maxTurn) maxTurn = deg;
+    }
+  }
+  return { count: world?.riverPaths?.length || 0, points: path.length, maxTurnDeg: +maxTurn.toFixed(2) };
+};

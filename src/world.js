@@ -1604,36 +1604,44 @@ export class World {
 
     for (const r of rivers) {
       const pts = [];
-      const N = 120;
+      const N = 240;
       const dx = (r.to[0] - r.from[0]) / N;
       const dz = (r.to[1] - r.from[1]) / N;
       const nx = -dz, nz = dx;
-      const len = Math.hypot(nx, nz);
+      const len = Math.hypot(nx, nz) || 1;
+      // 平滑多频正弦（固定相位），不再逐点随机抖动，彻底消除河道尖角
+      const p1 = rand() * Math.PI * 2;
+      const p2 = rand() * Math.PI * 2;
+      const p3 = rand() * Math.PI * 2;
       for (let i = 0; i <= N; i++) {
         const t = i / N;
-        const wobble = Math.sin(t * Math.PI * r.bend) * 1400 * (rand() * 0.5 + 0.6);
+        const wobble =
+          Math.sin(t * Math.PI * r.bend + p1) * 1150 +
+          Math.sin(t * Math.PI * (r.bend * 2.1) + p2) * 360 +
+          Math.sin(t * Math.PI * 1.15 + p3) * 220;
         const x = r.from[0] + dx * i + (nx / len) * wobble;
         const z = r.from[1] + dz * i + (nz / len) * wobble;
         pts.push(new THREE.Vector2(x, z));
       }
 
-      // 构建带状几何
+      // 构建圆润带状几何：法线取隔点中心差分，宽度平滑收放
       const positions = [];
       const indices = [];
       const uvs = [];
       for (let i = 0; i <= N; i++) {
         const cur = pts[i];
-        const prev = pts[Math.max(0, i - 1)];
-        const next = pts[Math.min(N, i + 1)];
+        const prev = pts[Math.max(0, i - 2)];
+        const next = pts[Math.min(N, i + 2)];
         const tx = next.x - prev.x, tz = next.y - prev.y;
         const tl = Math.hypot(tx, tz) || 1;
         const px = -tz / tl, pz = tx / tl;
-        const w = r.width * (0.55 + Math.sin(i * 0.21) * 0.2 + 0.45);
+        const t = i / N;
+        const w = r.width * (0.92 + Math.sin(t * Math.PI * 5 + p2) * 0.11 + Math.sin(t * Math.PI * 9 + p3) * 0.05);
         for (const side of [-1, 1]) {
           const x = cur.x + px * w * side;
           const z = cur.y + pz * w * side;
           positions.push(x, terrainHeight(x, z) + 3, z);
-          uvs.push(side > 0 ? 1 : 0, i / 6);
+          uvs.push(side > 0 ? 1 : 0, i / 12);
         }
       }
       for (let i = 0; i < N; i++) {
@@ -1900,7 +1908,7 @@ export class World {
   }
 
   /* ---------- 每帧更新 ---------- */
-  update(dt, planePos, lifeFocus = planePos) {
+  update(dt, planePos, lifeFocus = planePos, syncEntities = true) {
     this.clock = (this.clock || 0) + dt;
     for (const a of this.animated) {
       if (a.type === 'spin') a.obj.rotation.z += dt * 0.85;
@@ -1941,9 +1949,11 @@ export class World {
         n.offset.y = this.clock * 0.008 + Math.sin(this.clock * 0.11) * 0.04;
       }
     }
-    // AI 空中交通与自由世界动态生命
-    if (this.traffic) this.traffic.update(dt, planePos);
-    if (this.life) this.life.update(dt, lifeFocus || planePos);
+    // AI 空中交通与自由世界动态生命（联机客机只回放主机快照，不跑本地模拟）
+    if (syncEntities) {
+      if (this.traffic) this.traffic.update(dt, planePos);
+      if (this.life) this.life.update(dt, lifeFocus || planePos);
+    }
     if (this.damageFX) this.damageFX.update(dt);
     if (!planePos) return;
 

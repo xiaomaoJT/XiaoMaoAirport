@@ -1289,8 +1289,13 @@ body.in-ground #hud-top-center { display: none; }
   .ground-prompt { font-size: 11px; }
 }
 
-/* 跳伞模式：隐藏飞行仪表，只留伞降高度 / 开伞与摇杆 */
-body.in-chute #hud { display: none; }
+/* 跳伞模式：隐藏飞行仪表与座舱，保留顶部通用操作按钮与伞降 HUD */
+body.in-chute #hud .cockpit,
+body.in-chute #hud .hud-top-right .attitude,
+body.in-chute #hud .hud-top-right .instruments,
+body.in-chute #hud #hud-top-center,
+body.in-chute #hud #quick-land,
+body.in-chute #hud #btn-rev { display: none; }
 .env-chip.chute-chip { border-color: rgba(255, 181, 77, 0.42); color: var(--amber); }
 .env-chip.chute-chip:hover { background: rgba(255, 181, 77, 0.16); border-color: var(--amber); }
 .chute-hud { position: fixed; inset: 0; z-index: 14; pointer-events: none; }

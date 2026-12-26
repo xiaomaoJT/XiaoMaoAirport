@@ -2,11 +2,20 @@ import * as THREE from 'three';
 import { createFlightState, stepFlight } from './physics.js';
 import { createAircraft, updateAircraftVisuals } from './aircraft.js';
 import { PLANES } from './config.js';
+import { MpTagLayer } from './mp-tags.js';
 
 const Q = (n, s = 10) => Math.round((Number(n) || 0) * s);
 const UQ = (n, s = 10) => (Number(n) || 0) / s;
+const lerp = (a, b, t) => a + (b - a) * t;
+const lerpAngle = (a, b, t) => {
+  let d = b - a;
+  while (d > Math.PI) d -= Math.PI * 2;
+  while (d < -Math.PI) d += Math.PI * 2;
+  return a + d * t;
+};
 const SNAPSHOT_HZ = 20;
 const INPUT_HZ = 30;
+const INTERP_DELAY = 0.08; // 80ms 抖动缓冲：约 1.6 个快照间隔，消除 20Hz 阶跃卡顿
 const WIN_SCORE = 3;
 const RESPAWN_SEC = 2.5;
 
@@ -47,6 +56,18 @@ export class MultiplayerSession {
     this.guestState = null;    // 客机侧：本机输入容器（由现有摇杆/键盘驱动）
     this.guestPlaneId = PLANES[0].id;
     this._lastStage = new Map();
+    this.snapQueue = [];       // 客机侧：最近快照队列，按渲染时刻插值
+    this.fxRoot = new THREE.Group();
+    this.fxRoot.name = 'mp-guest-fx';
+    this.scene.add(this.fxRoot);
+    this.fxMissiles = [];
+    this.fxBursts = [];
+    this.fxTracers = [];
+    this.fxGeo = new THREE.CylinderGeometry(0.18, 0.22, 3.6, 6);
+    this.fxGeo.rotateX(Math.PI / 2);
+    this.fxBurstGeo = new THREE.IcosahedronGeometry(4.5, 1);
+    this.tags = new MpTagLayer(scene);
+    this.hostPlaneId = null;
   }
 
   get world() { return this.getWorld(); }
@@ -77,7 +98,11 @@ export class MultiplayerSession {
     this.events = [];
     this.latest = null;
     this.hostPos = null;
+    this.snapQueue.length = 0;
     this._lastStage.clear();
+    this.clearFx();
+    this.tags.clear();
+    this.hostPlaneId = null;
     this.clearRemote();
     if (this.guestAircraft) {
       try { this.scene.remove(this.guestAircraft.root); } catch (_) {}
@@ -94,50 +119,20 @@ export class MultiplayerSession {
     }
   }
 
-  /** 主机：开局后为客机创建第二架飞机与对抗目标引用 */
+  /** 主机：创建房间时初始化，队友机型以其本人首页选择为准 */
   async setupHost({ planeId, mode }) {
     this.reset();
     this.active = true;
     this.role = 'host';
     this.mode = mode || 'coop';
-    this.guestPlaneId = planeId || PLANES[0].id;
-    const cfg = PLANES.find(p => p.id === this.guestPlaneId) || PLANES[0];
+    await this.ensureGuestPlane(planeId);
     const host = this.getFlight();
     if (!host) return;
-
-    const spawn = host.pos.clone().add(new THREE.Vector3(140, 0, 90));
-    spawn.y = Math.max(spawn.y, this.world.groundHeight(spawn.x, spawn.z) + 1);
-    const g = createFlightState(cfg, spawn);
-    g.yaw = host.yaw;
-    g.groundHeight = (x, z) => this.world.groundHeight(x, z);
-    g.overRunway = (x, z) => this.world.isOverRunway(x, z) || this.world.isOverLandingZone(x, z);
-    if (this.world.windVector) g.wind.copy(this.world.windVector);
-    g.ilsTarget = host.ilsTarget;
-    this.guestFlight = g;
-
-    try {
-      const ac = await createAircraft(cfg);
-      this.guestAircraft = ac;
-      this.scene.add(ac.root);
-      ac.root.position.copy(g.pos);
-      ac.root.rotation.set(g.pitch, g.yaw, g.roll, 'YXZ');
-    } catch (e) { console.warn('[mp] guest aircraft', e); }
-
     const missiles = this.getMissiles?.();
-    if (missiles) {
-      this.guestMissiles = new missiles.constructor(this.scene, this.world.traffic, this.world.life);
-      this.guestMissiles.traffic = this.world.traffic;
-      this.guestMissiles.life = this.world.life;
-      this.guestMissiles.reset(cfg.role === 'fighter' ? (cfg.missiles || 8) : 8);
-      this.guestMissiles.onHit = missiles.onHit;
-      this.guestMissiles.onExpire = missiles.onExpire;
-      this.guestMissiles.providers = [...(missiles.providers || [])];
-    }
-
     const self = this;
     const makePlayerRef = (who, state, faction) => {
       const ref = {
-        id: `mp-${who}`, name: who === 'host' ? '房主' : '队友',
+        id: `mp-${who}`, name: who === 'host' ? '房主' : `队友 ${this.guestCfg?.name || ''}`,
         kind: 'player', radius: 20, position: state.pos,
         alive: true, faction, hp: 3, maxHp: 3, stage: 0,
         provider: {
@@ -147,7 +142,8 @@ export class MultiplayerSession {
             if (!ref.alive) return { destroyed: false, stage: ref.stage, hp: ref.hp, maxHp: ref.maxHp };
             ref.hp = Math.max(0, ref.hp - dmg);
             ref.stage = ref.hp <= 0 ? 3 : ref.hp <= 1 ? 2 : 1;
-            self.events.push({ type: 'hit', who, stage: ref.stage, name: `${who === 'host' ? '房主' : '队友'} ${cfg.name}` });
+            const pname = who === 'host' ? '房主' : `队友 ${self.guestCfg?.name || ''}`;
+            self.events.push({ type: 'hit', who, stage: ref.stage, name: pname });
             if (ref.hp <= 0) self._onPlayerDown(who);
             return { destroyed: ref.hp <= 0, stage: ref.stage, hp: ref.hp, maxHp: ref.maxHp };
           },
@@ -159,14 +155,65 @@ export class MultiplayerSession {
 
     if (this.mode === 'versus') {
       this.hostRef = makePlayerRef('host', host, 'enemy');
-      this.guestRef = makePlayerRef('guest', g, 'enemy');
+      this.guestRef = makePlayerRef('guest', this.guestFlight, 'enemy');
       if (missiles) missiles.providers.push({ __mpVirtual: true, getTargets: () => [this.guestRef] });
       if (this.guestMissiles) this.guestMissiles.providers.push({ __mpVirtual: true, getTargets: () => [this.hostRef] });
     } else {
       // 合作：队友是友方，不进入敌军/玩家的锁定池
-      this.guestRef = makePlayerRef('guest', g, 'friendly');
+      this.guestRef = makePlayerRef('guest', this.guestFlight, 'friendly');
     }
     this.hooks.onSetup?.(this.mode);
+  }
+
+  /** 主机：按队友实际选择的机型创建或重建权威飞行状态与 3D 模型 */
+  async ensureGuestPlane(planeId) {
+    const cfg = PLANES.find(p => p.id === planeId) || PLANES[0];
+    if (this.guestFlight && this.guestPlaneId === cfg.id) return;
+    const host = this.getFlight();
+    if (!host) return;
+    this.guestPlaneId = cfg.id;
+    this.guestCfg = cfg;
+
+    const spawn = host.pos.clone().add(new THREE.Vector3(140, 0, 90));
+    spawn.y = Math.max(spawn.y, this.world.groundHeight(spawn.x, spawn.z) + 1);
+    const g = createFlightState(cfg, spawn);
+    g.yaw = host.yaw;
+    g.groundHeight = (x, z) => this.world.groundHeight(x, z);
+    g.overRunway = (x, z) => this.world.isOverRunway(x, z) || this.world.isOverLandingZone(x, z);
+    if (this.world.windVector) g.wind.copy(this.world.windVector);
+    g.ilsTarget = host.ilsTarget;
+    this.guestFlight = g;
+    if (this.guestRef) this.guestRef.name = `队友 ${cfg.name}`;
+
+    if (this.guestAircraft) {
+      try { this.scene.remove(this.guestAircraft.root); } catch (_) {}
+      this.guestAircraft = null;
+    }
+    try {
+      const ac = await createAircraft(cfg);
+      this.guestAircraft = ac;
+      this.scene.add(ac.root);
+      ac.root.position.copy(g.pos);
+      ac.root.rotation.set(g.pitch, g.yaw, g.roll, 'YXZ');
+    } catch (e) { console.warn('[mp] guest aircraft', e); }
+
+    const missiles = this.getMissiles?.();
+    if (this.guestMissiles) {
+      try { this.guestMissiles.dispose?.(); } catch (_) {}
+      this.guestMissiles = null;
+    }
+    if (missiles) {
+      this.guestMissiles = new missiles.constructor(this.scene, this.world.traffic, this.world.life);
+      this.guestMissiles.traffic = this.world.traffic;
+      this.guestMissiles.life = this.world.life;
+      this.guestMissiles.reset(cfg.role === 'fighter' ? (cfg.missiles || 8) : 8);
+      this.guestMissiles.onHit = missiles.onHit;
+      this.guestMissiles.onExpire = missiles.onExpire;
+      this.guestMissiles.providers = [...(missiles.providers || [])];
+      if (this.mode === 'versus') {
+        this.guestMissiles.providers.push({ __mpVirtual: true, getTargets: () => this.hostRef });
+      }
+    }
   }
 
   /** 客机：只创建输入容器，不启动任何本地模拟 */
@@ -224,9 +271,9 @@ export class MultiplayerSession {
   }
 
   /** 主机：接收客机控制消息（选机型 / 准备） */
-  onControl(data) {
-    if (data.kind === 'join' && data.planeId && this.active) {
-      this.guestPlaneId = data.planeId;
+  async onControl(data) {
+    if (data.kind === 'join' && data.planeId && this.active && this.role === 'host') {
+      await this.ensureGuestPlane(data.planeId);
     }
     if (data.kind === 'start' && this.role === 'guest') {
       this.running = true;
@@ -272,9 +319,10 @@ export class MultiplayerSession {
           this.guestAircraft.root.rotation.set(g.pitch, g.yaw, g.roll, 'YXZ');
           updateAircraftVisuals(this.guestAircraft, g, now / 1000);
         }
-        // 客机武器由主机权威结算
+        // 客机武器由主机权威结算（推进导弹飞行、命中与爆炸）
         const wm = this.guestMissiles;
         if (wm) {
+          wm.update(dt);
           if (inp.boost && g.boostCooldown <= 0) {
             // 复用主机物理的 boost 计时
             g.boostTimer = 6;
@@ -305,14 +353,17 @@ export class MultiplayerSession {
     this.inpAcc = 0;
     const f = this.getFlight();
     if (!f) return;
+    // 本地操纵杆值由 hook 提供，避免把主机回放的油门/起落架又当输入回传造成抖动
+    const local = this.hooks.getLocalInput?.() || {};
+    const get = (k, fallback) => local[k] !== undefined ? local[k] : fallback;
     const inp = {
       pitch: Q(f.pitchInput, 1000) / 1000,
       roll: Q(f.rollInput, 1000) / 1000,
       yaw: Q(f.yawInput, 1000) / 1000,
-      throttle: Q(f.throttle, 100) / 100,
-      brakes: !!f.brakes,
-      gear: Q(f.gear, 100) / 100,
-      flaps: Q(f.flaps, 100) / 100,
+      throttle: Q(get('throttle', f.throttle), 100) / 100,
+      brakes: !!get('brakes', f.brakes),
+      gear: Q(get('gear', f.gear), 100) / 100,
+      flaps: Q(get('flaps', f.flaps), 100) / 100,
       boost: !!this._pendingBoost, missile: !!this._pendingMissile,
       gun: !!this._pendingGun, flare: !!this._pendingFlare,
       seq: (this.guestInput.seq || 0) + 1
@@ -377,90 +428,155 @@ export class MultiplayerSession {
       em: pack(enemy?.enemyMissiles, m => posRot(m.group || m.mesh)),
       mm: pack(missiles?.missiles, m => posRot(m.group || m.mesh)),
       mb: pack(missiles?.bursts, b => posRot(b.group, [Q(b.age, 100)])),
+      gm: pack(this.guestMissiles?.missiles, m => posRot(m.group || m.mesh)),
+      gb: pack(this.guestMissiles?.bursts, b => posRot(b.group, [Q(b.age, 100)])),
+      gt: pack(this.guestMissiles?.tracers, t => posRot(t.mesh)),
       wl: this.tick % 5 === 0 ? pack(this.world.life?.entities, e => posRot(e.holder, [e.stage || 0])) : null,
       evts: this.events.splice(0, this.events.length)
     };
     return snap;
   }
 
-  /** 客机：接收快照并应用到本地渲染对象（不推进任何本地逻辑） */
+  /** 客机：接收快照入队（离散事件立即分发，位置交给每帧插值） */
   applySnapshot(snap) {
     if (!this.active || this.role !== 'guest' || !snap) return;
     this.latest = snap;
+    this.snapQueue.push({ snap, at: performance.now() });
+    if (this.snapQueue.length > 4) this.snapQueue.shift();
+    for (const ev of snap.evts || []) this.hooks.onEvent?.(ev);
+  }
+
+  /** 客机每帧：在前后两份权威快照之间插值，消除 20Hz 快照带来的阶跃卡顿 */
+  interpolate(dt, now = performance.now()) {
+    if (!this.active || this.role !== 'guest') return;
+    const q = this.snapQueue;
+    if (!q.length) return;
+    const renderT = now - INTERP_DELAY * 1000;
+    let prev = q[0], curr = q[q.length - 1];
+    for (let i = 0; i < q.length - 1; i++) {
+      if (q[i].at <= renderT && q[i + 1].at >= renderT) { prev = q[i]; curr = q[i + 1]; break; }
+    }
+    const a = prev === curr ? 1 : Math.min(1, Math.max(0, (renderT - prev.at) / Math.max(1, curr.at - prev.at)));
+    this._renderInterpolated(prev.snap, curr.snap, a, now);
+  }
+
+  /** 按插值系数把两份快照渲染到本地对象，不推进任何本地模拟 */
+  _renderInterpolated(prev, curr, a, now) {
     const f = this.getFlight();
     const ac = this.getAircraft();
     if (!f) return;
-    for (const p of snap.p || []) {
+    const cp = curr.p || [], pp = prev.p || [];
+    if (cp[0]?.[1]) this.hostPlaneId = cp[0][1];
+    for (let i = 0; i < cp.length; i++) {
+      const p = cp[i];
       if (!p) continue;
-      const [who, planeId, x, y, z, pit, yaw, rol, speed, thr, hp, onGround, crashed] = p;
+      const o = pp[i];
+      const mix = (idx, s = 10) => o ? lerp(UQ(o[idx], s), UQ(p[idx], s), a) : UQ(p[idx], s);
+      const [who, planeId, , , , , yaw, , , , hp, onGround, crashed] = p;
+      const pos = new THREE.Vector3(mix(2), mix(3), mix(4));
+      const rot = [mix(5, 100), lerpAngle(UQ(o?.[6] ?? yaw, 100), UQ(yaw, 100), a), mix(7, 100)];
       if (who === 'host') {
-        const pos = new THREE.Vector3(UQ(x), UQ(y), UQ(z));
-        const rot = [UQ(pit, 100), UQ(yaw, 100), UQ(rol, 100)];
-        if (!this.hostPos) this.hostPos = pos.clone();
-        this.hostPos.lerp(pos, 0.42);
         // 远端房主飞机始终用独立模型渲染，避免覆盖客机本机座机与镜头
         this.ensureRemoteAircraft(planeId);
         const remote = this.remoteAircraft;
         if (remote) {
-          remote.root.position.copy(this.hostPos);
+          remote.root.position.copy(pos);
           remote.root.rotation.set(rot[0], rot[1], rot[2], 'YXZ');
           remote.root.visible = !crashed;
         }
       } else {
-        f.pos.set(UQ(x), UQ(y), UQ(z));
-        f.pitch = UQ(pit, 100);
-        f.yaw = UQ(yaw, 100);
-        f.roll = UQ(rol, 100);
-        f.speed = UQ(speed);
-        f.throttle = UQ(thr, 100);
+        f.pos.copy(pos);
+        f.pitch = rot[0];
+        f.yaw = rot[1];
+        f.roll = rot[2];
+        f.speed = mix(8);
+        f.throttle = mix(9, 100);
         f.hp = hp;
         f.onGround = !!onGround;
         f.crashed = !!crashed;
         if (ac) {
           ac.root.position.copy(f.pos);
           ac.root.rotation.set(f.pitch, f.yaw, f.roll, 'YXZ');
-          updateAircraftVisuals(ac, f, performance.now() / 1000);
+          updateAircraftVisuals(ac, f, now / 1000);
         }
       }
     }
 
-    const apply = (arr, get, getter, onExtra) => {
-      if (!arr) return;
-      for (let i = 0; i < arr.length && i < get().length; i++) {
-        const d = arr[i];
+    const apply = (cArr, pArr, get, getter, onExtra) => {
+      if (!cArr) return;
+      for (let i = 0; i < cArr.length && i < get().length; i++) {
+        const d = cArr[i];
         const o = get()[i];
         if (!d || !o) continue;
+        const pd = pArr?.[i];
         const target = getter(o);
         if (!target) continue;
-        target.position.set(UQ(d[0]), UQ(d[1]), UQ(d[2]));
-        if (o.rotation && d[3] !== undefined) o.rotation.y = UQ(d[3], 100);
+        const mix = (idx, s = 10) => pd ? lerp(UQ(pd[idx], s), UQ(d[idx], s), a) : UQ(d[idx], s);
+        target.position.set(mix(0), mix(1), mix(2));
+        if (o.rotation && d[3] !== undefined) o.rotation.y = lerpAngle(UQ(pd?.[3] ?? d[3], 100), UQ(d[3], 100), a);
         if (o.visible !== undefined) o.visible = !!d[4];
         if (o.alive !== undefined) o.alive = !!d[4];
         if (d[5] !== undefined && o.stage !== undefined) {
-          const prev = o.stage;
+          const prevStage = o.stage;
           o.stage = d[5];
-          if (d[5] > prev) this.hooks.onRemoteStage?.(o, d[5], d[6]);
+          if (d[5] > prevStage) this.hooks.onRemoteStage?.(o, d[5], d[6]);
         }
-        onExtra?.(o, d);
+        onExtra?.(o, d, mix);
       }
     };
-    apply(snap.tr, () => this.world.traffic?.planes || [], e => e.holder, (o, d) => {
+    apply(curr.tr, prev.tr, () => this.world.traffic?.planes || [], e => e.holder, (o, d, mix) => {
       if (!o.rotation) return;
-      if (d[6] !== undefined) o.rotation.x = UQ(d[6], 100);
-      if (d[7] !== undefined) o.rotation.z = UQ(d[7], 100);
+      if (d[6] !== undefined) o.rotation.x = mix(6, 100);
+      if (d[7] !== undefined) o.rotation.z = mix(7, 100);
     });
     const enemy = this.getEnemy?.();
     const missiles = this.getMissiles?.();
-    apply(snap.ef, () => enemy?.fighters || [], e => e.holder);
-    apply(snap.es, () => enemy?.soldiers || [], e => e.holder);
-    apply(snap.ev, () => enemy?.vehicles || [], e => e.holder);
-    apply(snap.eb, () => enemy?.barrels || [], e => e.holder);
-    apply(snap.ew, () => enemy?.wingmen || [], e => e.holder);
-    apply(snap.em, () => enemy?.enemyMissiles || [], e => e.group || e.mesh);
-    apply(snap.mm, () => missiles?.missiles || [], e => e.group || e.mesh);
-    apply(snap.mb, () => missiles?.bursts || [], e => e.group);
-    if (snap.wl) apply(snap.wl, () => this.world.life?.entities || [], e => e.holder);
-    for (const ev of snap.evts || []) this.hooks.onEvent?.(ev);
+    apply(curr.ef, prev.ef, () => enemy?.fighters || [], e => e.holder);
+    apply(curr.es, prev.es, () => enemy?.soldiers || [], e => e.holder);
+    apply(curr.ev, prev.ev, () => enemy?.vehicles || [], e => e.holder);
+    apply(curr.eb, prev.eb, () => enemy?.barrels || [], e => e.holder);
+    apply(curr.ew, prev.ew, () => enemy?.wingmen || [], e => e.holder);
+    apply(curr.em, prev.em, () => enemy?.enemyMissiles || [], e => e.group || e.mesh);
+    apply(curr.mm, prev.mm, () => missiles?.missiles || [], e => e.group || e.mesh);
+    apply(curr.mb, prev.mb, () => missiles?.bursts || [], e => e.group);
+    if (curr.wl) apply(curr.wl, prev.wl, () => this.world.life?.entities || [], e => e.holder);
+
+    // 客机自己发射的导弹 / 爆炸 / 曳光由独立快照字段驱动
+    this._syncFx(curr.gm, this.fxMissiles, () => new THREE.Mesh(
+      this.fxGeo,
+      new THREE.MeshBasicMaterial({ color: '#ffd05a', transparent: true, opacity: 0.95 })
+    ));
+    this._syncFx(curr.gb, this.fxBursts, () => new THREE.Mesh(
+      this.fxBurstGeo,
+      new THREE.MeshBasicMaterial({ color: '#ff7a2b', transparent: true, opacity: 0.85, depthWrite: false })
+    ), true);
+    this._syncFx(curr.gt, this.fxTracers, () => new THREE.Mesh(
+      this.fxGeo,
+      new THREE.MeshBasicMaterial({ color: '#ffe6a0', transparent: true, opacity: 0.8 })
+    ));
+  }
+
+  _syncFx(arr, pool, make, isBurst = false) {
+    const n = Math.min(arr?.length || 0, 40);
+    while (pool.length < n) {
+      const o = make();
+      this.fxRoot.add(o);
+      pool.push(o);
+    }
+    for (let i = 0; i < pool.length; i++) {
+      const o = pool[i];
+      const d = i < n ? arr[i] : null;
+      o.visible = !!d && d[4] !== 0;
+      if (!d) continue;
+      o.position.set(UQ(d[0]), UQ(d[1]), UQ(d[2]));
+      if (o.rotation && d[3] !== undefined) o.rotation.y = UQ(d[3], 100);
+      if (isBurst) {
+        const age = d[5] !== undefined ? UQ(d[5], 100) : 0;
+        const t = Math.min(1, age / 3.4);
+        o.scale.setScalar(0.7 + t * 4.2);
+        if (o.material) o.material.opacity = Math.max(0, 0.9 * (1 - t * t));
+      }
+    }
   }
 
   async ensureRemoteAircraft(planeId) {
@@ -479,6 +595,20 @@ export class MultiplayerSession {
     } catch (_) { /* 模型加载失败时远端飞机暂不显示 */ }
   }
 
+  /** 清理客机侧由快照驱动的远端导弹/爆炸/曳光 */
+  clearFx() {
+    const drop = (arr) => {
+      for (const o of arr) {
+        try { this.fxRoot.remove(o); } catch (_) {}
+        if (o.material) o.material.dispose();
+      }
+      arr.length = 0;
+    };
+    drop(this.fxMissiles);
+    drop(this.fxBursts);
+    drop(this.fxTracers);
+  }
+
   /** 客机侧清理远端模型 */
   clearRemote() {
     if (this.remoteAircraft) {
@@ -486,6 +616,63 @@ export class MultiplayerSession {
     }
     this.remoteAircraft = null;
     this.remotePlaneId = null;
+  }
+
+  /** 联机悬浮识别标签：对方战机、人物、车辆、敌我单位统一加 tag，便于双人辨认 */
+  updateTags(camera) {
+    if (!this.active || !camera) return;
+    const entries = [];
+    const versus = this.mode === 'versus';
+    const pAccent = versus ? '#ff6b6b' : '#6ef0a8';
+    const pBg = versus ? 'rgba(48, 12, 18, 0.84)' : 'rgba(8, 34, 26, 0.82)';
+    if (this.role === 'host' && this.guestAircraft) {
+      entries.push({
+        obj: this.guestAircraft.root,
+        text: `${versus ? '⚔ 对手' : '🤝 队友'} · ${this.guestCfg?.name || '战机'}`,
+        accent: pAccent, bg: pBg, height: 30, priority: 10
+      });
+    } else if (this.role === 'guest' && this.remoteAircraft) {
+      const name = PLANES.find(p => p.id === this.hostPlaneId)?.name || '战机';
+      entries.push({
+        obj: this.remoteAircraft.root,
+        text: `${versus ? '⚔ 对手' : '🤝 房主'} · ${name}`,
+        accent: pAccent, bg: pBg, height: 30, priority: 10
+      });
+    }
+    for (const p of this.world.traffic?.planes || []) {
+      if (p.alive === false || !p.holder?.visible) continue;
+      const txt = String(p.ref?.name || '').replace(/^XM\d+\s*/, '');
+      entries.push({
+        obj: p.holder, text: `✈ ${txt || '民航'}`,
+        accent: '#6ee8ff', bg: 'rgba(6, 20, 34, 0.72)', height: 38
+      });
+    }
+    const enemy = this.getEnemy?.();
+    if (enemy) {
+      for (const f of enemy.fighters || []) if (f.alive !== false) {
+        entries.push({ obj: f.holder, text: '⚔ 敌机', accent: '#ff6b6b', bg: 'rgba(48, 12, 18, 0.72)', height: 30 });
+      }
+      for (const w of enemy.wingmen || []) if (w.alive !== false) {
+        entries.push({ obj: w.holder, text: '🛡 僚机', accent: '#6ef0a8', bg: 'rgba(8, 34, 26, 0.72)', height: 30 });
+      }
+      for (const s of enemy.soldiers || []) if (s.alive !== false) {
+        entries.push({ obj: s.holder, text: '👤 敌兵', accent: '#ff8b6f', bg: 'rgba(48, 12, 18, 0.72)', height: 10 });
+      }
+      for (const v of enemy.vehicles || []) if (v.alive !== false) {
+        entries.push({ obj: v.holder, text: '🚙 敌军车辆', accent: '#ff8b6f', bg: 'rgba(48, 12, 18, 0.72)', height: 14 });
+      }
+    }
+    for (const e of this.world.life?.entities || []) {
+      if (e.alive === false || !e.holder?.visible) continue;
+      const label = e.kind === 'person' ? '👤 人物'
+        : e.kind === 'train' ? '🚂 列车'
+          : e.kind === 'ship' ? '🚢 轮船' : '🚗 车辆';
+      entries.push({
+        obj: e.holder, text: label, accent: '#9fd8ff',
+        bg: 'rgba(6, 20, 34, 0.68)', height: e.kind === 'person' ? 9 : 14
+      });
+    }
+    this.tags.update(camera, entries);
   }
 
   debug() {

@@ -6,7 +6,7 @@ export const DEFAULT_RELAY = 'wss://xm-airport-relay.xmjt.workers.dev';
 const APP_ID = 'xiaomao-airport.p2p';
 const ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 const HEARTBEAT_MS = 1000;
-const PEER_TIMEOUT_MS = 6000;
+const PEER_TIMEOUT_MS = 10000;
 
 export function makeRoomCode() {
   let s = '';
@@ -38,6 +38,7 @@ export class NetSession {
     this.started = false;
     this.mode = 'coop';        // 'coop' | 'versus'
     this.build = '';           // 构建版本号，校验两端一致
+    this.joinPlaneId = '';     // 客机加入房间时自己的机型，连接建立后上报房主
     this.lastPeerSeen = 0;
     this.latency = null;
     this.channels = {};
@@ -68,7 +69,7 @@ export class NetSession {
   }
 
   /** 创建或加入房间；role 决定谁是主机权威 */
-  async open({ code, role, mode = 'coop', build = '', relay = DEFAULT_RELAY }) {
+  async open({ code, role, mode = 'coop', build = '', relay = DEFAULT_RELAY, planeId = '' }) {
     this.close();
     const clean = normalizeRoomCode(code);
     if (!clean) throw new Error('房间码无效');
@@ -76,6 +77,7 @@ export class NetSession {
     this.role = role;
     this.mode = mode;
     this.build = build;
+    this.joinPlaneId = planeId;
     this.started = false;
     this.connected = false;
     this.peerId = null;
@@ -125,6 +127,7 @@ export class NetSession {
       this._status('队友已进入房间', 'ok');
       this._emit('peer', { peerId, connected: true });
       if (this.role === 'host') this.sendControl({ kind: 'hello', mode: this.mode });
+      else this.sendControl({ kind: 'join', planeId: this.joinPlaneId });
     });
     room.onPeerLeave(({ peerId }) => {
       if (this.peerId && peerId !== this.peerId) return;
@@ -139,7 +142,12 @@ export class NetSession {
     });
 
     this._heartbeat = setInterval(() => {
-      if (this.peerId) this.sendControl({ kind: 'ping', at: performance.now() });
+      if (!this.peerId) return;
+      this.sendControl({ kind: 'ping', at: performance.now() });
+      // 客机机型周期性重发，避免首次 join 撞上 DataChannel 建立窗口而丢失
+      if (this.role === 'guest' && this.joinPlaneId) {
+        this.sendControl({ kind: 'join', planeId: this.joinPlaneId });
+      }
     }, HEARTBEAT_MS);
     this._watchdog = setInterval(() => {
       if (this.peerId && this.connected && performance.now() - this.lastPeerSeen > PEER_TIMEOUT_MS) {
