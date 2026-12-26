@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { applyTargetDamage } from './damage.js';
-import { glowTexture } from './fx.js';
+import { glowTexture, smokeTexture } from './fx.js';
 
 /**
  * 导弹 / 机枪 / 自由落体反潜导弹 / 干扰弹系统（三阶段打击：冒烟 → 着火 → 爆炸）
@@ -15,6 +15,16 @@ export const GUN_RANGE = 1300;
 export const GUN_COS = 0.955;   // 约 17.2°：高速掠过时留出更友好的命中窗口
 // 武器命中半径：优先使用目标契约中的扩大命中体积，避免与物理碰撞半径耦合
 const hitR = (t) => t?.hitRadius || t?.radius || 8;
+// 建筑锚点在楼底，按「楼底→楼顶」的立体包围盒计算距离，避免轰炸楼顶时判定落空
+const targetDist = (t, p) => {
+  if (!t?.position) return Infinity;
+  if (t.kind === 'building' && t.height) {
+    const top = t.position.y + t.height;
+    const dy = Math.max(t.position.y - p.y, 0, p.y - top);
+    return Math.hypot(t.position.x - p.x, dy, t.position.z - p.z);
+  }
+  return t.position.distanceTo(p);
+};
 
 export class MissileSystem {
   constructor(scene, traffic, life = null) {
@@ -29,7 +39,7 @@ export class MissileSystem {
     this.bombs = [];
     this.flares = [];
     this.bPuffs = [];
-    this.flareFlash = null;
+    this.launchGlows = [];
     this.flareCooldown = 0;
     this.bombCooldown = 0;
     this.bursts = [];
@@ -43,7 +53,7 @@ export class MissileSystem {
     this.cooldown = 0;
     this.gunCooldown = 0;
     this.tracers = [];
-    this.tracerGeo = new THREE.CylinderGeometry(0.10, 0.10, 140, 5);
+    this.tracerGeo = new THREE.CylinderGeometry(0.22, 0.22, 180, 6);
     this.tracerGeo.rotateX(Math.PI / 2);
     this.side = 1;
     this.onHit = null;       // (target, pos, result, weapon) => void
@@ -54,22 +64,43 @@ export class MissileSystem {
     this.lastHitResult = null;
     this.gunDamageAt = new Map(); // 同一目标两次机炮伤害的最小间隔，保证冒烟/着火阶段看得见
 
-    this.bodyGeo = new THREE.CylinderGeometry(0.16, 0.20, 3.2, 8);
+    // 弹体与特效按「追尾镜头下清晰可见」定尺寸，不再跟着小翼展一起缩成看不见的小点
+    this.bodyGeo = new THREE.CylinderGeometry(0.36, 0.46, 5.6, 8);
     this.bodyGeo.rotateX(Math.PI / 2); // 沿 -Z 指向前方
-    this.noseGeo = new THREE.ConeGeometry(0.16, 0.8, 8);
+    this.noseGeo = new THREE.ConeGeometry(0.36, 1.5, 8);
     this.noseGeo.rotateX(-Math.PI / 2);
-    this.flameGeo = new THREE.ConeGeometry(0.28, 2.6, 8, 1, true);
+    this.flameGeo = new THREE.ConeGeometry(0.72, 5.2, 8, 1, true);
     this.flameGeo.rotateX(Math.PI / 2);
     this.trailGeo = new THREE.SphereGeometry(0.65, 6, 5);
     this.burstGeo = new THREE.IcosahedronGeometry(4.5, 1);
     this.sparkGeo = new THREE.IcosahedronGeometry(0.55, 0);
-    this.bombBodyGeo = new THREE.CylinderGeometry(0.72, 0.9, 4.8, 8);
+    this.bombBodyGeo = new THREE.CylinderGeometry(1.05, 1.3, 6.2, 10);
     this.bombBodyGeo.rotateX(Math.PI / 2);
-    this.bombNoseGeo = new THREE.ConeGeometry(0.72, 1.6, 8);
+    this.bombNoseGeo = new THREE.ConeGeometry(1.05, 2.2, 10);
     this.bombNoseGeo.rotateX(-Math.PI / 2);
-    this.bombFinGeo = new THREE.BoxGeometry(2.6, 0.12, 1.1);
-    this.flareCoreGeo = new THREE.SphereGeometry(1.25, 6, 5);
-    this.flareHaloGeo = new THREE.SphereGeometry(2.6, 6, 5);
+    this.bombFinGeo = new THREE.BoxGeometry(3.8, 0.16, 1.6);
+    this.bombFlameGeo = new THREE.ConeGeometry(1.5, 6.5, 8, 1, true);
+    this.bombFlameGeo.rotateX(Math.PI / 2);
+    this.flareCoreGeo = new THREE.SphereGeometry(0.35, 8, 6);
+    this.flareHaloGeo = new THREE.SphereGeometry(0.75, 8, 6);
+  }
+
+  /** 小翼展机型的武器特效放大系数：战斗机适度放大，客机/运输机保持原尺度 */
+  _fxScale(flight) {
+    const span = flight?.config?.wingspan || 14;
+    return span < 26 ? THREE.MathUtils.clamp(24 / span, 1, 1.8) : 1;
+  }
+
+  /** 发射/投放瞬间的局部光点：克制亮度，避免夕阳高亮场景整屏闪白 */
+  _spawnLaunchGlow(pos, color = '#ffb860', size = 8, life = 0.35, opacity = 0.45) {
+    const sprite = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTexture(), color, transparent: true, opacity,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+    }));
+    sprite.position.copy(pos);
+    sprite.scale.setScalar(size);
+    this.root.add(sprite);
+    this.launchGlows.push({ sprite, age: 0, life, size, opacity });
   }
 
   reset(ammo = 0, loadout = null) {
@@ -115,6 +146,8 @@ export class MissileSystem {
     for (const p of this.bPuffs) { this.root.remove(p.mesh); p.mesh.material.dispose(); }
     this.bPuffs = [];
     this._clearFlares();
+    for (const g of this.launchGlows) { this.root.remove(g.sprite); g.sprite.material.dispose(); }
+    this.launchGlows = [];
     this.gunDamageAt?.clear();
     this.lastHitResult = null;
     for (const b of this.bursts) {
@@ -145,24 +178,33 @@ export class MissileSystem {
 
     const group = new THREE.Group();
     const body = new THREE.Mesh(this.bodyGeo, new THREE.MeshStandardMaterial({ color: '#e9f3ff', metalness: 0.55, roughness: 0.35 }));
-    const nose = new THREE.Mesh(this.noseGeo, new THREE.MeshStandardMaterial({ color: '#ff5a4d', metalness: 0.3, roughness: 0.4 }));
-    nose.position.z = -1.9;
+    const nose = new THREE.Mesh(this.noseGeo, new THREE.MeshStandardMaterial({ color: '#ff5a4d', emissive: '#ff3a2a', emissiveIntensity: 0.35, metalness: 0.3, roughness: 0.4 }));
+    nose.position.z = -3.35;
     const flame = new THREE.Mesh(this.flameGeo, new THREE.MeshBasicMaterial({
-      color: '#ffb54d', transparent: true, opacity: 0.9,
-      blending: THREE.AdditiveBlending, depthWrite: false
+      color: '#ffb54d', transparent: true, opacity: 0.95,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
     }));
-    flame.position.z = 2.6;
-    group.add(body, nose, flame);
+    flame.position.z = 4.6;
+    const tailGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTexture(), color: '#ff9a3c', transparent: true, opacity: 0.6,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+    }));
+    tailGlow.position.z = 4.4;
+    tailGlow.scale.setScalar(7);
+    group.add(body, nose, flame, tailGlow);
 
+    const fxScale = this._fxScale(flight);
     const pos = flight.pos.clone()
-      .addScaledVector(right, this.side * span * 0.30)
+      .addScaledVector(right, this.side * Math.max(span * 0.30, 3.6))
       .addScaledVector(fwd, 2.0);
-    pos.y -= 0.6;
+    pos.y -= 0.8;
     group.position.copy(pos);
     this.root.add(group);
+    this._spawnLaunchGlow(pos, '#ffd98a', 6 * fxScale, 0.32, 0.38);
+    this._spawnLaunchGlow(pos, '#ff8c2e', 9 * fxScale, 0.45, 0.28);
 
     const m = {
-      group, flame,
+      group, flame, tailGlow, fxScale,
       pos,
       vel: fwd.clone().multiplyScalar(Math.max(flight.speed || 80, 90) + 210),
       age: 0,
@@ -208,18 +250,19 @@ export class MissileSystem {
         blending: THREE.AdditiveBlending, depthWrite: false
       }));
       const start = flight.pos.clone().addScaledVector(right, (k - 1) * Math.min(2.2, span * 0.12)).addScaledVector(fwd, span * 0.5);
-      mesh.position.copy(start).addScaledVector(fwd, 70);
+      mesh.position.copy(start).addScaledVector(fwd, 90);
       mesh.lookAt(mesh.position.clone().sub(fwd));
       this.root.add(mesh);
       this.tracers.push({ mesh, age: 0 });
+      if (k === 0) this._spawnLaunchGlow(start, '#ffd27a', 4.5 * this._fxScale(flight), 0.2, 0.32);
     }
     // 前方 1100m / 9° 锥内命中判定：必须抵近扫射才能命中
     let hit = null, best = Infinity;
     for (const t of this.getTargets()) {
       const to = t.position.clone().sub(flight.pos);
-      const d = to.length();
+      const d = targetDist(t, flight.pos);
       if (d > GUN_RANGE || d < 1) continue;
-      const cos = to.dot(fwd) / d;
+      const cos = to.dot(fwd) / Math.max(to.length(), 1);
       if (cos < GUN_COS) continue;
       if (d < best) { best = d; hit = t; }
     }
@@ -257,36 +300,36 @@ export class MissileSystem {
 
     const group = new THREE.Group();
     const body = new THREE.Mesh(this.bombBodyGeo, new THREE.MeshStandardMaterial({ color: '#d8e4f0', metalness: 0.6, roughness: 0.32 }));
-    const nose = new THREE.Mesh(this.bombNoseGeo, new THREE.MeshStandardMaterial({ color: '#ff6b2b', emissive: '#ff5a1f', emissiveIntensity: 0.35, metalness: 0.25, roughness: 0.4 }));
-    nose.position.z = -3.2;
+    const nose = new THREE.Mesh(this.bombNoseGeo, new THREE.MeshStandardMaterial({ color: '#ff6b2b', emissive: '#ff5a1f', emissiveIntensity: 0.5, metalness: 0.25, roughness: 0.4 }));
+    nose.position.z = -4.2;
     const fins = new THREE.Mesh(this.bombFinGeo, new THREE.MeshStandardMaterial({ color: '#8fa4b8', metalness: 0.5, roughness: 0.45 }));
-    fins.position.z = 2.0;
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: glowTexture(), color: '#ffb35c', transparent: true, opacity: 0.9,
+    fins.position.z = 2.6;
+    const flame = new THREE.Mesh(this.bombFlameGeo, new THREE.MeshBasicMaterial({
+      color: '#ffb44d', transparent: true, opacity: 0.7,
       blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
     }));
-    glow.position.z = 3.2;
+    flame.position.z = 5.7;
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTexture(), color: '#ffb35c', transparent: true, opacity: 0.6,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+    }));
+    glow.position.z = 5.4;
     glow.scale.setScalar(8);
-    group.add(body, nose, fins, glow);
+    group.add(body, nose, fins, flame, glow);
 
-    const pos = flight.pos.clone().addScaledVector(fwd, -1.5);
-    pos.y -= Math.max(3.5, (flight.config?.height || 8) * 0.35);
+    const fxScale = this._fxScale(flight);
+    const pos = flight.pos.clone().addScaledVector(fwd, -2.5);
+    pos.y -= Math.max(4.5, (flight.config?.height || 8) * 0.45);
     group.position.copy(pos);
     this.root.add(group);
 
     const vel = fwd.clone().multiplyScalar(Math.max(flight.speed || 80, 60) * 0.82);
-    vel.y = Math.min(vel.y, 0) - 8;
+    vel.y = Math.min(vel.y, 0) - 16;
     group.lookAt(pos.clone().sub(vel)); // 模型机头朝 -Z
-    // 投放瞬间亮闪，让「已投放」在追尾视角也有明确反馈
-    const flash = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: glowTexture(), color: '#ffe0a0', transparent: true, opacity: 0.95,
-      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
-    }));
-    flash.position.copy(pos);
-    flash.scale.setScalar(22);
-    this.root.add(flash);
-    this.bPuffs.push({ mesh: flash, age: 0, flash: true });
-    this.bombs.push({ group, pos, vel, glow, age: 0, life: 14, trailTimer: 0, trail: [] });
+    // 投放瞬间的局部橙色光点：清晰提示已投放，但不做大面积闪白
+    this._spawnLaunchGlow(pos, '#ffd98a', 10 * fxScale, 0.35, 0.4);
+    this._spawnLaunchGlow(pos, '#ff8a2e', 16 * fxScale, 0.5, 0.3);
+    this.bombs.push({ group, pos, vel, glow, flame, fxScale, age: 0, life: 14, trailTimer: 0, trail: [] });
     return true;
   }
 
@@ -297,11 +340,11 @@ export class MissileSystem {
   }
 
   _detonateBomb(b, pos) {
-    this.spawnBurst(pos, 1.75);
+    this.spawnBurst(pos, 2.0);
     const blast = 78;
     let hitAny = false;
     for (const t of this.getTargets()) {
-      const dist = t.position.distanceTo(pos);
+      const dist = targetDist(t, pos);
       if (dist > Math.max(blast, hitR(t) + 45)) continue;
       const res = applyTargetDamage(t, 1, pos, 'bomb');
       if (!res || res.skipped) continue;
@@ -320,7 +363,7 @@ export class MissileSystem {
     return { ok: true, decoyed: 0, failed: 0, total: 0 };
   }
 
-  /** 干扰弹视觉唯一实现：单机/敌军演习/联机回放均走这里，保证观感一致 */
+  /** 干扰弹视觉唯一实现：从机尾向正后方扇形撒开，单机/敌军演习/联机回放均走这里 */
   spawnFlareVisual(flight) {
     if (!flight) return;
     const yaw = flight.yaw || 0, pitch = flight.pitch || 0;
@@ -328,58 +371,75 @@ export class MissileSystem {
     const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
     const v0 = flight.speed || 80;
     const span = flight.config?.wingspan || 14;
+    const length = flight.config?.length || span * 1.1;
+    // 大飞机（如 An-225）的焰点与烟幕要随翼展同步放大，小战斗机保持精致
+    const fs = THREE.MathUtils.clamp(span / 26, 0.9, 2.8);
     const glowTex = glowTexture();
-    // 左右翼下交替喷发，相对载机只略慢一点（留在追尾视野内数秒），形成金色扇面 + 浓烟幕
-    for (let k = 0; k < 14; k++) {
+    const smokeTex = smokeTexture();
+    // 发射点为机尾喷口：沿机身向后半个机长，绝不在翼尖/机翼两侧
+    const tailOffset = Math.max(6, length * 0.5);
+    const tail = flight.pos.clone().addScaledVector(fwd, -tailOffset);
+    tail.y -= Math.max(0.8, (flight.config?.height || 8) * 0.08);
+    // 相对载机后飘速度：大飞机追尾镜头更远，后飘更快；小飞机保留更长可视时间
+    const backRatio = THREE.MathUtils.clamp(0.86 - span * 0.0028, 0.58, 0.86);
+    const lateral = Math.max(9, v0 * 0.15);
+    const count = 18;
+    for (let k = 0; k < count; k++) {
+      // 交替左右、由内向外依次点火，形成以机尾为顶点的对称后向扇形
       const side = k % 2 ? 1 : -1;
-      const idx = Math.floor(k / 2);
-      const off = side * (span * 0.42 + idx * 2.0);
-      const p = flight.pos.clone()
-        .addScaledVector(right, off)
-        .addScaledVector(fwd, -5 - idx * 1.7);
-      p.y -= 2.0;
+      const fan = ((k >> 1) / (count / 2 - 1)) * 2 - 1; // -1（先）→ +1（后）
+      const p = tail.clone()
+        .addScaledVector(right, side * (0.6 + Math.abs(fan) * 1.4) + (Math.random() - 0.5) * 0.8)
+        .addScaledVector(fwd, -Math.random() * 1.6);
+      p.y += (Math.random() - 0.5) * 0.8;
       const g = new THREE.Group();
-      const core = new THREE.Mesh(this.flareCoreGeo, new THREE.MeshBasicMaterial({ color: '#fffbe0', toneMapped: false }));
-      const halo = new THREE.Mesh(this.flareHaloGeo, new THREE.MeshBasicMaterial({
-        color: '#ff9c2a', transparent: true, opacity: 0.55,
-        blending: THREE.AdditiveBlending, depthWrite: false
-      }));
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: glowTex, color: '#fff0a8', transparent: true, opacity: 0.98,
+      // 纯柔边光点精灵：避免低面数球体在近相机处变成硬边大圆盘
+      const halo = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTex, color: '#ff9c2a', transparent: true, opacity: 0.55,
         blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
       }));
-      glow.scale.setScalar(24);
-      const tail = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: glowTex, color: '#ff8c2e', transparent: true, opacity: 0.75,
+      halo.scale.setScalar(0.75);
+      const core = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTex, color: '#fff2c0', transparent: true, opacity: 0.9,
         blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
       }));
-      tail.scale.set(10, 22, 1);
-      tail.position.set(0, -1.2, 0);
-      g.add(core, halo, glow, tail);
+      core.scale.setScalar(0.3);
+      const tailGlow = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: glowTex, color: '#ff8c2e', transparent: true, opacity: 0.4,
+        blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+      }));
+      tailGlow.scale.set(0.35, 1.1, 1);
+      tailGlow.position.set(0, -0.5, 0);
+      g.add(halo, core, tailGlow);
       g.position.copy(p);
+      const size = fs * 1.4;
+      g.scale.setScalar(size);
+      g.visible = false;
       this.root.add(g);
-      const vel = fwd.clone().multiplyScalar(v0 * 0.86 + 6)
-        .addScaledVector(right, side * (10 + idx * 4))
-        .add(new THREE.Vector3(0, -12 - Math.random() * 6, 0));
-      this.flares.push({ group: g, halo, glow, tail, pos: p, vel, age: 0, life: 3.6 + Math.random() * 0.6, puffTimer: 0 });
+      const vel = fwd.clone().multiplyScalar(v0 * (backRatio + (Math.random() - 0.5) * 0.06))
+        .addScaledVector(right, side * lateral * (0.35 + Math.abs(fan) * 0.65) * (0.85 + Math.random() * 0.3))
+        .add(new THREE.Vector3(0, -4 - Math.random() * 4, 0));
+      this.flares.push({
+        group: g, halo, core, tail: tailGlow, pos: p, vel,
+        carrier: flight, tailOffset,
+        fx: fs, size, delay: k * 0.028, age: 0,
+        life: 3.4 + Math.random() * 0.6, puffTimer: 0
+      });
     }
-    const flash = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: glowTex, color: '#ffe29a', transparent: true, opacity: 0.95,
-      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
-    }));
-    flash.position.copy(flight.pos).addScaledVector(fwd, -9);
-    flash.scale.setScalar(42);
-    this.root.add(flash);
-    this.flareFlash = { sprite: flash, age: 0, life: 0.95 };
-    for (const side of [-1, 1]) {
-      const wing = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: glowTex, color: '#fff2c0', transparent: true, opacity: 1,
-        blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+    // 机尾小光点：低亮度提示已投放，不覆盖全屏
+    this._spawnLaunchGlow(tail, '#ffd27a', 1.6 * fs, 0.28, 0.22);
+    this._spawnLaunchGlow(tail, '#ff8c2e', 2.4 * fs, 0.36, 0.16);
+    // 机尾先铺少量灰烟，点击瞬间就有喷发反馈而不闪白
+    for (let i = 0; i < 3; i++) {
+      const puff = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: smokeTex, color: '#b8c2ce', transparent: true, opacity: 0.26, depthWrite: false
       }));
-      wing.position.copy(flight.pos).addScaledVector(right, side * span * 0.42).addScaledVector(fwd, -5);
-      wing.scale.setScalar(30);
-      this.root.add(wing);
-      this.bPuffs.push({ mesh: wing, age: 0, flash: true });
+      puff.position.copy(tail)
+        .addScaledVector(right, (i - 1) * 1.6 * fs)
+        .addScaledVector(fwd, -2 - i * 1.4);
+      puff.scale.setScalar(2.4 * fs);
+      this.root.add(puff);
+      this.bPuffs.push({ mesh: puff, age: 0, smoke: true, fx: fs, baseOpacity: 0.26, life: 1.4 });
     }
   }
 
@@ -389,38 +449,48 @@ export class MissileSystem {
       f.group.traverse(o => { if (o.material) o.material.dispose(); });
     }
     this.flares = [];
-    if (this.flareFlash) {
-      this.root.remove(this.flareFlash.sprite);
-      this.flareFlash.sprite.material.dispose();
-      this.flareFlash = null;
-    }
   }
 
   _updateFlares(dt) {
     for (let i = this.flares.length - 1; i >= 0; i--) {
       const f = this.flares[i];
+      // 未点火前随载机一起前进，保证每一颗都从「当前机尾」射出，而不是留在旧位置
+      if (f.delay > 0) {
+        f.delay -= dt;
+        // 点火前始终贴在载机当前机尾，即使转向/变速也不会错位
+        if (f.carrier) {
+          const cy = f.carrier.yaw || 0, cp = f.carrier.pitch || 0;
+          const cf = new THREE.Vector3(-Math.sin(cy) * Math.cos(cp), Math.sin(cp), -Math.cos(cy) * Math.cos(cp)).normalize();
+          f.pos.copy(f.carrier.pos).addScaledVector(cf, -f.tailOffset);
+          f.pos.y -= Math.max(0.8, (f.carrier.config?.height || 8) * 0.08);
+        }
+        f.group.position.copy(f.pos);
+        continue;
+      }
+      if (!f.group.visible) f.group.visible = true;
       f.age += dt;
-      f.vel.y -= 5 * dt;
-      f.vel.multiplyScalar(1 - 0.35 * dt);
+      f.vel.y -= 6.5 * dt;
+      f.vel.multiplyScalar(1 - 0.22 * dt);
       f.pos.addScaledVector(f.vel, dt);
       f.group.position.copy(f.pos);
       const k = f.age / f.life;
       const pulse = 1 + 0.28 * Math.sin(f.age * 26 + i);
-      f.group.scale.setScalar(Math.max(0.15, (1 - k * 0.35) * pulse));
-      f.halo.scale.setScalar(1.6 + Math.sin(f.age * 20 + i) * 0.35);
-      f.glow.material.opacity = Math.max(0, 0.98 * (1 - k * 0.85));
-      f.glow.scale.setScalar(24 + Math.sin(f.age * 22 + i) * 5);
-      f.tail.material.opacity = Math.max(0, 0.75 * (1 - k));
+      f.group.scale.setScalar(Math.max(0.15, (1 - k * 0.32) * pulse) * (f.size || f.fx));
+      f.halo.scale.setScalar(0.75 + Math.sin(f.age * 20 + i) * 0.15);
+      f.core.material.opacity = Math.max(0, 0.9 * (1 - k * 0.8));
+      f.core.scale.setScalar(0.3 + Math.sin(f.age * 22 + i) * 0.06);
+      f.tail.material.opacity = Math.max(0, 0.4 * (1 - k));
+      // 柔和灰烟精灵：少量粒子形成烟幕，不叠加纯白光晕
       f.puffTimer += dt;
-      if (f.puffTimer >= 0.06) {
+      if (f.puffTimer >= 0.12) {
         f.puffTimer = 0;
-        const puff = new THREE.Mesh(this.trailGeo, new THREE.MeshBasicMaterial({
-          color: '#e2e8f0', transparent: true, opacity: 0.76, depthWrite: false
+        const puff = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: smokeTexture(), color: '#b8c2ce', transparent: true, opacity: 0.26, depthWrite: false
         }));
         puff.position.copy(f.pos);
-        puff.scale.setScalar(0.9);
+        puff.scale.setScalar(2.6 * f.fx);
         this.root.add(puff);
-        this.bPuffs.push({ mesh: puff, age: 0 });
+        this.bPuffs.push({ mesh: puff, age: 0, smoke: true, fx: f.fx, baseOpacity: 0.26, life: 1.4 });
       }
       if (f.age >= f.life) {
         this.root.remove(f.group);
@@ -428,35 +498,40 @@ export class MissileSystem {
         this.flares.splice(i, 1);
       }
     }
-    if (this.flareFlash) {
-      const ff = this.flareFlash;
-      ff.age += dt;
-      const k = ff.age / ff.life;
-      ff.sprite.material.opacity = Math.max(0, 0.95 * (1 - k));
-      ff.sprite.scale.setScalar(42 + k * 86);
-      if (ff.age >= ff.life) {
-        this.root.remove(ff.sprite);
-        ff.sprite.material.dispose();
-        this.flareFlash = null;
-      }
-    }
     for (let i = this.bPuffs.length - 1; i >= 0; i--) {
       const p = this.bPuffs[i];
       p.age += dt;
-      if (p.flash) {
-        p.mesh.scale.setScalar(30 + p.age * 45);
-        p.mesh.material.opacity = Math.max(0, 1 - p.age / 0.45);
-        if (p.age >= 0.45) {
-          this.root.remove(p.mesh); p.mesh.material.dispose(); this.bPuffs.splice(i, 1);
-        }
+      const life = p.life || 1.5;
+      const k = p.age / life;
+      if (k >= 1) {
+        this.root.remove(p.mesh); p.mesh.material.dispose(); this.bPuffs.splice(i, 1);
+        continue;
+      }
+      if (p.smoke) {
+        p.mesh.scale.setScalar((2.0 + p.age * 3.0) * (p.fx || 1));
+        p.mesh.position.y += dt * 2.5;
+        p.mesh.material.opacity = (p.baseOpacity || 0.72) * (1 - k * k);
       } else {
         p.mesh.scale.setScalar(0.9 + p.age * 3.0);
         p.mesh.position.y += dt * 2.5;
-        p.mesh.material.opacity = Math.max(0, 0.76 * (1 - p.age / 1.6));
-        if (p.age >= 1.6) {
-          this.root.remove(p.mesh); p.mesh.material.dispose(); this.bPuffs.splice(i, 1);
-        }
+        p.mesh.material.opacity = Math.max(0, 0.76 * (1 - k));
       }
+    }
+  }
+
+  _updateLaunchGlows(dt) {
+    for (let i = this.launchGlows.length - 1; i >= 0; i--) {
+      const g = this.launchGlows[i];
+      g.age += dt;
+      const k = g.age / g.life;
+      if (k >= 1) {
+        this.root.remove(g.sprite);
+        g.sprite.material.dispose();
+        this.launchGlows.splice(i, 1);
+        continue;
+      }
+      g.sprite.scale.setScalar(g.size * (1 + k * 0.6));
+      g.sprite.material.opacity = (g.opacity ?? 0.45) * Math.pow(1 - k, 1.8);
     }
   }
 
@@ -467,16 +542,23 @@ export class MissileSystem {
     const s = THREE.MathUtils.clamp(scale, 0.7, 2.4);
     const d = Math.max(0.6, duration);
     const parts = [];
+    // 中心暖光：明显但不刺眼，避免近距离引爆时整屏泛白
+    const flash = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTexture(), color: '#ffe0a0', transparent: true, opacity: 0.55,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+    }));
+    group.add(flash);
+    parts.push({ mesh: flash, vel: new THREE.Vector3(), from: 5 * s, to: 18 * s, life: 0.6 * d, drag: 0, gravity: 0, baseOpacity: 0.55 });
     const core = new THREE.Mesh(this.burstGeo, new THREE.MeshBasicMaterial({
-      color: '#ffd05a', transparent: true, opacity: 0.95, depthWrite: false
+      color: '#ffd05a', transparent: true, opacity: 0.9, depthWrite: false
     }));
     group.add(core);
-    parts.push({ mesh: core, vel: new THREE.Vector3(), from: 0.4 * s, to: 13 * s, life: 0.9 * d, drag: 0.8, gravity: 16 });
+    parts.push({ mesh: core, vel: new THREE.Vector3(), from: 0.5 * s, to: 12 * s, life: 0.95 * d, drag: 0.8, gravity: 16 });
     const halo = new THREE.Mesh(this.burstGeo, new THREE.MeshBasicMaterial({
-      color: '#ff6b2b', transparent: true, opacity: 0.6, depthWrite: false
+      color: '#ff6b2b', transparent: true, opacity: 0.5, depthWrite: false
     }));
     group.add(halo);
-    parts.push({ mesh: halo, vel: new THREE.Vector3(), from: 0.6 * s, to: 18 * s, life: 1.2 * d, drag: 0.8, gravity: 16 });
+    parts.push({ mesh: halo, vel: new THREE.Vector3(), from: 0.7 * s, to: 17 * s, life: 1.25 * d, drag: 0.8, gravity: 16, baseOpacity: 0.5 });
     for (let i = 0; i < (d > 1.5 ? 22 : 14); i++) {
       const a = Math.random() * Math.PI * 2;
       const e = (Math.random() - 0.2) * 1.3;
@@ -522,11 +604,12 @@ export class MissileSystem {
     for (const t of this.getTargets()) {
       if (t.faction === 'friendly') continue;
       const to = t.position.clone().sub(m.pos);
-      const dist = to.length();
+      const dist = targetDist(t, m.pos);
       if (dist > maxDist || dist < 1) continue;
-      const cos = to.dot(dir) / dist;
+      const cos = to.dot(dir) / Math.max(to.length(), 1);
       if (cos < minCos) continue;
-      const score = dist * (1.4 - cos);
+      // 空中/移动目标优先，建筑只在明显更近时接管锁定
+      const score = dist * (1.4 - cos) * (t.kind === 'building' ? 1.45 : 1);
       if (score < bestScore) { bestScore = score; best = t; }
     }
     return best;
@@ -547,33 +630,37 @@ export class MissileSystem {
       b.pos.addScaledVector(b.vel, dt);
       b.group.position.copy(b.pos);
       b.group.lookAt(b.pos.clone().sub(b.vel));
-      if (b.glow) b.glow.scale.setScalar(8 + Math.sin(b.age * 24) * 2.5);
+      if (b.glow) b.glow.scale.setScalar((8 + Math.sin(b.age * 24) * 2) * (b.fxScale || 1));
+      if (b.flame) b.flame.scale.set(1, 1, 0.8 + Math.random() * 0.45);
       b.trailTimer += dt;
       if (b.trailTimer >= 0.045) {
         b.trailTimer = 0;
-        const puff = new THREE.Mesh(this.trailGeo, new THREE.MeshBasicMaterial({
-          color: '#eef4ff', transparent: true, opacity: 0.72, depthWrite: false
+        const fx = b.fxScale || 1;
+        // 外层灰烟弧线：在追尾视角能清楚看到反潜导弹的下坠轨迹，但不发白
+        const puff = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: smokeTexture(), color: '#c8d0da', transparent: true, opacity: 0.5, depthWrite: false
         }));
         puff.position.copy(b.pos);
-        puff.scale.setScalar(1.1);
+        puff.scale.setScalar(2.6 * fx);
         this.root.add(puff);
-        b.trail.push({ mesh: puff, age: 0 });
-        // 内层白热细尾，强化下坠轨迹的方向感
+        b.trail.push({ mesh: puff, age: 0, baseScale: 2.6 * fx, grow: 2.4, life: 2.4, baseOpacity: 0.5 });
+        // 内层橙色小尾焰，强化下坠方向感
         const hot = new THREE.Sprite(new THREE.SpriteMaterial({
-          map: glowTexture(), color: '#ffd089', transparent: true, opacity: 0.8,
+          map: glowTexture(), color: '#ffb054', transparent: true, opacity: 0.55,
           blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
         }));
         hot.position.copy(b.pos);
-        hot.scale.setScalar(4.5);
+        hot.scale.setScalar(5 * fx);
         this.root.add(hot);
-        b.trail.push({ mesh: hot, age: 0, hot: true });
+        b.trail.push({ mesh: hot, age: 0, baseScale: 5 * fx, hot: true, life: 0.5, baseOpacity: 0.55 });
       }
       for (let k = b.trail.length - 1; k >= 0; k--) {
         const p = b.trail[k];
         p.age += dt;
-        const life = p.hot ? 0.55 : 2.4;
-        p.mesh.scale.setScalar(p.hot ? 4.5 * (1 - p.age / life) : 1.1 + p.age * 2.6);
-        p.mesh.material.opacity = Math.max(0, (p.hot ? 0.8 : 0.72) * (1 - p.age / life));
+        const life = p.life || 2.6;
+        const k2 = p.age / life;
+        p.mesh.scale.setScalar(p.baseScale * (p.hot ? (1 - k2 * 0.7) : (1 + p.age * p.grow)));
+        p.mesh.material.opacity = Math.max(0, (p.baseOpacity || 0.78) * (1 - k2 * k2));
         if (p.age >= life) {
           this.root.remove(p.mesh); p.mesh.material.dispose();
           b.trail.splice(k, 1);
@@ -582,7 +669,7 @@ export class MissileSystem {
       const groundY = this.traffic?.getHeight?.(b.pos.x, b.pos.z) || 0;
       let near = null, best = Infinity;
       for (const t of this.getTargets()) {
-        const d = t.position.distanceTo(b.pos);
+        const d = targetDist(t, b.pos);
         if (d < hitR(t) + 28 && d < best) { best = d; near = t; }
       }
       if (near) {
@@ -599,8 +686,8 @@ export class MissileSystem {
     for (let i = this.tracers.length - 1; i >= 0; i--) {
       const t = this.tracers[i];
       t.age += dt;
-      t.mesh.material.opacity = Math.max(0, 0.95 * (1 - t.age / 0.13));
-      if (t.age >= 0.13) {
+      t.mesh.material.opacity = Math.max(0, 0.95 * (1 - t.age / 0.18));
+      if (t.age >= 0.18) {
         this.root.remove(t.mesh); t.mesh.material.dispose();
         this.tracers.splice(i, 1);
       }
@@ -624,25 +711,38 @@ export class MissileSystem {
       m.group.position.copy(m.pos);
       m.group.lookAt(m.pos.clone().sub(m.vel));
       m.flame.scale.set(1, 1, 0.8 + Math.random() * 0.5);
+      if (m.tailGlow) m.tailGlow.scale.setScalar((7 + Math.random() * 2) * (m.fxScale || 1));
 
-      // 尾迹烟团
+      // 双层尾迹：灰白烟拖尾 + 橙色小焰核，醒目但不刺眼
       m.trailTimer += dt;
-      if (m.trailTimer >= 0.05) {
+      if (m.trailTimer >= 0.045) {
         m.trailTimer = 0;
-        const puff = new THREE.Mesh(this.trailGeo, new THREE.MeshBasicMaterial({
-          color: '#e8f2ff', transparent: true, opacity: 0.55, depthWrite: false
+        const fx = m.fxScale || 1;
+        const back = m.vel.clone().normalize().multiplyScalar(-3.4);
+        const puff = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: smokeTexture(), color: '#cfd7e2', transparent: true, opacity: 0.52, depthWrite: false
         }));
-        puff.position.copy(m.pos).addScaledVector(m.vel.clone().normalize(), -2.2);
-        puff.scale.setScalar(0.7);
+        puff.position.copy(m.pos).add(back);
+        puff.scale.setScalar(2.2 * fx);
         this.root.add(puff);
-        m.trail.push({ mesh: puff, age: 0 });
+        m.trail.push({ mesh: puff, age: 0, baseScale: 2.2 * fx, grow: 2.2, life: 1.5, baseOpacity: 0.52 });
+        const hot = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: glowTexture(), color: '#ffb054', transparent: true, opacity: 0.55,
+          blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+        }));
+        hot.position.copy(m.pos).addScaledVector(back, 0.5);
+        hot.scale.setScalar(5 * fx);
+        this.root.add(hot);
+        m.trail.push({ mesh: hot, age: 0, baseScale: 5 * fx, hot: true, life: 0.4, baseOpacity: 0.55 });
       }
       for (let k = m.trail.length - 1; k >= 0; k--) {
         const p = m.trail[k];
         p.age += dt;
-        p.mesh.scale.setScalar(0.7 + p.age * 2.4);
-        p.mesh.material.opacity = Math.max(0, 0.55 * (1 - p.age / 1.1));
-        if (p.age >= 1.1) {
+        const life = p.life || 1.6;
+        const k2 = p.age / life;
+        p.mesh.scale.setScalar(p.baseScale * (p.hot ? (1 - k2 * 0.75) : (1 + p.age * p.grow)));
+        p.mesh.material.opacity = Math.max(0, (p.baseOpacity || 0.72) * (1 - k2 * k2));
+        if (p.age >= life) {
           this.root.remove(p.mesh); p.mesh.material.dispose();
           m.trail.splice(k, 1);
         }
@@ -651,13 +751,13 @@ export class MissileSystem {
       // 命中判定：仅当已锁定目标且进入近炸引信范围才算命中，杜绝远距离乱点命中
       let hit = null;
       const fuse = Math.max(30, Math.min(72, hitR(m.target) * 1.35));
-      if (m.target && m.target.alive && m.target.position.distanceTo(m.pos) < fuse) hit = m.target;
+      if (m.target && m.target.alive && targetDist(m.target, m.pos) < fuse) hit = m.target;
       if (hit) {
         const res = applyTargetDamage(hit, m.damage || 1, m.pos, 'missile');
         const airlinerKill = res.destroyed && hit.kind === 'traffic';
-        this.spawnBurst(m.pos, airlinerKill ? 1.0 : (res.destroyed
-          ? Math.min(1.8, Math.max(0.9, (hit.radius || 12) / 22))
-          : (hit.kind === 'landmark' ? 1.25 : 0.75)));
+        this.spawnBurst(m.pos, airlinerKill ? 1.15 : (res.destroyed
+          ? Math.min(2.0, Math.max(1.05, (hit.radius || 12) / 20))
+          : (hit.kind === 'landmark' ? 1.45 : 0.95)));
         this.lastHitResult = res;
         this.onHit?.(hit, m.pos.clone(), res, 'missile');
       }
@@ -679,6 +779,7 @@ export class MissileSystem {
   /** 单独更新爆裂特效：联机客机端只回放爆炸，不推进本地物理/导弹 */
   updateBursts(dt) {
     this._updateFlares(dt);
+    this._updateLaunchGlows(dt);
     for (let i = this.bursts.length - 1; i >= 0; i--) {
       const b = this.bursts[i];
       b.age += dt;
@@ -708,6 +809,6 @@ export class MissileSystem {
     this.clear();
     this.scene.remove(this.root);
     for (const g of [this.bodyGeo, this.noseGeo, this.flameGeo, this.trailGeo, this.burstGeo, this.sparkGeo, this.tracerGeo,
-      this.bombBodyGeo, this.bombNoseGeo, this.bombFinGeo, this.flareCoreGeo, this.flareHaloGeo]) g.dispose();
+      this.bombBodyGeo, this.bombNoseGeo, this.bombFinGeo, this.bombFlameGeo, this.flareCoreGeo, this.flareHaloGeo]) g.dispose();
   }
 }

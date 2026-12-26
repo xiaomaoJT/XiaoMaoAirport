@@ -46,7 +46,9 @@ const adaptiveRes = {
   max: QUALITY_PRESET.maxDpr,
   acc: 0,
   frames: 0,
-  cool: 0
+  cool: 0,
+  baseCull: QUALITY_PRESET.cull,
+  baseTrafficVis: QUALITY_PRESET.trafficVis
 };
 renderer.setPixelRatio(adaptiveRes.current);
 renderer.setSize(window.innerWidth, window.innerHeight);
@@ -800,6 +802,8 @@ function selectQuality(id) {
   save(store);
   const key = applyQualityTier(id);
   adaptiveRes.max = QUALITY_PRESET.maxDpr;
+  adaptiveRes.baseCull = QUALITY_PRESET.cull;
+  adaptiveRes.baseTrafficVis = QUALITY_PRESET.trafficVis;
   adaptiveRes.current = Math.min(window.devicePixelRatio || 1, adaptiveRes.max);
   renderer.setPixelRatio(adaptiveRes.current);
   renderer.setSize(window.innerWidth, window.innerHeight);
@@ -4019,6 +4023,14 @@ function updateAdaptiveResolution(dt) {
   let next = d.current;
   if (fps < 48) next = Math.max(d.min, d.current - 0.2);
   else if (fps > 57 && d.current < d.max) next = Math.min(d.max, d.current + 0.1);
+  // 帧率吃紧时同步收紧建筑与航班可视距离，优先保流畅；恢复后再平滑放开
+  if (fps < 40) {
+    QUALITY_PRESET.cull = Math.max(1600, (QUALITY_PRESET.cull || 3400) * 0.82);
+    QUALITY_PRESET.trafficVis = Math.max(4200, (QUALITY_PRESET.trafficVis || 10000) * 0.82);
+  } else if (fps > 56) {
+    QUALITY_PRESET.cull = Math.min(d.baseCull || 3400, (QUALITY_PRESET.cull || 3400) * 1.1);
+    QUALITY_PRESET.trafficVis = Math.min(d.baseTrafficVis || 10000, (QUALITY_PRESET.trafficVis || 10000) * 1.1);
+  }
   if (Math.abs(next - d.current) > 0.001) {
     d.current = next;
     d.cool = 3.0;
@@ -4303,8 +4315,10 @@ async function init() {
   sanitizeSelection(store);
   renderGrowthPanel();
   updateMenuScale();
-  const qKey = applyQualityTier(store.quality);
+  const qKey =   applyQualityTier(store.quality);
   adaptiveRes.max = QUALITY_PRESET.maxDpr;
+  adaptiveRes.baseCull = QUALITY_PRESET.cull;
+  adaptiveRes.baseTrafficVis = QUALITY_PRESET.trafficVis;
   adaptiveRes.current = Math.min(window.devicePixelRatio || 1, adaptiveRes.max);
   renderer.setPixelRatio(adaptiveRes.current);
   renderer.shadowMap.enabled = qKey !== 'low';
@@ -4587,6 +4601,72 @@ window.__lifeDebug = () => ({
     x: Math.round(e.holder.position.x), y: +e.holder.position.y.toFixed(1), z: Math.round(e.holder.position.z)
   }))
 });
+window.__settlementsDebug = () => {
+  const s = world?.settlements;
+  if (!s) return null;
+  return {
+    templates: [...s.templates.keys()].map(k => ({
+      key: k, height: s.templates.get(k).height, width: +s.templates.get(k).width.toFixed(1),
+      verts: s.templates.get(k).geo.attributes.position.count,
+      box: s.templates.get(k).geo.boundingBox ?
+        [s.templates.get(k).geo.boundingBox.min.toArray().map(v => +v.toFixed(1)),
+         s.templates.get(k).geo.boundingBox.max.toArray().map(v => +v.toFixed(1))] : null,
+      attrType: s.templates.get(k).geo.attributes.position.array.constructor.name
+    })),
+    clusters: s.clusters.length,
+    visibleClusters: s.clusters.filter(c => c.group.visible).length,
+    buildings: s.buildingCount,
+    destroyed: s.destroyedCount,
+    damaged: (world?.life?.entities || []).filter(e => e.kind === 'building' && (e.stage > 0 || !e.alive)).length,
+    targets: world?.life?.getTargets?.().filter(t => t.kind === 'building').length || 0,
+    visibleBuildings: s.clusters.filter(c => c.group.visible).reduce((n, c) => n + c.items.length, 0),
+    citySpecs: s.citySpecs.length,
+    started: s.started,
+    flightPos: flight ? flight.pos.toArray().map(Math.round) : null
+  };
+};
+window.__rendererInfo = () => renderer?.info?.render ? {
+  calls: renderer.info.render.calls,
+  triangles: renderer.info.render.triangles,
+  geometries: renderer.info.memory.geometries,
+  textures: renderer.info.memory.textures
+} : null;
+window.__sceneStats = () => {
+  const groups = {};
+  let objs = 0;
+  scene.traverseVisible(o => {
+    if (!o.isMesh && !o.isSprite && !o.isLine && !o.isPoints) return;
+    objs++;
+    let p = o, root = '';
+    while (p && !root) { if (p.name) root = p.name; p = p.parent; }
+    const key = root.startsWith('settlement-') ? 'settlements' : (root || '(scene)');
+    const g = groups[key] || (groups[key] = { count: 0, tris: 0 });
+    g.count++;
+    const geo = o.geometry;
+    const tri = geo ? (geo.index ? geo.index.count : (geo.attributes.position?.count || 0)) / 3 : 2;
+    g.tris += Math.round(tri * (o.isInstancedMesh ? o.count : 1));
+  });
+  return { objs, groups };
+};
+window.__settlementInspect = (name = 'city-0') => {
+  const s = world?.settlements;
+  const c = s?.clusters.find(x => x.name === name);
+  if (!c) return { names: s?.clusters.slice(0, 8).map(x => x.name) };
+  return {
+    name: c.name, visible: c.group.visible, center: c.center.toArray().map(Math.round),
+    items: c.items.length,
+    meshes: c.meshes.map(m => ({
+      name: m.name, count: m.count, visible: m.visible,
+      sphere: m.boundingSphere ? { c: m.boundingSphere.center.toArray().map(Math.round), r: Math.round(m.boundingSphere.radius) } : null,
+      map: !!m.material?.map, matColor: m.material?.color?.getHexString(),
+      geoBox: m.geometry?.boundingBox ? {
+        min: m.geometry.boundingBox.min.toArray().map(v => +v.toFixed(1)),
+        max: m.geometry.boundingBox.max.toArray().map(v => +v.toFixed(1))
+      } : null
+    })),
+    firstItem: c.items[0] ? { pos: [c.items[0].x, c.items[0].y, c.items[0].z], key: c.items[0].key } : null
+  };
+};
 window.__lifeStep = (dt = 0.1) => { world?.life?.update(dt, camera.position); return window.__lifeDebug(); };
 window.__hitLifeTarget = (kind, weapon = 'missile') => {
   if (!flight || !world?.life || !missiles) return null;
@@ -4623,22 +4703,44 @@ window.__lifeLook = (kind, dist = 60, modelFilter = null) => {
   if (!e) return null;
   const p = e.holder.position;
   const d = Math.max(dist, (e.radius || 8) * 2.4);
-  const lookY = p.y + (e.kind === 'person' ? 1 : e.kind === 'car' ? 1.5 : e.kind === 'landmark' ? (e.height || 30) * 0.45 : e.kind === 'ship' ? 10 : 4);
+  const lookY = p.y + (e.kind === 'person' ? 1 : e.kind === 'car' ? 1.5 : e.kind === 'landmark' ? (e.height || 30) * 0.45 : e.kind === 'building' ? (e.height || 24) * 0.5 : e.kind === 'ship' ? 10 : 4);
   const cx = p.x + d * 0.45, cz = p.z + d;
   const ground = world.groundHeight(cx, cz);
-  const cy = Math.max(p.y + d * 0.32, ground + 12, e.kind === 'ship' ? 45 : 0);
+  const cy = Math.max(p.y + d * 0.32, ground + 12, e.kind === 'ship' ? 45 : e.kind === 'building' ? (e.height || 24) * 0.75 : 0);
   window.__setCam(cx, cy, cz, p.x, lookY, p.z);
   return { name: e.name, kind: e.kind, model: e.model, pos: p.toArray().map(v => +v.toFixed(1)), yaw: +e.yaw.toFixed(2) };
 };
 window.__missileDebug = () => ({
   ammo: missiles?.unlimited ? '∞' : (missiles?.ammo ?? 0),
   active: missiles?.missiles?.length ?? 0,
+  bombs: missiles?.bombs?.length ?? 0,
+  flares: missiles?.flares?.length ?? 0,
   bursts: missiles?.bursts?.length ?? 0,
   boostActive: !!flight?.boostActive,
   boostTimer: +(flight?.boostTimer || 0).toFixed(2),
   boostCooldown: +(flight?.boostCooldown || 0).toFixed(2)
 });
 
+window.__flareDebug = () => {
+  if (!flight || !missiles) return null;
+  const yaw = flight.yaw || 0, pitch = flight.pitch || 0;
+  const fwd = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch)).normalize();
+  const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
+  const tailOffset = Math.max(6, (flight.config?.length || (flight.config?.wingspan || 14) * 1.1) * 0.5);
+  const active = missiles.flares.filter(f => f.group.visible && f.delay <= 0);
+  const rel = active.map(f => {
+    const d = f.pos.clone().sub(flight.pos);
+    return { back: +(-d.dot(fwd)).toFixed(1), side: +d.dot(right).toFixed(1), down: +(-d.y).toFixed(1) };
+  });
+  return {
+    count: missiles.flares.length, active: active.length,
+    tailOffset: +tailOffset.toFixed(1), span: flight.config?.wingspan, length: flight.config?.length,
+    minBack: rel.length ? Math.min(...rel.map(r => r.back)) : null,
+    maxSide: rel.length ? Math.max(...rel.map(r => Math.abs(r.side))) : null,
+    left: rel.filter(r => r.side < 0).length, right: rel.filter(r => r.side > 0).length,
+    sample: rel.slice(0, 6)
+  };
+};
 window.__stepMissiles = (dt = 0.05) => {
   const before = missiles?.missiles?.[0]?.pos?.clone?.();
   missiles?.update(dt);

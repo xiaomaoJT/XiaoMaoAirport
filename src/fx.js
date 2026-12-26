@@ -25,6 +25,25 @@ export function glowTexture() {
   return _glowTex;
 }
 
+let _smokeTex = null;
+/** 柔和烟雾贴图：干扰弹 / 尾迹烟幕用少量精灵即可铺出浓密烟云 */
+export function smokeTexture() {
+  if (_smokeTex) return _smokeTex;
+  const cv = document.createElement('canvas');
+  cv.width = cv.height = 128;
+  const c = cv.getContext('2d');
+  const g = c.createRadialGradient(64, 64, 4, 64, 64, 62);
+  g.addColorStop(0, 'rgba(255,255,255,0.95)');
+  g.addColorStop(0.35, 'rgba(240,244,250,0.72)');
+  g.addColorStop(0.72, 'rgba(215,222,232,0.28)');
+  g.addColorStop(1, 'rgba(190,200,214,0)');
+  c.fillStyle = g;
+  c.fillRect(0, 0, 128, 128);
+  _smokeTex = new THREE.CanvasTexture(cv);
+  _smokeTex.colorSpace = THREE.SRGBColorSpace;
+  return _smokeTex;
+}
+
 const FIRE_VERT = /* glsl */`
   varying vec2 vUv;
   varying vec3 vPos;

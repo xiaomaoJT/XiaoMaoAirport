@@ -111,6 +111,17 @@ export class CameraDirector {
     return CAMERA_VIEWS.find(v => v.id === this.viewId) || CAMERA_VIEWS[0];
   }
 
+  /**
+   * 机位构图基准翼展：小翼展战斗机若完全按真实翼展取景，追尾镜头会贴到机尾 15m 内，
+   * 导弹 / 干扰弹 / 反潜导弹刚出膛就飞出画面。给非座舱机位设最小构图尺度，
+   * 让战斗机也能看清机体与武器尾迹；大型客机仍按真实翼展，构图不变。
+   */
+  _frameSpan(v, span) {
+    if (v.id === 'cockpit') return span;
+    const minSpan = v.id === 'chase' ? 18 : 16;
+    return Math.max(span, minSpan);
+  }
+
   /** 手指滑动：水平转视角，垂直调俯仰 */
   rotateBy(dx, dy) {
     // 限制在 ±90° 内，避免绕到机头正前方把「前后」看反
@@ -171,7 +182,7 @@ export class CameraDirector {
       if (Math.abs(this.zoom - 1) < 0.004) this.zoom = 1;
     }
     const v = this.view;
-    const span = flight.config.wingspan || 36;
+    const span = this._frameSpan(v, flight.config.wingspan || 36);
 
     // 机头朝 -Z；yaw=0 时机头指向 -Z
     const cy = Math.cos(flight.yaw), sy = Math.sin(flight.yaw);
@@ -310,7 +321,7 @@ export class CameraDirector {
   /** 立即就位（开局用，避免从远处飞入） */
   snap(flight) {
     const v = this.view;
-    const span = flight.config.wingspan || 36;
+    const span = this._frameSpan(v, flight.config.wingspan || 36);
     const cy = Math.cos(flight.yaw), sy = Math.sin(flight.yaw);
     const toWorld = (local, out) => {
       const [rx, ry, rz] = local;

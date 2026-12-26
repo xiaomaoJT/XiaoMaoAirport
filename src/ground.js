@@ -79,7 +79,7 @@ export class GroundMode {
       charGeo: new THREE.CircleGeometry(1, 20).rotateX(-Math.PI / 2),
       puffGeo: new THREE.SphereGeometry(0.42, 6, 5),
       emberGeo: new THREE.IcosahedronGeometry(0.10, 0),
-      tracerGeo: new THREE.BoxGeometry(0.07, 0.07, 1),
+      tracerGeo: new THREE.BoxGeometry(0.18, 0.18, 1),
       projGeo: new THREE.SphereGeometry(0.17, 8, 6),
       blastGeo: new THREE.SphereGeometry(1, 12, 10),
       ringGeo: new THREE.RingGeometry(0.82, 1, 28).rotateX(-Math.PI / 2),
@@ -94,10 +94,12 @@ export class GroundMode {
       ringMat: new THREE.MeshBasicMaterial({ color: '#ffd9a0', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
       molotovMat: new THREE.MeshStandardMaterial({ color: '#ffb347', emissive: '#ff6a00', emissiveIntensity: 0.8, roughness: 0.3 }),
       grenadeMat: new THREE.MeshStandardMaterial({ color: '#33482f', roughness: 0.55, metalness: 0.45 }),
-      missileBodyGeo: new THREE.CylinderGeometry(0.16, 0.16, 2.6, 8),
-      missileTipGeo: new THREE.ConeGeometry(0.17, 0.62, 8),
+      missileBodyGeo: new THREE.CylinderGeometry(0.28, 0.34, 4.6, 8),
+      missileTipGeo: new THREE.ConeGeometry(0.28, 1.0, 8),
+      missileFlameGeo: new THREE.ConeGeometry(0.55, 3.2, 8, 1, true).rotateX(Math.PI / 2),
       missileMat: new THREE.MeshStandardMaterial({ color: '#e6edf5', roughness: 0.36, metalness: 0.55 }),
-      missileTipMat: new THREE.MeshStandardMaterial({ color: '#d94b3d', roughness: 0.4, emissive: '#5a1008', emissiveIntensity: 0.4 })
+      missileTipMat: new THREE.MeshStandardMaterial({ color: '#d94b3d', roughness: 0.4, emissive: '#5a1008', emissiveIntensity: 0.4 }),
+      missileFlameMat: new THREE.MeshBasicMaterial({ color: '#ffb347', transparent: true, opacity: 0.78, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false })
     };
   }
 
@@ -185,10 +187,10 @@ export class GroundMode {
       this.character.visible = true;
       this.camPos.set(
         this.character.position.x + Math.sin(this.camYaw) * this.camDist,
-        y + 5.4,
+        y + 6.4,
         this.character.position.z + Math.cos(this.camYaw) * this.camDist
       );
-      this.camLook.set(this.character.position.x, y + 1.5, this.character.position.z);
+      this.camLook.set(this.character.position.x, y + 1.8, this.character.position.z);
       this.snapCamera();
       this.updatePrompt();
     } else {
@@ -203,7 +205,7 @@ export class GroundMode {
     const span = flight.config.wingspan || 16;
     // 放到机翼外侧（超过发动机短舱），避免人物与相机被发动机/机翼挡住
     const side = Math.max(3.4, span * 0.36);
-    const camDist = Math.max(10, span * 0.22 + 4);
+    const camDist = Math.max(13, span * 0.22 + 6);
     // 右舷方向 = (cos(yaw), -sin(yaw))，机坪就在跑道右侧
     const x = flight.pos.x + side * cy;
     const z = flight.pos.z - side * sy;
@@ -215,8 +217,8 @@ export class GroundMode {
     this.camDist = camDist;
     this.character.rotation.y = this.yaw;
     this.character.visible = true;
-    this.camPos.set(x + Math.sin(this.camYaw) * camDist, y + 5.2, z + Math.cos(this.camYaw) * camDist);
-    this.camLook.set(x, y + 1.5, z);
+    this.camPos.set(x + Math.sin(this.camYaw) * camDist, y + 6.4, z + Math.cos(this.camYaw) * camDist);
+    this.camLook.set(x, y + 1.8, z);
     this.snapCamera();
     this.updatePrompt();
   }
@@ -251,9 +253,9 @@ export class GroundMode {
     const e = new THREE.Euler().setFromQuaternion(obj.getWorldQuaternion(new THREE.Quaternion()), 'YXZ');
     this.yaw = e.y;
     this.camYaw = this.yaw;
-    const dist = 14;
-    this.camPos.set(wp.x + Math.sin(this.camYaw) * dist, wp.y + 6.2, wp.z + Math.cos(this.camYaw) * dist);
-    this.camLook.set(wp.x, wp.y + 2.2, wp.z);
+    const dist = 23;
+    this.camPos.set(wp.x + Math.sin(this.camYaw) * dist, wp.y + 9.0, wp.z + Math.cos(this.camYaw) * dist);
+    this.camLook.set(wp.x - Math.sin(this.yaw) * 3, wp.y + 2.8, wp.z - Math.cos(this.yaw) * 3);
     this.snapCamera();
     this.updatePrompt();
     return true;
@@ -286,7 +288,7 @@ export class GroundMode {
     for (const m of this.vehicleMissiles) { this.scene.remove(m.mesh); m.sprite?.material?.dispose(); }
     this.vehicleMissiles.length = 0;
     for (const b of this.blasts) this.scene.remove(b.group);
-    for (const p of this.puffs) this.scene.remove(p.mesh);
+    for (const p of this.puffs) { this.scene.remove(p.mesh); if (p.ownMat) p.mesh.material.dispose(); }
     for (const t of this.tracers) this.scene.remove(t.mesh);
     this.projectiles = []; this.fires = []; this.blasts = []; this.puffs = []; this.tracers = [];
   }
@@ -422,7 +424,7 @@ export class GroundMode {
       this._faceNearest(60);
       const m = this._muzzle();
       const shot = this._gunTargets(m, this.yaw, 62);
-      const end = shot?.pos ? shot.pos.clone() : new THREE.Vector3(m.x - Math.sin(this.yaw) * 46, m.y - 0.4, m.z - Math.cos(this.yaw) * 46);
+      const end = shot?.pos ? shot.pos.clone() : new THREE.Vector3(m.x - Math.sin(this.yaw) * 60, m.y - 0.4, m.z - Math.cos(this.yaw) * 60);
       this._spawnTracer(m, end);
       if (!shot?.target) return { kind, sfx: 'rifle', msg: '砰！' };
       const name = shot.target.name;
@@ -532,19 +534,22 @@ export class GroundMode {
       const body = new THREE.Mesh(this.fx.missileBodyGeo, this.fx.missileMat);
       body.rotation.x = Math.PI / 2; g.add(body);
       const tip = new THREE.Mesh(this.fx.missileTipGeo, this.fx.missileTipMat);
-      tip.rotation.x = -Math.PI / 2; tip.position.z = -1.55; g.add(tip);
+      tip.rotation.x = -Math.PI / 2; tip.position.z = -2.8; g.add(tip);
+      const flame = new THREE.Mesh(this.fx.missileFlameGeo, this.fx.missileFlameMat);
+      flame.position.z = 3.9; g.add(flame);
       const spr = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: this.fx.glowTex, color: '#ffb347', transparent: true, opacity: 0.95,
+        map: this.fx.glowTex, color: '#ff9e3c', transparent: true, opacity: 0.6,
         blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
       }));
-      spr.scale.setScalar(2.4); spr.position.z = 1.4; g.add(spr);
+      spr.scale.setScalar(5.0); spr.position.z = 3.2; g.add(spr);
       g.position.copy(aim.muzzle);
       const dir = new THREE.Vector3(fx * Math.cos(aim.pitch), Math.sin(aim.pitch), fz * Math.cos(aim.pitch)).normalize();
       // 导弹模型机头朝 -Z，lookAt 让 +Z 指向速度反方向，机头才朝飞行方向
       g.lookAt(aim.muzzle.clone().sub(dir));
       this.scene.add(g);
+      this._spawnMuzzleFlash(aim.muzzle, 4.5, 0.3, '#ff9e3c');
       this.vehicleMissiles.push({
-        mesh: g, sprite: spr, pos: aim.muzzle.clone(), vel: dir.multiplyScalar(135),
+        mesh: g, sprite: spr, pos: aim.muzzle.clone(), vel: dir.multiplyScalar(115),
         target: aim.target, age: 0, life: 16, trail: 0
       });
       return { kind: 'vehicleWeapon', sfx: 'missile', msg: aim.target ? `🚀 导弹锁定 ${aim.target.name}！` : '🚀 导弹发射！' };
@@ -553,8 +558,14 @@ export class GroundMode {
     const end = aim.target ? aim.target.position.clone()
       : aim.muzzle.clone().add(new THREE.Vector3(fx * 300, Math.sin(aim.pitch) * 300, fz * 300));
     const right = new THREE.Vector3(Math.cos(aim.worldYaw), 0, -Math.sin(aim.worldYaw));
-    for (const side of [-0.3, 0.3]) {
-      this._spawnTracer(aim.muzzle.clone().addScaledVector(right, side), end);
+    // 双管三连发曳光：让车载机枪扫射在追尾视角有清晰的连射束感
+    for (let burst = 0; burst < 3; burst++) {
+      const spread = (burst - 1) * 0.9;
+      for (const side of [-0.3, 0.3]) {
+        const from = aim.muzzle.clone().addScaledVector(right, side);
+        const to = end.clone().addScaledVector(right, spread * (end.distanceTo(from) / 300));
+        this._spawnTracer(from, to, burst === 0);
+      }
     }
     const hit = this._vehicleGunTargets(aim.muzzle, aim.worldYaw, range);
     if (!hit) return { kind: 'vehicleWeapon', sfx: 'rifle', msg: '🔫 机枪扫射！' };
@@ -596,14 +607,18 @@ export class GroundMode {
       m.age += dt;
       m.trail += dt;
       if (m.target && m.target.alive !== false && m.target.position) {
-        const want = m.target.position.clone().sub(m.pos).normalize().multiplyScalar(135);
+        const want = m.target.position.clone().sub(m.pos).normalize().multiplyScalar(115);
         m.vel.lerp(want, Math.min(1, dt * 3.4));
-        m.vel.setLength(135);
+        m.vel.setLength(115);
       }
       m.pos.addScaledVector(m.vel, dt);
       m.mesh.position.copy(m.pos);
       m.mesh.lookAt(m.pos.clone().sub(m.vel));
-      if (m.trail > 0.06) { m.trail = 0; this._spawnPuff(m.pos); }
+      if (m.trail > 0.045) {
+        m.trail = 0;
+        this._spawnPuff(m.pos, 2.4);
+        this._spawnMuzzleFlash(m.pos, 4.0, 0.32, '#ff9e3c');
+      }
       const ground = gh(m.pos.x, m.pos.z);
       let hitTarget = null;
       if (m.target && m.target.alive !== false && m.target.position) {
@@ -777,7 +792,20 @@ export class GroundMode {
     return new THREE.Vector3(p.x - Math.sin(this.yaw) * 0.75, p.y + 1.32, p.z - Math.cos(this.yaw) * 0.75);
   }
 
-  _spawnTracer(from, to) {
+  /** 枪口 / 炮口短促光点：克制亮度，让开火在追尾视角清晰可见而不闪白 */
+  _spawnMuzzleFlash(pos, size = 2.0, life = 0.16, color = '#ffd27a') {
+    const mat = new THREE.SpriteMaterial({
+      map: this.fx.glowTex, color, transparent: true, opacity: 0.6,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+    });
+    const mesh = new THREE.Sprite(mat);
+    mesh.position.copy(pos);
+    mesh.scale.setScalar(size);
+    this.scene.add(mesh);
+    this.puffs.push({ mesh, age: 0, life, flash: true, ownMat: true, size });
+  }
+
+  _spawnTracer(from, to, flash = true) {
     const dir = to.clone().sub(from);
     const len = dir.length();
     if (len < 0.4) return;
@@ -786,7 +814,8 @@ export class GroundMode {
     mesh.lookAt(to);
     mesh.scale.z = len;
     this.scene.add(mesh);
-    this.tracers.push({ mesh, age: 0, life: 0.09 });
+    this.tracers.push({ mesh, age: 0, life: 0.22 });
+    if (flash) this._spawnMuzzleFlash(from, 1.8, 0.14);
   }
 
   /** 投出抛物线道具（燃烧瓶 / 手榴弹）：自动瞄准最近目标并计算落点 */
@@ -904,26 +933,31 @@ export class GroundMode {
     for (const h of hits) this.onEvent?.(h.destroyed ? 'kill' : 'hit', { name: h.name, stage: h.stage, source });
     // 爆炸闪光 + 冲击环
     const group = new THREE.Group();
-    const bm = this.fx.blastMat.clone(); bm.opacity = 0.95;
-    const rm = this.fx.ringMat.clone(); rm.opacity = 0.9;
+    const bm = this.fx.blastMat.clone(); bm.opacity = 0.72;
+    const rm = this.fx.ringMat.clone(); rm.opacity = 0.75;
     const ball = new THREE.Mesh(this.fx.blastGeo, bm);
     ball.position.set(pos.x, pos.y + 0.6, pos.z);
-    ball.scale.setScalar(1.4);
+    ball.scale.setScalar(source === 'missile' ? 2.8 : 2.0);
     const ring = new THREE.Mesh(this.fx.ringGeo, rm);
     ring.position.set(pos.x, gy + 0.12, pos.z);
-    ring.scale.setScalar(2);
+    ring.scale.setScalar(source === 'missile' ? 3.4 : 2.6);
     group.add(ball, ring);
     this.scene.add(group);
-    this.blasts.push({ group, mats: [bm, rm], age: 0, life: 0.42, radius });
+    this.blasts.push({
+      group, mats: [bm, rm], age: 0, life: 0.55, radius,
+      baseBall: source === 'missile' ? 2.8 : 2.0,
+      baseRing: source === 'missile' ? 3.4 : 2.6
+    });
     this.onEvent?.('explode', { pos: new THREE.Vector3(pos.x, Math.max(pos.y, gy + 0.5), pos.z), scale: 0.5 });
   }
 
-  _spawnPuff(pos) {
+  _spawnPuff(pos, scale = 1) {
     const mesh = new THREE.Mesh(this.fx.puffGeo, this.fx.smokeMat);
     mesh.position.copy(pos);
-    mesh.scale.setScalar(0.35 + Math.random() * 0.25);
+    const s = (0.35 + Math.random() * 0.25) * scale;
+    mesh.scale.setScalar(s);
     this.scene.add(mesh);
-    this.puffs.push({ mesh, age: 0, life: 0.55 });
+    this.puffs.push({ mesh, age: 0, life: 0.55 * Math.max(1, scale * 0.8), baseScale: s });
   }
 
   _spawnBoostFlame(pos) {
@@ -1050,10 +1084,10 @@ export class GroundMode {
       const b = this.blasts[i];
       b.age += dt;
       const k = clamp(b.age / b.life, 0, 1);
-      b.group.children[0].scale.setScalar(1.4 + k * b.radius * 0.55);
-      b.group.children[1].scale.setScalar(2 + k * b.radius);
-      b.mats[0].opacity = 0.95 * (1 - k);
-      b.mats[1].opacity = 0.9 * (1 - k);
+      b.group.children[0].scale.setScalar((b.baseBall || 1.4) + k * b.radius * 0.55);
+      b.group.children[1].scale.setScalar((b.baseRing || 2) + k * b.radius);
+      b.mats[0].opacity = 0.72 * (1 - k);
+      b.mats[1].opacity = 0.75 * (1 - k);
       if (b.age >= b.life) {
         this.scene.remove(b.group);
         b.mats.forEach(m => m.dispose());
@@ -1064,14 +1098,17 @@ export class GroundMode {
     for (let i = this.puffs.length - 1; i >= 0; i--) {
       const p = this.puffs[i];
       p.age += dt;
-      if (p.boost) {
+      if (p.flash) {
+        p.mesh.scale.setScalar(p.size * (1 + p.age * 1.2));
+        p.mesh.material.opacity = Math.max(0, 0.6 * (1 - p.age / p.life));
+      } else if (p.boost) {
         p.mesh.scale.setScalar(Math.max(0.05, 0.95 - p.age * 3.2));
         p.mesh.position.y += dt * 0.25;
       } else {
-        p.mesh.scale.setScalar(0.35 + p.age * 1.6);
+        p.mesh.scale.setScalar((p.baseScale || 0.35) + p.age * 1.6);
         p.mesh.position.y += dt * 0.5;
       }
-      if (p.age >= p.life) { this.scene.remove(p.mesh); this.puffs.splice(i, 1); }
+      if (p.age >= p.life) { this.scene.remove(p.mesh); if (p.ownMat) p.mesh.material.dispose(); this.puffs.splice(i, 1); }
     }
 
     for (let i = this.tracers.length - 1; i >= 0; i--) {
@@ -1102,7 +1139,7 @@ export class GroundMode {
     obj.getWorldPosition(wp);
     const e = new THREE.Euler().setFromQuaternion(obj.getWorldQuaternion(new THREE.Quaternion()), 'YXZ');
     this.yaw = this.camYaw = e.y;
-    this.camPos.set(wp.x + Math.sin(this.yaw) * 14, wp.y + 6, wp.z + Math.cos(this.yaw) * 14);
+    this.camPos.set(wp.x + Math.sin(this.yaw) * 23, wp.y + 9.0, wp.z + Math.cos(this.yaw) * 23);
     this.snapCamera();
     this.updatePrompt();
     this.onEvent?.('board', { mode: 'vehicle' });
@@ -1216,15 +1253,18 @@ export class GroundMode {
       this.lastAim = cfg.weapon ? this._aimVehicleTurret(cfg.range || 600) : null;
       // 相机缓慢跟到车身后方，转弯时不会把车甩出画面
       this.camYaw = wrapPi(this.camYaw + wrapPi(this.yaw - this.camYaw) * Math.min(1, dt * 2.4));
-      const dist = 13 + Math.abs(this.speed) * 0.22;
+      // 跟拍距离随车速略微拉开，留出足够视野看炮塔发射、导弹尾迹与前方目标
+      const dist = 21 + Math.abs(this.speed) * 0.28;
       const wantPos = new THREE.Vector3(
         p.x + Math.sin(this.camYaw) * dist,
-        p.y + 5.5,
+        p.y + 8.8,
         p.z + Math.cos(this.camYaw) * dist
       );
-      wantPos.y = Math.max(wantPos.y, gh(wantPos.x, wantPos.z) + 1.6);
+      wantPos.y = Math.max(wantPos.y, gh(wantPos.x, wantPos.z) + 2.2);
       this.camPos.lerp(wantPos, Math.min(1, dt * 4.8));
-      this.camLook.lerp(new THREE.Vector3(p.x, p.y + 2.1, p.z), Math.min(1, dt * 7));
+      this.camLook.lerp(new THREE.Vector3(
+        p.x - Math.sin(this.yaw) * 3, p.y + 2.8, p.z - Math.cos(this.yaw) * 3
+      ), Math.min(1, dt * 7));
     } else {
       // 相机相对万向移动：F = 相机前方，R = 相机右方
       const { dx, dy } = this.move;
@@ -1292,15 +1332,15 @@ export class GroundMode {
       this.armR.rotation.x += (armTarget - this.armR.rotation.x) * Math.min(1, dt * (this.throwTimer > 0 || this.armSwing > 0 || this.shootKick > 0 ? 34 : 9));
       // 枪座反向补偿，抬臂开枪时枪口仍指向前方
       if (this.gunPivot) this.gunPivot.rotation.x = -this.armR.rotation.x * 0.92;
-      const cd = this.camDist || 9.5;
+      const cd = this.camDist || 15;
       const wantPos = new THREE.Vector3(
         p.x + Math.sin(this.camYaw) * cd,
-        p.y + 4.4,
+        p.y + 6.4,
         p.z + Math.cos(this.camYaw) * cd
       );
-      wantPos.y = Math.max(wantPos.y, gh(wantPos.x, wantPos.z) + 1.2);
+      wantPos.y = Math.max(wantPos.y, gh(wantPos.x, wantPos.z) + 1.6);
       this.camPos.lerp(wantPos, Math.min(1, dt * 5));
-      this.camLook.lerp(new THREE.Vector3(p.x, p.y + 1.5, p.z), Math.min(1, dt * 7));
+      this.camLook.lerp(new THREE.Vector3(p.x, p.y + 1.8, p.z), Math.min(1, dt * 7));
     }
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);

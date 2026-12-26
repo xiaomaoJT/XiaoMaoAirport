@@ -105,6 +105,18 @@ Mint 模型均为 CC0 1.0 Universal（public domain dedication），可商用、
 | `public/models/airport-windsock.glb` | 跑道风向袋 | Airport Windsock |
 | `public/models/aerial-refueling-tanker-plane.glb` | 空中加油机 | Aerial Refueling Tanker Plane |
 
+### 1.2e 聚落建筑：城市楼群 / 住宅小区 / 乡村房屋（Mint CC0 1.0）
+
+来源：`https://mint.gg/free-3d-models`，全部 **CC0 1.0 Universal**；本项目先 `weld + simplify` 减面，再 `optimize --compress meshopt --texture-compress webp --texture-size 512` 压缩（单栋 2.2k–11.6k 三角面，69–306 KB）。`src/settlements.js` 按集群以 `InstancedMesh` 批量实例化并按相机距离剔除，密度与可视距离随画质档位（流畅/均衡/高清）分级，首帧渲染后渐进载入不阻塞启动；每栋建筑注册为统一三阶段可打击目标，反潜导弹命中后冒烟/着火，击毁塌陷为焦黑残骸。
+
+| 文件 | 用途 | 归一化高度 |
+|---|---|---|
+| `public/models/apartment-tower.glb` | 高层公寓塔楼（城市） | 78 m |
+| `public/models/city-building.glb` | 商务写字楼（城市） | 54 m |
+| `public/models/residential-apartment.glb` | 多层居民楼（城市 / 小区） | 34 m |
+| `public/models/suburban-house.glb` | 独栋住宅（小区 / 乡村） | 11 m |
+| `public/models/modern-villa.glb` | 现代别墅（小区 / 乡村） | 12 m |
+
 ### 1.3 已下载但未接入（备选池）
 
 `A320.glb` / `A350.glb` / `A380.glb` / `B737.glb` / `B787.glb` / `EVTOL.glb` / `drone.glb`（amvlab，含商标版本）与各 `_nologo` 版本为备选池。当前机型列表优先使用 CC0 与无商标版本。
@@ -129,7 +141,7 @@ Mint 模型均为 CC0 1.0 Universal（public domain dedication），可商用、
 
 ## 三、程序化生成（无外部授权）
 
-天空穹顶、地形高度场与顶点色、植被密度场、树木（阔叶 + 针叶，低多边形实例化）、岩石、云层（积云 + 卷云）、海洋、跑道标线纹理、机场灯牌、塔台、航站楼、机库、停机坪飞机剪影、城市楼群与玻璃幕墙、河流、公路网、铁路轨道与枕木、海面深水航线与动态车流/列车/航运/行人调度、探索航标环、襟翼 / 升降舵 / 方向舵 / 起落架等可动部件、引擎喷流与航行灯——全部由代码实时生成，无外部素材依赖。
+天空穹顶、地形高度场与顶点色、植被密度场、树木（阔叶 + 针叶，低多边形实例化）、岩石、云层（积云 + 卷云）、海洋、跑道标线纹理、机场灯牌、塔台、航站楼、机库、停机坪飞机剪影、城市水泥台地基座与小区地坪/内部道路、河流、公路网、铁路轨道与枕木、海面深水航线与动态车流/列车/航运/行人调度、探索航标环、襟翼 / 升降舵 / 方向舵 / 起落架等可动部件、引擎喷流与航行灯——全部由代码实时生成，无外部素材依赖；城市楼群与住宅房屋已替换为上表 CC0 真实建筑 GLB。
 
 ## 四、待补充 / 需确认
 
@@ -146,3 +158,4 @@ Mint 模型均为 CC0 1.0 Universal（public domain dedication），可商用、
 2. **Grab3D / Poly Haven / Mint**：CC0，无需署名，但建议在 credits 页列出来源以示尊重。
 3. **本次新增的地面设备模型**：全部 Mint CC0，同样无需署名。
 4. 若替换掉 amvlab 模型为全 CC0 组合，则整个项目可做到零署名发布。
+5. 项目原创代码见根目录 `LICENSE`（MIT），第三方署名摘要见 `NOTICE.md`，玩法与构建说明见 `README.md`。

@@ -630,7 +630,7 @@ export class WorldLifeSystem {
         radius: p.radius,
         x: p.x, y, z: p.z,
         height: p.height,
-        cullDist: 16000,
+        cullDist: Math.min(16000, (QUALITY_PRESET.cull || 3400) * 3),
         color: '#9aa9b6',
         respawnDelay: 26
       });
@@ -680,6 +680,7 @@ export class WorldLifeSystem {
     };
     this.entities.push(e);
     this.counts[e.kind] = (this.counts[e.kind] || 0) + 1;
+    this.invalidateTargets();
     return e;
   }
 
@@ -693,21 +694,48 @@ export class WorldLifeSystem {
     e.ref.alive = false;
     this.entities.splice(i, 1);
     this.counts[e.kind] = Math.max(0, (this.counts[e.kind] || 1) - 1);
+    this.invalidateTargets();
     return true;
   }
 
   /* ---------- 统一目标接口 ---------- */
 
+  /** 目标池按帧缓存：武器频繁查询时避免反复遍历数百个静态建筑 */
+  invalidateTargets() { this._targetsDirty = true; }
+
   getTargets() {
-    const out = [];
-    for (const e of this.entities) if (e.alive) out.push(e.ref);
-    return out;
+    if (this._targetsDirty || !this._targets) {
+      const out = [];
+      for (const e of this.entities) {
+        if (!e.alive) continue;
+        // 聚落建筑按集群距离剔除，被剔除的集群不进入打击目标池
+        if (e.kind === 'building' && e.holder.parent && !e.holder.parent.visible) continue;
+        out.push(e.ref);
+      }
+      this._targets = out;
+      this._targetsDirty = false;
+    }
+    return this._targets;
   }
 
   checkHit(worldPos, radius = 0) {
     let best = null, bestD = Infinity;
     for (const e of this.entities) {
       if (!e.alive) continue;
+      if (e.kind === 'building') {
+        if (e.holder.parent && !e.holder.parent.visible) continue;
+        // 建筑按立体包围盒判定：撞到屋顶或楼身都算命中，而不只是楼底锚点
+        const dx = e.holder.position.x - worldPos.x;
+        const dz = e.holder.position.z - worldPos.z;
+        const top = e.holder.position.y + (e.height || 24);
+        const dy = Math.max(e.holder.position.y - worldPos.y, 0, worldPos.y - top);
+        const d = Math.hypot(dx, dy, dz);
+        if (d < e.radius + radius && d < bestD) {
+          bestD = d;
+          best = e.ref;
+        }
+        continue;
+      }
       const d = e.holder.position.distanceTo(worldPos);
       // 高度差按实体自身高度放宽（地标很高，空中擦过塔顶也算命中）
       const extraY = e.kind === 'landmark' ? (e.height || 30) * 0.5 : 0;
@@ -727,6 +755,7 @@ export class WorldLifeSystem {
       case 'train': return 3.4;
       case 'ship': return 13;
       case 'landmark': return (e.height || 30) * 0.82;
+      case 'building': return (e.height || 24) * 0.78;
       case 'parked-plane': return 4.5;
       case 'parked-car': return 1.8;
       default: return 2;
@@ -740,6 +769,7 @@ export class WorldLifeSystem {
       case 'train': return 1.35;
       case 'ship': return 2.6;
       case 'landmark': return Math.max(2.0, (e.width || e.radius * 2 || 30) * 0.085);
+      case 'building': return Math.max(1.4, Math.min(4.2, (e.width || 24) * 0.085));
       case 'parked-plane': return 3.8;
       case 'parked-car': return 1.0;
       default: return 1;
@@ -768,8 +798,10 @@ export class WorldLifeSystem {
     this.world.damageFX?.remove(e.ref.id);
     e.alive = false;
     e.ref.alive = false;
-    e.holder.visible = false;
+    e.onDestroy?.();
+    if (!e.onDestroy) e.holder.visible = false;
     e.respawnAt = this.clock + (e.respawnDelay || 12);
+    this.invalidateTargets();
     if (e.collider) {
       const arr = this.world.buildingColliders;
       const i = arr.indexOf(e.collider);
@@ -779,6 +811,7 @@ export class WorldLifeSystem {
   }
 
   _respawn(e) {
+    if (e.noRespawn) return;
     e.alive = true;
     e.ref.alive = true;
     e.hp = e.maxHp;
@@ -786,6 +819,8 @@ export class WorldLifeSystem {
     e.ref.hp = e.hp;
     e.ref.stage = 0;
     e.holder.visible = true;
+    e.onRespawn?.();
+    this.invalidateTargets();
     if (e.collider) {
       this.world.buildingColliders = this.world.buildingColliders || [];
       if (!this.world.buildingColliders.includes(e.collider)) this.world.buildingColliders.push(e.collider);
@@ -797,7 +832,10 @@ export class WorldLifeSystem {
   update(dt, focus) {
     this.clock += dt;
     for (const e of this.entities) {
+      // 静态建筑无需每帧遍历：集群显隐由 SettlementSystem 管理
+      if (e.external && e.kind === 'building') continue;
       if (!e.alive) {
+        if (e.noRespawn) continue;
         if (this.clock >= e.respawnAt) this._respawn(e);
         else continue;
       }
@@ -830,8 +868,11 @@ export class WorldLifeSystem {
           e.holder.position.y += Math.abs(Math.sin(this.clock * 5 + e.bob)) * 0.08;
         }
       }
-      // 距离剔除：外部静态目标（停放飞机）常驻可见，由 alive 控制显隐
-      if (e.external) { e.holder.visible = e.alive; continue; }
+      // 距离剔除：外部静态目标常驻可见，停放飞机由 alive 控制；聚落建筑由集群显隐控制
+      if (e.external) {
+        if (e.kind !== 'building') e.holder.visible = e.alive;
+        continue;
+      }
       const d = focus ? Math.hypot(e.holder.position.x - focus.x, e.holder.position.z - focus.z) : 0;
       e.holder.visible = d < (e.cullDist || this.cullDist);
       // 风车叶轮缓慢转动（用整个模型绕 Y 转不合适，改由 placeholder 之外的叶片节点驱动）

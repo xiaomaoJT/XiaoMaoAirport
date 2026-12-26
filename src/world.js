@@ -8,6 +8,7 @@ import { createAircraft } from './aircraft.js';
 import { normalizeProp } from './preview.js';
 import { attachVehicleTurret } from './vehicle-turret.js';
 import { WorldLifeSystem } from './worldlife.js';
+import { SettlementSystem } from './settlements.js';
 import { DamageFX } from './damage.js';
 
 /* ============================================================
@@ -259,6 +260,7 @@ export class World {
     this.map = map;
     this.markers = [];
     this.animated = [];
+    this._citySpecs = [];
     this.dropZone = null;
     this.fireZone = null;
     this.explorerRings = [];
@@ -320,6 +322,11 @@ export class World {
         holder: car, respawnDelay: 18
       });
     }
+    // 聚落系统：真实 CC0 建筑替换方块楼群，含城市/住宅小区/乡村房屋与轰炸着火
+    this.forestDensityFn = forestDensity;
+    this.settlements = new SettlementSystem(this, scene, this.life.rand);
+    this.settlements.addCitySpecs(this._citySpecs || []);
+    this._citySpecs = [];
   }
 
   /* ---------- 地图彩蛋：「小宇仔」等专属地标 ---------- */
@@ -1751,33 +1758,17 @@ export class World {
     }
   }
 
+  /** 收集城市楼群选址与水泥台地基座，交给 SettlementSystem 用真实 CC0 建筑 GLB 渲染 */
   buildCities(rand) {
-    const cityMat = new THREE.MeshStandardMaterial({ color: '#9aa3ad', roughness: 0.68, metalness: 0.12 });
-    const glassMat = new THREE.MeshStandardMaterial({ color: '#3d5f7a', roughness: 0.14, metalness: 0.72 });
-    const boxGeo = new THREE.BoxGeometry(1, 1, 1);
-    const facadePalette = ['#9aa3ad', '#b5bcc4', '#8793a1', '#c3c9ce', '#96a6b4', '#a8a29a'].map(c => new THREE.Color(c));
     const concrete = loadTextureSet('./textures/concrete', 8);
-    // 夜间玻璃幕墙透出暖黄灯光，白天只保留镜面反射
-    glassMat.emissive = new THREE.Color('#ffd48a');
-    glassMat.emissiveIntensity = 0;
-    this.nightLights = this.nightLights || [];
-    this.nightLights.push({ material: glassMat, userData: { nightEmissive: 0.72 } });
-
-    const cities = this.map.cities;
-
-    for (const c of cities) {
+    for (const c of this.map.cities) {
       const group = new THREE.Group();
-      const buildings = new THREE.InstancedMesh(boxGeo, cityMat, c.n);
-      const windows = new THREE.InstancedMesh(boxGeo, glassMat, c.n);
-      const m = new THREE.Matrix4();
-      const q = new THREE.Quaternion();
-      const s = new THREE.Vector3();
-      const p = new THREE.Vector3();
-      let placed = 0;
+      const placements = [];
       let guard = 0;
       // 城市基面：取城区中心高度，城区整体建在平地上而不是顺着山坡起伏
       const baseY = terrainHeight(c.x, c.z);
-      while (placed < c.n && guard++ < c.n * 30) {
+      const cap = Math.min(c.n, QUALITY_PRESET.cityPer || 14); // 按画质档位控制单城栋数
+      while (placements.length < cap && guard++ < cap * 40) {
         const a = rand() * Math.PI * 2;
         const rad = Math.sqrt(rand()) * c.r;
         const x = c.x + Math.cos(a) * rad;
@@ -1791,30 +1782,14 @@ export class World {
         if (slope > 26) continue;
         // 森林区不建楼
         if (forestDensity(x, z) > 0.35) continue;
-        const w = 14 + rand() * 26;
-        const d = 14 + rand() * 26;
-        const ht = 16 + Math.pow(rand(), 2.4) * 150;
-        s.set(w, ht, d);
-        // 楼底统一落在基面上，形成平整的城市台地
-        p.set(x, baseY + ht / 2 - 1.5, z);
-        q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.floor(rand() * 4) * Math.PI / 2);
-        m.compose(p, q, s);
-        buildings.setMatrixAt(placed, m);
-        buildings.setColorAt(placed, facadePalette[Math.floor(rand() * facadePalette.length)]);
-        // 玻璃幕墙贴在楼顶下方一点
-        s.set(w * 1.005, ht * 0.66, d * 1.005);
-        p.set(x, baseY + ht * 0.5 - 1.5, z);
-        m.compose(p, q, s);
-        windows.setMatrixAt(placed, m);
-        placed++;
+        placements.push({
+          x, z,
+          w: 14 + rand() * 26,
+          d: 14 + rand() * 26,
+          ht: 16 + Math.pow(rand(), 2.4) * 150,
+          yaw: Math.floor(rand() * 4) * Math.PI / 2
+        });
       }
-      buildings.count = windows.count = placed;
-      buildings.instanceMatrix.needsUpdate = true;
-      if (buildings.instanceColor) buildings.instanceColor.needsUpdate = true;
-      windows.instanceMatrix.needsUpdate = true;
-      buildings.castShadow = true;
-      buildings.receiveShadow = true;
-      group.add(buildings, windows);
 
       // 城市台地基座：把城区基面与周边山地的接缝填平，
       // 避免楼群"悬浮"在山坡上；同时给城区一块水泥地坪
@@ -1829,8 +1804,8 @@ export class World {
       pad.position.set(c.x, baseY - padH / 2 + 0.5, c.z);
       pad.receiveShadow = true;
       group.add(pad);
-
       this.root.add(group);
+      this._citySpecs.push({ x: c.x, z: c.z, baseY, placements });
     }
   }
 
@@ -1985,6 +1960,9 @@ export class World {
     }
     if (this.damageFX) this.damageFX.update(dt);
     if (!planePos) return;
+    // 首帧已渲染，渐进载入建筑模板，不阻塞启动进度
+    if (this.settlements && !this.settlements.started) this.settlements.start();
+    if (this.settlements) this.settlements.update(dt, planePos);
 
     // 天空穹顶跟随（永远看不到边界），云层保持世界坐标
     this.sky.position.set(planePos.x, 0, planePos.z);
@@ -2522,6 +2500,7 @@ export class World {
     this.bridges = [];
     this.waterNormals = [];
     this.explorerRings = [];
+    if (this.settlements) { this.settlements.dispose(); this.settlements = null; }
     if (this.life) { this.life.dispose(); this.life = null; }
     if (this.traffic) { this.traffic.dispose(); this.traffic = null; }
     if (this.damageFX) { this.damageFX.dispose(); this.damageFX = null; }

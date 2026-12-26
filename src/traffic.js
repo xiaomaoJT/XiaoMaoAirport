@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { createAircraft } from './aircraft.js';
 import { PLANES } from './config.js';
 import { stageFromHp } from './damage.js';
+import { QUALITY_PRESET } from './device.js';
 
 /**
  * AI 空中交通：复用已有机型 GLB，在机场周边生成等待航线、城际巡航与低空过场航班。
@@ -179,19 +180,27 @@ export class TrafficSystem {
         phase: k * 1.37
       });
     }
-    this.routes = routes;
+    // 按画质档位限制航班数，避免手机/平板上 80+ 架高模航班同时占用主线程与显存
+    const cap = QUALITY_PRESET.traffic || 40;
+    this.routes = routes.slice(0, cap);
   }
 
-  /** 把可击落航班染成醒目的高对比靶标色，并加顶部光点，便于远距离识别 */
+  /** 把可击落航班染成醒目的高对比靶标色（同材质同色复用，避免上千份材质克隆） */
   _tintTarget(root, tint) {
+    const cache = this._tintCache || (this._tintCache = new Map());
     const c = new THREE.Color(tint);
     root.traverse(o => {
       if (!o.isMesh || !o.material) return;
       const mats = Array.isArray(o.material) ? o.material : [o.material];
       const cloned = mats.map(m => {
-        const n = m.clone();
-        if (n.color) n.color.copy(c);
-        if (n.emissive) { n.emissive.copy(c).multiplyScalar(0.35); n.emissiveIntensity = 0.7; }
+        const key = `${m.uuid}|${tint}`;
+        let n = cache.get(key);
+        if (!n) {
+          n = m.clone();
+          if (n.color) n.color.copy(c);
+          if (n.emissive) { n.emissive.copy(c).multiplyScalar(0.35); n.emissiveIntensity = 0.7; }
+          cache.set(key, n);
+        }
         return n;
       });
       o.material = Array.isArray(o.material) ? cloned : cloned[0];
@@ -418,7 +427,8 @@ export class TrafficSystem {
       p.holder.rotation.set(pitch, p.yaw, roll, 'YXZ');
       p.initialized = true;
       // 远处不渲染，省 drawCalls；航线逻辑仍继续推进
-      const visible = !focus || Math.hypot(s.x - focus.x, s.z - focus.z) < 24000;
+      const maxVis = QUALITY_PRESET.trafficVis || 11000;
+      const visible = !focus || Math.hypot(s.x - focus.x, s.z - focus.z) < maxVis;
       p.holder.visible = visible;
     }
   }
