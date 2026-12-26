@@ -982,14 +982,27 @@ export class World {
     }
     addBuilding('./models/low-poly-warehouse.glb', 52, rwid / 2 + 230, y, rw * 0.18 + 120, 0.3);
 
-    // XiaoMao 灯牌
+    // XiaoMao 屋顶灯牌：架在航站楼屋顶上方（约 44m）并留出净空，避免与楼体穿插重叠
+    // 正反两面各放一块单面牌，保证从跑道与背面看文字都不会左右镜像
     const signTex = this.makeSignTexture();
-    const sign = new THREE.Mesh(
-      new THREE.PlaneGeometry(84, 21),
-      new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false })
-    );
-    sign.position.set(rwid / 2 + 120, y + 40, rw * 0.06 + 32);
-    g.add(sign);
+    const signW = 84, signH = 21;
+    const roofTop = 44;
+    const signBaseY = y + roofTop + 3.5;
+    const sx = rwid / 2 + 120, sz = rw * 0.06, sy = signBaseY + signH / 2;
+    const signGeo = new THREE.PlaneGeometry(signW, signH);
+    const signMat = new THREE.MeshBasicMaterial({ map: signTex, toneMapped: false });
+    const signNorth = new THREE.Mesh(signGeo, signMat);
+    signNorth.position.set(sx, sy, sz + 0.12);
+    const signSouth = new THREE.Mesh(signGeo, signMat);
+    signSouth.rotation.y = Math.PI; // 朝向跑道/停机坪一侧
+    signSouth.position.set(sx, sy, sz - 0.12);
+    g.add(signNorth, signSouth);
+    // 屋顶支架：让灯牌看起来是立在屋顶上而非悬浮穿模
+    for (const dx of [-26, 26]) {
+      const post = new THREE.Mesh(new THREE.BoxGeometry(1.4, 3.6, 1.4), roofMat);
+      post.position.set(sx + dx, y + roofTop + 1.8, sz);
+      g.add(post);
+    }
 
     // ---- 地面保障设备与建筑 CC0 模型 ----
     g.add(this.buildGroundSupport(ap, y, rwid, rw));

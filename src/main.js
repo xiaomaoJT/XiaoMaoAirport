@@ -3983,6 +3983,8 @@ window.addEventListener('focus', () => syncViewport());
 if (typeof ResizeObserver !== 'undefined') {
   new ResizeObserver(() => { syncViewport(true); watchViewportSettling(); }).observe(app);
 }
+// 保底轮询：部分移动 WebView 旋转时 resize / rAF 均可能被节流，定时幂等校正兜底
+setInterval(() => syncViewport(), 250);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
