@@ -43,6 +43,9 @@ html, body {
   position: fixed; inset: 0; width: 100%; height: 100%; display: block;
   touch-action: none;
 }
+/* 画布尺寸始终由 CSS 铺满视口，Three.js 用 setSize(w,h,false) 只更新绘制缓冲，
+   避免横竖屏切换时内联像素尺寸滞后造成黑块 / 显示不完整 */
+#app canvas { width: 100% !important; height: 100% !important; }
 .screen-grid {
   position: fixed; inset: 0; z-index: 1; pointer-events: none;
   background-image:
@@ -1911,8 +1914,10 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 .enemy-count-chip {
   position: absolute; left: 50%; transform: translateX(-50%);
   top: calc(50% + min(30vw, 26vh, 220px) + 4px);
-  padding: 2px 10px; border-radius: 999px;
-  font-family: var(--mono); font-size: 10px; letter-spacing: 0.4px;
+  display: inline-flex; align-items: center; justify-content: center;
+  width: max-content; max-width: calc(100vw - 24px); min-height: 20px;
+  padding: 3px 12px; border-radius: 999px;
+  font-family: var(--mono); font-size: 10px; line-height: 1.35; letter-spacing: 0.4px;
   color: #ffb0b8; background: rgba(24, 10, 16, 0.42);
   border: 1px solid rgba(255, 97, 115, 0.34);
   backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
@@ -2056,7 +2061,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
     width: min(190px, 22vw);
     top: calc(var(--hud-row2) + 34px);
   }
-  .hud-env .env-chip > span:last-child { display: none; }
+  .hud-env > .env-chip > span:last-child { display: none; }
   .hud-env .env-chip { padding: 4px 7px; min-width: 28px; min-height: 28px; justify-content: center; }
   .enemy-panel { width: 148px; padding: 6px 8px 7px; }
   .ep-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -2109,7 +2114,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
     top: calc(var(--hud-row2) + 34px);
     gap: 4px;
   }
-  .hud-env .env-chip > span:last-child { display: none; }
+  .hud-env > .env-chip > span:last-child { display: none; }
   .hud-env .env-chip { padding: 3px 6px; min-width: 26px; min-height: 26px; justify-content: center; }
   .enemy-panel {
     top: calc(var(--hud-row2) + 26px);
@@ -2185,7 +2190,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 /* 11. 收尾：矮屏进一步精简顶栏与快捷条，彻底清空中央通道 */
 @media (max-height: 560px) {
   .hud-top-center { display: none; }
-  .hud-env .env-chip > span:last-child { display: none; }
+  .hud-env > .env-chip > span:last-child { display: none; }
   .hud-env .env-chip { padding: 4px 7px; min-width: 28px; min-height: 28px; justify-content: center; }
 }
 @media (max-width: 900px) and (max-height: 420px) and (orientation: landscape) {
@@ -2198,4 +2203,66 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 }
 @media (max-height: 560px) {
   .cockpit-center .panel-caption { display: none; }
+}
+
+/* ============================================================
+   12. 胶囊文字包裹与各场景显示加固（iOS Safari / 横竖屏切换）
+   ============================================================ */
+/* 所有胶囊/圆角标签统一按内容自适应宽度并给足行高，避免中文字体行盒在
+   Safari 下撑出圆角背景（表现为「胶囊没有包住文字」） */
+.env-chip, .env-pill, .enemy-count-chip, .range-hint, .mode-badge,
+.alert-banner, .threat-bar, .stall-warn, .nav-status, .badge-toast.in-stack,
+.quick-land-btn, .phase-banner, .gyro-chip, .mp-hud-chip, .preview-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: max-content;
+  max-width: 100%;
+  line-height: 1.35;
+  white-space: nowrap;
+  box-sizing: border-box;
+}
+.rev-btn { line-height: 1.35; }
+.guide-bubble, .aux-toggle { line-height: 1.35; }
+.env-chip > span, .env-pill > span { display: inline-flex; align-items: center; line-height: 1.35; }
+.range-hint, .alert-banner, .threat-bar, .stall-warn, .nav-status, .badge-toast.in-stack {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.range-hint > span, .alert-banner > span, .threat-bar > span, .nav-status > span:first-child {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.hud-notices { max-width: calc(100vw - 24px); }
+
+/* 「更多」抽屉：小屏保留标签、限制在视口内并置于通知栈之上 */
+.hud-env { width: max-content; max-width: calc(100vw - 24px); flex-wrap: nowrap; }
+.env-extra {
+  z-index: 12;
+  max-width: calc(100vw - 24px);
+  backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+}
+.env-extra .env-chip {
+  padding: 6px 10px; min-height: 30px; min-width: 0;
+  font-size: 11px; gap: 5px; justify-content: flex-start;
+}
+.env-extra .env-chip > span:last-child { display: inline-flex !important; }
+@media (max-height: 500px) and (orientation: landscape) {
+  .env-extra .env-chip { padding: 4px 8px; min-height: 26px; font-size: 10px; }
+}
+
+/* 旋转提示层：适配刘海屏安全区，避免文案被裁切 */
+.rotate-overlay {
+  padding: calc(28px + var(--safe-t)) calc(20px + var(--safe-r)) calc(28px + var(--safe-b)) calc(20px + var(--safe-l));
+}
+
+/* 横竖屏切换期间的过渡：禁用画布缩放动画，防止旧帧残留拉伸 */
+#app canvas { transition: none !important; }
+
+/* 13. 极窄屏武器按钮文字收口，避免标签越出圆角按钮 */
+.sw-btn { overflow: hidden; }
+.sw-btn .sw-title, .sw-btn .sw-val { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 780px), (max-height: 400px) and (orientation: landscape) {
+  .combat-dock .sw-title { font-size: 6px; }
+  .combat-dock .sw-val { font-size: 9.5px; }
 }

@@ -237,11 +237,13 @@ export class Hangar {
       this.renderer.forceContextLoss();
     } catch (_) {}
     this.renderer = null;
+    this._lastW = 0; this._lastH = 0;
   }
 
   /** 返回机库时重建上下文（模型与场景对象保留） */
   resume() {
     if (this.renderer) return;
+    this._lastW = 0; this._lastH = 0;
     // forceContextLoss 之后的画布无法再取回 WebGL 上下文，换一块全新画布再绑定事件
     const old = this.canvas;
     if (old && old.parentNode) {
@@ -264,10 +266,14 @@ export class Hangar {
   }
 
   resize() {
-    if (!this.renderer) return;
+    if (!this.renderer || !this.canvas?.isConnected) return;
     const r = this.canvas.getBoundingClientRect();
-    const w = Math.max(1, Math.round(r.width));
-    const h = Math.max(1, Math.round(r.height));
+    const w = Math.round(r.width);
+    const h = Math.round(r.height);
+    // 旋转/隐藏过渡中 rect 可能为 0，跳过以免生成 1×1 黑预览；下一帧 syncViewport 会补做
+    if (w < 2 || h < 2) return;
+    if (w === this._lastW && h === this._lastH) return;
+    this._lastW = w; this._lastH = h;
     this.renderer.setSize(w, h, false);
     this.camera.aspect = w / h;
     this.camera.updateProjectionMatrix();

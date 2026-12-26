@@ -805,8 +805,7 @@ function selectQuality(id) {
   adaptiveRes.baseCull = QUALITY_PRESET.cull;
   adaptiveRes.baseTrafficVis = QUALITY_PRESET.trafficVis;
   adaptiveRes.current = Math.min(window.devicePixelRatio || 1, adaptiveRes.max);
-  renderer.setPixelRatio(adaptiveRes.current);
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  syncViewport(true);
   renderer.shadowMap.enabled = key !== 'low';
   if (world?.sun) world.sun.castShadow = key !== 'low';
   hangar.resize();
@@ -3910,6 +3909,7 @@ function checkOrientation() {
     hangar.suspend();
   } else if (!p && wasPortrait) {
     if (phase === 'menu') hangar.resume();
+    syncViewport(true);
   }
   wasPortrait = p;
   return p;
@@ -3917,7 +3917,7 @@ function checkOrientation() {
 
 /** 主界面按 1220×720（矮屏 1220×560）设计稿等比缩放，适配平板与手机横屏，避免卡片挤压重叠 */
 function updateMenuScale() {
-  const vw = window.innerWidth, vh = window.innerHeight;
+  const vw = app.clientWidth || window.innerWidth, vh = app.clientHeight || window.innerHeight;
   const compact = vh <= 520 || vw <= 780;
   const designH = compact ? 560 : 720;
   const sw = (vw - 24) / 1220;
@@ -3928,24 +3928,61 @@ function updateMenuScale() {
   document.documentElement.classList.toggle('menu-compact', compact);
 }
 
-// 横竖屏切换后视口尺寸可能延迟更新，补两次重算保证缩放与机库取景正确
-window.addEventListener('orientationchange', () => {
-  const refresh = () => { updateMenuScale(); hangar.resize(); };
-  setTimeout(refresh, 60);
-  setTimeout(refresh, 320);
-});
-
-window.addEventListener('resize', () => {
-  updateMenuScale();
-  checkOrientation();
-  camera.aspect = window.innerWidth / window.innerHeight;
+/* ---------- 视口与画布同步：横竖屏来回切换不出现黑块 / 显示不完整 ----------
+   iOS/Android 旋转时 window.innerWidth/innerHeight、resize 事件和 CSS 布局
+   往往不同步；以 #app 的实际布局尺寸为准，在每帧与多个事件点做幂等校验，
+   确保绘制缓冲、相机宽高比与 CSS 100% 画布始终一致。 */
+let lastViewW = 0, lastViewH = 0, lastViewPr = 0;
+function syncViewport(force = false) {
+  const w = Math.max(1, Math.round(app.clientWidth || document.documentElement.clientWidth || window.innerWidth));
+  const h = Math.max(1, Math.round(app.clientHeight || document.documentElement.clientHeight || window.innerHeight));
+  const pr = Math.min(adaptiveRes.current, window.devicePixelRatio || 1, adaptiveRes.max);
+  if (!force && w === lastViewW && h === lastViewH && Math.abs(pr - lastViewPr) < 0.001) return false;
+  lastViewW = w; lastViewH = h; lastViewPr = pr;
+  adaptiveRes.current = pr;
+  camera.aspect = w / h;
   camera.updateProjectionMatrix();
-  renderer.setPixelRatio(adaptiveRes.current);
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  renderer.setPixelRatio(pr);
+  renderer.setSize(w, h, false);
+  updateMenuScale();
   hangar.resize();
   updateBoostMissileHUD();
   requestAnimationFrame(updateEnemyArrows);
+  return true;
+}
+// 旋转期间浏览器可能延迟派发 resize，短窗口内连续跟踪直到尺寸稳定
+let viewportWatch = 0;
+function watchViewportSettling() {
+  const end = performance.now() + 1400;
+  const step = () => {
+    syncViewport();
+    if (performance.now() < end) requestAnimationFrame(step);
+    else viewportWatch = 0;
+  };
+  if (!viewportWatch) { viewportWatch = 1; requestAnimationFrame(step); }
+}
+window.addEventListener('orientationchange', () => {
+  checkOrientation();
+  syncViewport(true);
+  watchViewportSettling();
+  for (const ms of [60, 200, 450, 900]) setTimeout(() => syncViewport(true), ms);
 });
+window.addEventListener('resize', () => {
+  checkOrientation();
+  syncViewport(true);
+  watchViewportSettling();
+});
+window.visualViewport?.addEventListener('resize', () => {
+  syncViewport();
+  watchViewportSettling();
+});
+window.addEventListener('pageshow', () => syncViewport(true));
+window.addEventListener('focus', () => syncViewport());
+// ResizeObserver 直接监听 #app 布局盒：即使旋转时 resize/orientationchange 延迟或丢失、
+// 或主线程正忙于长帧，也能在布局变化的第一时间纠正绘制缓冲，避免黑块残留
+if (typeof ResizeObserver !== 'undefined') {
+  new ResizeObserver(() => { syncViewport(true); watchViewportSettling(); }).observe(app);
+}
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
@@ -3956,13 +3993,16 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-// WebGL 上下文丢失（iOS 内存吃紧时）→ 降分辨率并提示，尽量保住会话
+// WebGL 上下文丢失（iOS 内存吃紧或横竖屏切换时）→ 降分辨率并提示，恢复后重建缓冲
 renderer.domElement.addEventListener('webglcontextlost', (e) => {
   e.preventDefault();
   showAlert('图形内存紧张，已自动降低画质，请稍候…', 4000);
   adaptiveRes.current = Math.max(0.6, adaptiveRes.current - 0.25);
-  renderer.setPixelRatio(adaptiveRes.current);
-  renderer.setSize(window.innerWidth, window.innerHeight);
+  syncViewport(true);
+});
+renderer.domElement.addEventListener('webglcontextrestored', () => {
+  syncViewport(true);
+  watchViewportSettling();
 });
 
 /* ---------- 相机 ---------- */
@@ -4042,9 +4082,7 @@ function updateAdaptiveResolution(dt) {
   if (Math.abs(next - d.current) > 0.001) {
     d.current = next;
     d.cool = 5.0;
-    renderer.setPixelRatio(next);
-    renderer.setSize(window.innerWidth, window.innerHeight);
-    hangar.resize();
+    syncViewport(true);
   }
 }
 
@@ -4053,6 +4091,8 @@ let minimapTick = 0;
 
 function tick(now) {
   requestAnimationFrame(tick);
+  // 竖屏暂停渲染前仍同步画布：否则旋转期间缓冲停留在旧尺寸，切回横屏出现黑块/拉伸
+  syncViewport();
   if (portraitPhone()) return; // 竖屏提示旋转，暂停渲染
   const dt = Math.min((now - lastTime) / 1000, 0.05);
   lastTime = now;
@@ -4383,6 +4423,7 @@ window.addEventListener('pointerdown', () => voice.unlock(), { once: true });
 // 调试探针（本地测试用）——仅在开发模式暴露，生产构建自动剔除
 if (__DEV_DEBUG__) {
 // 调试探针（本地测试用）
+window.__vpDebug = () => ({ w: lastViewW, h: lastViewH, pr: lastViewPr, appW: app.clientWidth, appH: app.clientHeight, bufW: renderer.domElement.width, bufH: renderer.domElement.height, phase, portrait: portraitPhone(), hidden: document.hidden });
 window.__flightState = () => flight;
 window.__setFlight = (x, y, z, speed = 120) => {
   if (!flight) return 'no flight';
