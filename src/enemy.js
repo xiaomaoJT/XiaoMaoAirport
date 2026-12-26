@@ -461,6 +461,8 @@ export class EnemySystem {
     for (let i = 0; i < L.planes; i++) {
       const holder = new THREE.Group();
       holder.name = `enemy-fighter-${i}`;
+      // 空中敌军整机等比放大，远距离也能一眼看清并锁定
+      holder.scale.setScalar(1.85);
       const model = makeFallbackJet('#e03a2f', 1.15);
       // 占位体材质统一走共享材质，避免每个占位体各建一份
       model.traverse(o => { if (o.isMesh && o.material) { o.material = this.mat.fallbackEnemy; } });
@@ -468,17 +470,17 @@ export class EnemySystem {
       const sp = this._fighterSpawnPos(i);
       holder.position.copy(sp.pos);
       const beacon = new THREE.Mesh(this.geo.beaconEnemy, this.mat.beaconEnemy);
-      beacon.position.y = 4.2; holder.add(beacon);
+      beacon.position.y = 5.2; holder.add(beacon);
       this.root.add(holder);
       const f = {
         type: 'fighter', id: `enemy-f-${i}`, name: `敌机 ${names[i % names.length]} ${i + 1}`,
         holder, model, pos: holder.position,
         yaw: sp.yaw, pitch: 0, roll: 0, speed: this.enemySpeed + i * 6,
-        hp: 3, maxHp: 3, stage: 0, alive: true, respawnAt: 0, spawnDelay: i * 0.9,
+        hp: 3, maxHp: 3, stage: 0, alive: true, respawnAt: 0, spawnDelay: i * 0.9, radius: 34,
         missileCd: 2.6 + i * 1.9 + Math.random() * 1.5, gunCd: 2.4 + i * 0.8 + Math.random(),
         breakTimer: 0, intercept: i === 0, passTimer: 11, ref: null
       };
-      f.ref = this._makeRef(f, 'enemy-plane', 19);
+      f.ref = this._makeRef(f, 'enemy-plane', 34);
       this.fighters.push(f);
     }
   }
@@ -535,6 +537,7 @@ export class EnemySystem {
       const side = i === 0 ? 1 : -1;
       const holder = new THREE.Group();
       holder.name = `wingman-${i}`;
+      holder.scale.setScalar(1.35);
       const model = makeFallbackJet('#1fb4ea', 1.0);
       model.traverse(o => { if (o.isMesh && o.material) { o.material = this.mat.fallbackAlly; } });
       holder.add(model);
@@ -696,7 +699,7 @@ export class EnemySystem {
     e.alive = false;
     e.ref.alive = false;
     e.holder.visible = false;
-    const scale = e.type === 'fighter' ? 1.9 : e.type === 'vehicle' ? 2.0 : e.type === 'barrel' ? 1.55 : 0.95;
+    const scale = e.type === 'fighter' ? 2.7 : e.type === 'vehicle' ? 2.0 : e.type === 'barrel' ? 1.55 : 0.95;
     this.burstFn?.(e.pos.clone(), scale);
     this.kills += 1;
     this.hooks.onExplosion?.(e.pos.clone(), scale, e.type);

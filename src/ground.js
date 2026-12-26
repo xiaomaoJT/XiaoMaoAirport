@@ -444,6 +444,7 @@ export class GroundMode {
     };
     for (const t of this._targetPool()) add(t);
     for (const t of this.world.enemy?.getTargets?.() || []) add(t);
+    for (const p of this.world.traffic?.planes || []) add(p?.ref);
     return out;
   }
 
@@ -466,9 +467,11 @@ export class GroundMode {
       const d = Math.hypot(dh, dy);
       if (d > maxRange || dh < 1) continue;
       const dot = (dx * fx + dz * fz) / dh;
-      // 防空车优先截击空中敌机，避免被脚下近处地面物一直抢锁定
-      const isAir = t.faction === 'enemy' && t.kind === 'enemy-plane';
-      const score = d * (1.45 - dot * 0.55) + Math.max(0, dy) * 0.15 - (isAir ? 320 : 0);
+      // 防空车优先截击天空目标（敌军战机 / 客机），其次地面停放飞机，避免被脚边小车一直抢锁定
+      const isAir = (t.faction === 'enemy' && t.kind === 'enemy-plane') || t.kind === 'traffic' || dy > 80;
+      const missile = this.vehicleCfg?.weapon === 'missile';
+      const priority = missile ? (isAir ? 1600 : t.kind === 'parked-plane' ? 400 : 0) : (isAir ? 480 : 0);
+      const score = d * (1.45 - dot * 0.55) + Math.max(0, dy) * 0.15 - priority;
       if (score < bestScore) { bestScore = score; best = t; }
     }
     let worldYaw = this.yaw, pitch = 0.12;
@@ -493,7 +496,7 @@ export class GroundMode {
   _fireVehicleWeapon() {
     const cfg = this.vehicleCfg || {};
     const kind = cfg.weapon;
-    const range = cfg.range || (kind === 'missile' ? 950 : 420);
+    const range = cfg.range || (kind === 'missile' ? 1800 : 560);
     const aim = this._aimVehicleTurret(range, true);
     if (!aim) return null;
     this.lastAim = aim;
@@ -518,7 +521,7 @@ export class GroundMode {
       this.scene.add(g);
       this.vehicleMissiles.push({
         mesh: g, sprite: spr, pos: aim.muzzle.clone(), vel: dir.multiplyScalar(135),
-        target: aim.target, age: 0, life: 11, trail: 0
+        target: aim.target, age: 0, life: 16, trail: 0
       });
       return { kind: 'vehicleWeapon', sfx: 'missile', msg: aim.target ? `🚀 导弹锁定 ${aim.target.name}！` : '🚀 导弹发射！' };
     }
@@ -701,7 +704,8 @@ export class GroundMode {
       if (d < bestD) { bestD = d; best = t; }
     }
     if (!best) return null;
-    const res = applyTargetDamage(best, 1, best.position, 'melee');
+    // 拳头破坏力弱：需多次命中才冒烟、着火、击毁（手榴弹仍保持高爆）
+    const res = applyTargetDamage(best, 0.5, best.position, 'melee');
     return { target: best, res, pos: best.position.clone() };
   }
 
@@ -721,7 +725,8 @@ export class GroundMode {
       if (d < bestD) { bestD = d; best = t; }
     }
     if (!best) return null;
-    const res = applyTargetDamage(best, 1, best.position, 'gun');
+    // 单发步枪威力有限，需要连续多次命中
+    const res = applyTargetDamage(best, 0.5, best.position, 'gun');
     return { target: best, res, pos: best.position.clone() };
   }
 
@@ -834,10 +839,10 @@ export class GroundMode {
       embers.push({ mesh: em, phase: Math.random(), rate: 0.45 + Math.random() * 0.5, a: Math.random() * 6.28, r: Math.random() * radius * 0.9, rise: 3 + Math.random() * 3.5 });
     }
     this.scene.add(group);
-    // 直接命中大型飞机时一次点燃油箱；其余按三阶段逐次灼烧
+    // 燃烧瓶主要制造持续火场，单次伤害较弱，需要多次灼烧才能摧毁目标
     const hitAt = new Map();
-    const hits = this._aoeTargets(new THREE.Vector3(pos.x, gy, pos.z), radius, 1, 'molotov', (t) =>
-      (directTarget === t && this._isAircraftTarget(t)) ? 2 : 1);
+    const hits = this._aoeTargets(new THREE.Vector3(pos.x, gy, pos.z), radius, 0.5, 'molotov', (t) =>
+      (directTarget === t && this._isAircraftTarget(t)) ? 0.75 : 0.5);
     for (const h of hits) {
       hitAt.set(h.target.id, 0);
       this.onEvent?.(h.destroyed ? 'kill' : 'hit', { name: h.name, stage: h.stage, source: 'molotov' });
@@ -855,9 +860,13 @@ export class GroundMode {
     const hits = this._aoeTargets(pos, radius, 1, source, (t) =>
       (directTarget === t) ? (directDamage ?? (this._isAircraftTarget(t) ? 3 : 1)) : 1);
     const hitIds = new Set(hits.map(h => h.target.id));
-    // 空中敌军（敌机）不在地面目标池内，车载导弹直击/近炸同样走统一三阶段扣血
+    // 空中敌军与客机不在地面目标池内，车载导弹直击/近炸同样走统一三阶段扣血
     if (source === 'missile') {
-      for (const t of this.world.enemy?.getTargets?.() || []) {
+      const airList = [
+        ...(this.world.enemy?.getTargets?.() || []),
+        ...(this.world.traffic?.planes || []).map(p => p?.ref)
+      ];
+      for (const t of airList) {
         if (!t?.position || hitIds.has(t.id)) continue;
         const d = new THREE.Vector3(t.position.x, t.position.y, t.position.z).distanceTo(pos);
         if (d > radius + (t.radius || 2) + 4) continue;
@@ -977,13 +986,20 @@ export class GroundMode {
       f.tick -= dt;
       if (f.tick <= 0) {
         f.tick = 0.36;
-        // 消除初始直击那一跳的重复扣血，保持三阶段节奏
-        const hits = this._aoeTargets(new THREE.Vector3(f.x, f.y, f.z), f.radius, 1, 'molotov');
-        for (const h of hits) {
-          const last = f.hitAt.get(h.target.id) ?? -99;
-          if (f.age - last < 1.35) continue;
-          f.hitAt.set(h.target.id, f.age);
-          this.onEvent?.(h.destroyed ? 'kill' : 'hit', { name: h.name, stage: h.stage, source: 'molotov' });
+        // 先按目标节流再扣血，避免火场每 0.36s 叠加伤害导致一瓶秒杀
+        const fp = new THREE.Vector3(f.x, f.y, f.z);
+        for (const t of this._targetPool()) {
+          const tp = t.position;
+          if (!tp) continue;
+          const last = f.hitAt.get(t.id) ?? -99;
+          if (f.age - last < 2.8) continue;
+          const r = t.radius || 1;
+          const reach = f.radius + (this._isAircraftTarget(t) || t.kind === 'landmark' ? r * 0.85 : r * 0.55);
+          if (Math.hypot(tp.x - fp.x, tp.z - fp.z) > reach || Math.abs(tp.y - fp.y) > 18) continue;
+          const res = applyTargetDamage(t, 0.5, fp, 'molotov');
+          if (!res || res.skipped) continue;
+          f.hitAt.set(t.id, f.age);
+          this.onEvent?.(res.destroyed ? 'kill' : 'hit', { name: t.name, stage: res.stage, source: 'molotov' });
         }
       }
       if (f.age >= f.life) {

@@ -324,13 +324,14 @@
       <span id="ground-prompt" class="ground-prompt">走向车辆或停放飞机</span>
       <button id="ground-action" class="ground-action" disabled>上车 / 登机</button>
       <button id="gyro-toggle" class="env-chip gyro-chip hidden" aria-label="切换陀螺仪/万向杆">📱 陀螺仪</button>
-      <button id="ground-exit" class="ground-exit">✕ 返回飞行</button>
+      <button id="ground-exit" class="ground-exit" aria-label="长按 1.1 秒返回飞行"><span class="hold-label">✕ 长按返回飞行</span><span class="hold-progress"></span></button>
     </div>
     <div class="ground-vitals">
       <span class="gv-label">体力</span>
       <div class="gv-bar"><div id="ground-hp-fill" class="gv-fill"></div></div>
       <span id="ground-hp-val" class="gv-val">5/5</span>
     </div>
+    <div id="ground-range-hint" class="range-hint hidden"><span id="ground-range-text"></span></div>
     <!-- 人物动作：跳跃 / 打击 / 开枪 / 燃烧瓶 / 手榴弹 -->
     <div id="ground-actions" class="ground-actions">
       <button id="btn-jump" class="g-act" aria-label="跳跃"><span class="g-act-ico">🦘</span><span>跳跃</span></button>

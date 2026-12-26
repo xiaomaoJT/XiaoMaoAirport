@@ -150,6 +150,34 @@ export class TrafficSystem {
         phase: k * 0.71
       });
     }
+    // 主机场近场加密客机航班：抬头就能看到成群、尺寸醒目的可打击客机
+    for (let k = 0; k < 16; k++) {
+      const a = (k / 16) * Math.PI * 2 + 0.17;
+      const dist = 2600 + (k % 4) * 650;
+      const span = 2400 + (k % 3) * 700;
+      routes.push({
+        type: 'shuttle',
+        from: { x: ap0.x + Math.cos(a) * dist - Math.sin(a) * span, z: ap0.z + Math.sin(a) * dist + Math.cos(a) * span },
+        to: { x: ap0.x + Math.cos(a) * dist + Math.sin(a) * span, z: ap0.z + Math.sin(a) * dist - Math.cos(a) * span },
+        alt: 420 + k * 82,
+        speed: 0.052 + (k % 4) * 0.006,
+        phase: k * 0.61
+      });
+    }
+    for (let k = 0; k < 8; k++) {
+      const a = ap0.heading + 0.3 + k * 0.78;
+      routes.push({
+        type: 'ellipse',
+        cx: ap0.x + Math.cos(a) * (1900 + (k % 3) * 520),
+        cz: ap0.z + Math.sin(a) * (1900 + (k % 3) * 520),
+        rx: 1450 + (k % 3) * 320,
+        rz: 1150 + (k % 2) * 350,
+        rot: a + 0.35,
+        alt: 520 + k * 110,
+        speed: 0.058 + (k % 3) * 0.007,
+        phase: k * 1.37
+      });
+    }
     this.routes = routes;
   }
 
@@ -188,16 +216,18 @@ export class TrafficSystem {
     const tints = ['#ff5a2b', '#ffd23f', '#ff3f7a'];
     for (let i = 0; i < this.routes.length; i++) {
       const holder = new THREE.Group();
+      // 空中客机 / 科技靶机等比放大，远距离依然清晰可见、易于锁定
+      holder.scale.setScalar(1.6);
       const model = models[i % models.length].clone(true);
       const tint = tints[i % tints.length];
       this._tintTarget(model, tint);
       holder.add(model);
       const box = new THREE.Box3().setFromObject(holder);
       const beacon = new THREE.Mesh(
-        new THREE.SphereGeometry(3.2, 8, 6),
+        new THREE.SphereGeometry(5.0, 8, 6),
         new THREE.MeshBasicMaterial({ color: tint, toneMapped: false })
       );
-      beacon.position.set(0, Math.max(14, box.max.y + 6), 0);
+      beacon.position.set(0, Math.max(20, box.max.y + 9), 0);
       holder.add(beacon);
       holder.visible = false;
       this.root.add(holder);
@@ -210,7 +240,7 @@ export class TrafficSystem {
         initialized: false,
         alive: true,
         respawnAt: 0,
-        radius: Math.max(14, (cfg.wingspan || 35) * 0.55),
+        radius: Math.max(24, (cfg.wingspan || 35) * 0.9),
         hp: 3,
         maxHp: 3,
         stage: 0,

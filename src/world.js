@@ -293,12 +293,19 @@ export class World {
     trackReady(this.traffic.ready);
     // 自由世界动态生命：车流、列车、航运、行人、可打击地标（真实 GLB 渐进替换）
     this.life = new WorldLifeSystem(this, scene);
-    // 起始机坪的可登机停放飞机在 life 创建前已生成，此处补纳入统一三阶段目标池
-    for (const holder of this.parkedPlanes || []) {
+    // 所有停机坪停放飞机（含航站楼机坪与起始机坪的战斗机）纳入统一三阶段目标池
+    const registeredHolders = new Set();
+    for (const holder of [
+      ...(this.parkedPlanes || []),
+      ...(this.groundInteractables || []).filter(o => o?.userData?.groundInteractable?.kind === 'parked-plane')
+    ]) {
       const data = holder.userData.groundInteractable;
-      if (!data) continue;
+      if (!data || registeredHolders.has(holder)) continue;
+      registeredHolders.add(holder);
+      const cfg = PLANES.find(p => p.id === data.planeId);
+      const radius = cfg ? Math.max(10, Math.min(22, (cfg.wingspan || 34) * 0.5)) : 15;
       this.life.registerStatic({
-        name: data.name, kind: 'parked-plane', radius: 15,
+        name: data.name, kind: 'parked-plane', radius,
         x: holder.position.x, y: holder.position.y, z: holder.position.z,
         holder, respawnDelay: 28
       });
@@ -1184,10 +1191,10 @@ export class World {
     link.receiveShadow = true;
     g.add(link);
 
-    // 起始机坪混凝土板
-    const apron = new THREE.Mesh(new THREE.PlaneGeometry(190, 175), apronMat);
+    // 起始机坪混凝土板（扩展以容纳战斗机停机排）
+    const apron = new THREE.Mesh(new THREE.PlaneGeometry(250, 265), apronMat);
     apron.rotation.x = -Math.PI / 2;
-    apron.position.set(rampX + 36, y - 0.01, rampZ);
+    apron.position.set(rampX + 32, y - 0.01, rampZ + 32);
     apron.receiveShadow = true;
     g.add(apron);
 
@@ -1204,10 +1211,14 @@ export class World {
       g.add(stand);
     }
 
-    // 两架真实 GLB 停放客机：走上前可直接登机，驾驶的是该停放机型
+    // 两架真实 GLB 停放客机 + 一排战斗机：走上前可直接登机，也可打击
     const parkedDefs = [
       { planeId: 'grab3d-a320', dx: rampX + 12, dz: rampZ - 40, ry: 0.12 },
-      { planeId: 'zuujis-b744', dx: rampX + 66, dz: rampZ - 40, ry: -0.15 }
+      { planeId: 'zuujis-b744', dx: rampX + 66, dz: rampZ - 40, ry: -0.15 },
+      { planeId: 'zuujis-f22', dx: rampX - 42, dz: rampZ + 98, ry: 0.08 },
+      { planeId: 'zuujis-f16', dx: rampX + 4, dz: rampZ + 98, ry: -0.06 },
+      { planeId: 'zuujis-f35', dx: rampX + 50, dz: rampZ + 98, ry: 0.1 },
+      { planeId: 'zuujis-typhoon', dx: rampX + 96, dz: rampZ + 98, ry: -0.08 }
     ];
     this.parkedPlanes = this.parkedPlanes || [];
     for (const def of parkedDefs) {
