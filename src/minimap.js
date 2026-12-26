@@ -144,8 +144,9 @@ export class Minimap {
       const cx = flight ? flight.pos.x : 0;
       const cz = flight ? flight.pos.z : 0;
       const srcSize = (this.range * 2 / w.map.size) * MAP_SIZE;
-      const sx = ((cx + half) / w.map.size) * MAP_SIZE - srcSize / 2;
-      const sy = ((cz + half) / w.map.size) * MAP_SIZE - srcSize / 2;
+      // 贴近世界边缘时钳制采样源矩形，避免 drawImage 越界导致底图突然空白/闪动
+      const sx = Math.max(0, Math.min(MAP_SIZE - srcSize, ((cx + half) / w.map.size) * MAP_SIZE - srcSize / 2));
+      const sy = Math.max(0, Math.min(MAP_SIZE - srcSize, ((cz + half) / w.map.size) * MAP_SIZE - srcSize / 2));
       ctx.drawImage(this.base, sx, sy, srcSize, srcSize, 0, 0, W, H);
       const toX = (x) => W / 2 + (x - cx) * sc;
       const toY = (z) => H / 2 + (z - cz) * sc;

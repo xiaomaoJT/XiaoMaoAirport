@@ -359,7 +359,8 @@ export class SettlementSystem {
     let changed = false;
     for (const c of this.clusters) {
       const d = Math.hypot(c.center.x - focus.x, c.center.z - focus.z);
-      const vis = d < maxDist;
+      // 滞回：进入与退出距离分离，避免建筑集群在剔除边界反复闪现
+      const vis = d < maxDist * (c.group.visible ? 1.20 : 1);
       if (c.group.visible !== vis) { c.group.visible = vis; changed = true; }
     }
     if (changed) this.world.life?.invalidateTargets?.();

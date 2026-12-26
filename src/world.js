@@ -657,9 +657,11 @@ export class World {
 
     const asphalt = loadTextureSet('./textures/asphalt_01', 26);
     const concrete = loadTextureSet('./textures/concrete', 12);
+    // 贴地铺装统一开启多边形偏移：相机远裁剪面达 120km，仅靠 0.01~0.05m 高差无法避免深度打架
     const asphaltMat = new THREE.MeshStandardMaterial({
       map: asphalt.map, normalMap: asphalt.normalMap,
-      roughnessMap: asphalt.roughnessMap, roughness: 0.94
+      roughnessMap: asphalt.roughnessMap, roughness: 0.94,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2
     });
     const runwayTex = this.makeRunwayTexture();
     const runwayMat = new THREE.MeshStandardMaterial({
@@ -668,11 +670,13 @@ export class World {
       normalMap: asphalt.normalMap,
       normalScale: new THREE.Vector2(0.25, 0.25),
       roughness: 0.92,
-      metalness: 0.02
+      metalness: 0.02,
+      polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4
     });
     const shoulderMat = new THREE.MeshStandardMaterial({
       map: asphalt.map, normalMap: asphalt.normalMap,
-      roughnessMap: asphalt.roughnessMap, roughness: 0.95
+      roughnessMap: asphalt.roughnessMap, roughness: 0.95,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2
     });
 
     const y = ap.elevation + 0.4;
@@ -735,7 +739,8 @@ export class World {
       new THREE.PlaneGeometry(150, 190),
       new THREE.MeshStandardMaterial({
         map: concrete.map, normalMap: concrete.normalMap,
-        roughnessMap: concrete.roughnessMap, roughness: 0.9
+        roughnessMap: concrete.roughnessMap, roughness: 0.9,
+        polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2
       })
     );
     apron.rotation.x = -Math.PI / 2;
@@ -1210,11 +1215,13 @@ export class World {
 
     const apronMat = new THREE.MeshStandardMaterial({
       map: concrete.map, normalMap: concrete.normalMap,
-      roughnessMap: concrete.roughnessMap, roughness: 0.88
+      roughnessMap: concrete.roughnessMap, roughness: 0.88,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2
     });
     const taxiMat = new THREE.MeshStandardMaterial({
       map: asphalt.map, normalMap: asphalt.normalMap,
-      roughnessMap: asphalt.roughnessMap, roughness: 0.94
+      roughnessMap: asphalt.roughnessMap, roughness: 0.94,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2
     });
 
     // 连接跑道与起始机坪的快速脱离滑行道
@@ -1232,7 +1239,10 @@ export class World {
     g.add(apron);
 
     // 机坪黄色引导线与机位标线
-    const lineMat = new THREE.MeshBasicMaterial({ color: '#ffd24d' });
+    const lineMat = new THREE.MeshBasicMaterial({
+      color: '#ffd24d',
+      polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -6
+    });
     const guide = new THREE.Mesh(new THREE.PlaneGeometry(135, 1.2), lineMat);
     guide.rotation.x = -Math.PI / 2;
     guide.position.set(rampX + 20, y + 0.06, rampZ + 42);
@@ -1618,14 +1628,15 @@ export class World {
 
   /* ---------- 河流 ---------- */
   buildRivers() {
-    // 河流用弯曲的带状网格，贴着地形高度
-    const riverNorm = makeWaterNormalMap(16);
+    // 河流用弯曲的带状网格，贴着地形高度；降低法线平铺频率并抬高水面，避免掠射角摩尔纹与地形穿插闪动
+    const riverNorm = makeWaterNormalMap(8);
     this.waterNormals = this.waterNormals || [];
     this.waterNormals.push(riverNorm);
     const waterMat = new THREE.MeshStandardMaterial({
-      color: '#2b7fa8', roughness: 0.12, metalness: 0.6,
-      normalMap: riverNorm, normalScale: new THREE.Vector2(0.22, 0.22),
-      transparent: true, opacity: 0.9
+      color: '#2b7fa8', roughness: 0.16, metalness: 0.55,
+      normalMap: riverNorm, normalScale: new THREE.Vector2(0.14, 0.14),
+      transparent: true, opacity: 0.9,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2
     });
     const rand = mulberry32(3311);
     this.riverPaths = [];
@@ -1673,8 +1684,8 @@ export class World {
         for (const side of [-1, 1]) {
           const x = cur.x + px * w * side;
           const z = cur.y + pz * w * side;
-          positions.push(x, terrainHeight(x, z) + 3, z);
-          uvs.push(side > 0 ? 1 : 0, i / 12);
+          positions.push(x, terrainHeight(x, z) + 5, z);
+          uvs.push(side > 0 ? 1 : 0, i / 18);
         }
       }
       for (let i = 0; i < N; i++) {
@@ -1691,7 +1702,7 @@ export class World {
       this.root.add(mesh);
       // 供内河船只沿真实河道航行
       this.riverPaths.push(makePath(pts.map(v => ({
-        x: v.x, z: v.y, y: terrainHeight(v.x, v.y) + 3.2
+        x: v.x, z: v.y, y: terrainHeight(v.x, v.y) + 5.2
       })), false));
     }
   }
@@ -1701,7 +1712,8 @@ export class World {
     const asphalt = loadTextureSet('./textures/asphalt_01', 40);
     const roadMat = new THREE.MeshStandardMaterial({
       map: asphalt.map, normalMap: asphalt.normalMap,
-      roughnessMap: asphalt.roughnessMap, roughness: 0.9, metalness: 0.02
+      roughnessMap: asphalt.roughnessMap, roughness: 0.9, metalness: 0.02,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2
     });
     const rand = mulberry32(6161);
     this.roadPaths = [];
@@ -1731,12 +1743,12 @@ export class World {
         const tl = Math.hypot(tx, tz) || 1;
         const px = -tz / tl, pz = tx / tl;
         // 路面中心高度取两侧顶点的平均，保证车流贴着真实沥青而非嵌入/悬空
-        const sideHeights = [-1, 1].map(side => terrainHeight(x + px * halfW * side, z + pz * halfW * side) + 1.25);
+        const sideHeights = [-1, 1].map(side => terrainHeight(x + px * halfW * side, z + pz * halfW * side) + 2.2);
         centerPts.push({ x, z, y: (sideHeights[0] + sideHeights[1]) * 0.5 });
         for (const side of [-1, 1]) {
           const rx = x + px * halfW * side;
           const rz = z + pz * halfW * side;
-          positions.push(rx, terrainHeight(rx, rz) + 1.25, rz);
+          positions.push(rx, terrainHeight(rx, rz) + 2.2, rz);
           uvs.push(side > 0 ? 1 : 0, t * 60);
         }
       }
@@ -1975,9 +1987,13 @@ export class World {
       c.position.z = c.userData.baseZ;
     }
 
-    // 阴影相机跟随飞机，保证近处阴影清晰
-    this.sun.position.set(planePos.x + 420, 820, planePos.z - 640);
-    this.sun.target.position.set(planePos.x, 0, planePos.z);
+    // 阴影相机跟随飞机，按 ~8m 纹素网格对齐，
+    // 避免连续平移时阴影采样点每帧漂移导致地面阴影边缘闪烁
+    const shadowSnap = 8;
+    const sx = Math.round(planePos.x / shadowSnap) * shadowSnap;
+    const sz = Math.round(planePos.z / shadowSnap) * shadowSnap;
+    this.sun.position.set(sx + 420, 820, sz - 640);
+    this.sun.target.position.set(sx, 0, sz);
     this.sun.target.updateMatrixWorld();
 
     // 降水粒子：跟随飞机的盒式粒子场（超出边界即回卷）

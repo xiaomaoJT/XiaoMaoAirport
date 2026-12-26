@@ -874,7 +874,8 @@ export class WorldLifeSystem {
         continue;
       }
       const d = focus ? Math.hypot(e.holder.position.x - focus.x, e.holder.position.z - focus.z) : 0;
-      e.holder.visible = d < (e.cullDist || this.cullDist);
+      const cullDist = (e.cullDist || this.cullDist) * (e.holder.visible ? 1.18 : 1);
+      e.holder.visible = d < cullDist;
       // 风车叶轮缓慢转动（用整个模型绕 Y 转不合适，改由 placeholder 之外的叶片节点驱动）
       if (e.model === 'turbine' && e.visual?.userData?.rotor) {
         e.visual.userData.rotor.rotation.z += dt * 0.7;

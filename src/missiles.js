@@ -13,6 +13,8 @@ export const LOCK_RANGE = 1300;
 export const LOCK_COS = 0.86;   // 约 30.7°，正面视锥更友好，孩子更容易锁定
 export const GUN_RANGE = 1300;
 export const GUN_COS = 0.955;   // 约 17.2°：高速掠过时留出更友好的命中窗口
+/** 空中航班体型大、高度分层，给更宽松的接战距离；地面目标仍保持原射程 */
+const rangeFor = (base, t) => base * (t?.kind === 'traffic' ? 1.35 : 1);
 // 武器命中半径：优先使用目标契约中的扩大命中体积，避免与物理碰撞半径耦合
 const hitR = (t) => t?.hitRadius || t?.radius || 8;
 // 建筑锚点在楼底，按「楼底→楼顶」的立体包围盒计算距离，避免轰炸楼顶时判定落空
@@ -261,7 +263,7 @@ export class MissileSystem {
     for (const t of this.getTargets()) {
       const to = t.position.clone().sub(flight.pos);
       const d = targetDist(t, flight.pos);
-      if (d > GUN_RANGE || d < 1) continue;
+      if (d > rangeFor(GUN_RANGE, t) || d < 1) continue;
       const cos = to.dot(fwd) / Math.max(to.length(), 1);
       if (cos < GUN_COS) continue;
       if (d < best) { best = d; hit = t; }
@@ -605,7 +607,7 @@ export class MissileSystem {
       if (t.faction === 'friendly') continue;
       const to = t.position.clone().sub(m.pos);
       const dist = targetDist(t, m.pos);
-      if (dist > maxDist || dist < 1) continue;
+      if (dist > rangeFor(maxDist, t) || dist < 1) continue;
       const cos = to.dot(dir) / Math.max(to.length(), 1);
       if (cos < minCos) continue;
       // 空中/移动目标优先，建筑只在明显更近时接管锁定

@@ -2619,7 +2619,7 @@ function findInRangeTarget() {
   for (const t of missiles.getTargets()) {
     const to = t.position.clone().sub(flight.pos);
     const d = to.length();
-    if (d > LOCK_RANGE || d < 1) continue;
+    if (d > LOCK_RANGE * (t.kind === 'traffic' ? 1.35 : 1) || d < 1) continue;
     const cos = to.dot(fwd) / d;
     if (cos < LOCK_COS) continue;
     const score = d * (1.5 - cos);
@@ -4013,27 +4013,31 @@ function towerPosition() {
 function updateAdaptiveResolution(dt) {
   const d = adaptiveRes;
   if (!d.enabled) return;
-  if (d.cool > 0) { d.cool = Math.max(0, d.cool - dt); return; }
   d.acc += dt;
   d.frames++;
   if (d.acc < 1.0) return;
   const fps = d.frames / d.acc;
   d.acc = 0;
   d.frames = 0;
+  // 平滑帧率 + 连续低/高帧计数，避免阈值附近来回抖动造成分辨率与建筑显隐闪烁
+  d.fps = d.fps ? d.fps * 0.55 + fps * 0.45 : fps;
+  d.lowStreak = d.fps < 42 ? (d.lowStreak || 0) + 1 : 0;
+  d.highStreak = d.fps > 56 ? (d.highStreak || 0) + 1 : 0;
+  if (d.cool > 0) { d.cool = Math.max(0, d.cool - dt); return; }
   let next = d.current;
-  if (fps < 48) next = Math.max(d.min, d.current - 0.2);
-  else if (fps > 57 && d.current < d.max) next = Math.min(d.max, d.current + 0.1);
-  // 帧率吃紧时同步收紧建筑与航班可视距离，优先保流畅；恢复后再平滑放开
-  if (fps < 40) {
-    QUALITY_PRESET.cull = Math.max(1600, (QUALITY_PRESET.cull || 3400) * 0.82);
-    QUALITY_PRESET.trafficVis = Math.max(4200, (QUALITY_PRESET.trafficVis || 10000) * 0.82);
-  } else if (fps > 56) {
-    QUALITY_PRESET.cull = Math.min(d.baseCull || 3400, (QUALITY_PRESET.cull || 3400) * 1.1);
-    QUALITY_PRESET.trafficVis = Math.min(d.baseTrafficVis || 10000, (QUALITY_PRESET.trafficVis || 10000) * 1.1);
+  if (d.lowStreak >= 3) next = Math.max(d.min, d.current - 0.15);
+  else if (d.highStreak >= 4 && d.current < d.max) next = Math.min(d.max, d.current + 0.1);
+  // 只有持续低/高帧才缓慢收紧或放开可视距离，且保留足够下限，杜绝地图元素忽隐忽现
+  if (d.lowStreak >= 3) {
+    QUALITY_PRESET.cull = Math.max(2000, (QUALITY_PRESET.cull || 3400) * 0.92);
+    QUALITY_PRESET.trafficVis = Math.max(8500, (QUALITY_PRESET.trafficVis || 10000) * 0.94);
+  } else if (d.highStreak >= 4) {
+    QUALITY_PRESET.cull = Math.min(d.baseCull || 3400, (QUALITY_PRESET.cull || 3400) * 1.06);
+    QUALITY_PRESET.trafficVis = Math.min(d.baseTrafficVis || 10000, (QUALITY_PRESET.trafficVis || 10000) * 1.06);
   }
   if (Math.abs(next - d.current) > 0.001) {
     d.current = next;
-    d.cool = 3.0;
+    d.cool = 5.0;
     renderer.setPixelRatio(next);
     renderer.setSize(window.innerWidth, window.innerHeight);
     hangar.resize();
