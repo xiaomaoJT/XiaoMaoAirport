@@ -1,5 +1,7 @@
 import * as THREE from 'three';
-import { PLANES, MODES, MISSIONS, ENEMY_LEVELS, canFlatLand, aircraftLoadout } from './config.js';
+import { PLANES, MODES, MISSIONS, ENEMY_LEVELS, AMMO_MODES, canFlatLand, aircraftLoadout, ammoLoadout } from './config.js';
+import { SupplySystem } from './supply.js';
+import { RefuelSystem } from './refuel.js';
 import { EnemySystem } from './enemy.js';
 import { MAPS, getMap } from './maps.js';
 import { World, worldTerrainHeight, worldReady, WEATHER_PRESETS } from './world.js';
@@ -57,6 +59,16 @@ renderer.localClippingEnabled = true;
 app.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
+// 补给 / 加油期间的青色护盾（视觉提示无敌状态）
+const refuelShield = new THREE.Mesh(
+  new THREE.SphereGeometry(24, 16, 12),
+  new THREE.MeshBasicMaterial({
+    color: '#4fe3ff', transparent: true, opacity: 0.2,
+    blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+  })
+);
+refuelShield.visible = false;
+scene.add(refuelShield);
 // 远裁剪面必须大于世界边长（64km），否则远处地形会被裁掉
 const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.6, 120000);
 const voice = new VoiceGuide();
@@ -85,6 +97,7 @@ const store = Object.assign({
   controlMode: 'stick',   // 'stick' | 'gyro'：地面驾驶操控方式
   enemyEnabled: false,    // 敌军演习开关：开启后有敌机/敌兵进攻，并配僚机护航
   enemyLevel: 'normal',   // 敌军难度：easy / normal / hard
+  ammoMode: 'easy',       // 弹药难度：easy 无限 / normal 空中密集补给 / hard 仅机场补给
   achievements: [],       // 已解锁成就
   stats: createStats(),   // 飞行统计（成就依据）
   unlockAll: false,       // 家长控制：全解锁（默认关闭）
@@ -98,6 +111,7 @@ store.stats = normalizeStats(store.stats);
 if (!Array.isArray(store.achievements)) store.achievements = [];
 if (!Array.isArray(store.unlocked)) store.unlocked = [];
 if (!Array.isArray(store.pointLog)) store.pointLog = [];
+if (!AMMO_MODES[store.ammoMode]) store.ammoMode = 'easy';
 voice.volume = store.volume;
 sfx.setVolume(store.volume);
 
@@ -118,6 +132,9 @@ let replay = null;        // 飞行回放状态
 let lastSummary = null;   // 最近一次结算摘要（成绩卡导出用）
 const explosion = new Explosion(scene);
 let missiles = null;      // 战斗机导弹系统
+let supply = null;        // 弹药 / 燃油补给点系统
+let lastSupplySig = '';   // 联机动态点同步去重，避免每帧重建对象
+let refuel = null;        // 空中加油机系统
 let nav = null;           // 自动导航 / 掉头 / 降落
 let ground = null;        // 地面人物步行与车辆驾驶
 let chute = null;         // 飞行中途跳伞模式
@@ -414,6 +431,7 @@ function renderMenu() {
     const b = document.createElement('button');
     b.className = 'mode-btn' + (store.mode === key ? ' active' : '');
     b.textContent = m.name;
+    b.title = m.desc;
     const open = decorateLock(b, 'modes', key);
     b.onclick = () => {
       if (!open) return lockedAlert('modes', key);
@@ -423,6 +441,28 @@ function renderMenu() {
       scrollMenuSelection();
     };
     modes.appendChild(b);
+  }
+  const al = el('ammo-mode-list');
+  if (al) {
+    al.innerHTML = '';
+    for (const key of ['easy', 'normal', 'hard']) {
+      const m = AMMO_MODES[key];
+      const b = document.createElement('button');
+      b.className = 'mode-btn' + (store.ammoMode === key ? ' active' : '');
+      b.textContent = `${m.icon} ${m.short}`;
+      b.title = m.desc;
+      b.onclick = () => {
+        sfx.cue('ui');
+        store.ammoMode = key;
+        save(store);
+        renderMenu();
+        refreshMenuPreview(true);
+        scrollMenuSelection();
+      };
+      al.appendChild(b);
+    }
+    const ab = el('ammo-brief');
+    if (ab) ab.textContent = AMMO_MODES[store.ammoMode].desc;
   }
   const vl = el('vehicle-list');
   if (vl) {
@@ -510,6 +550,11 @@ function updateLaunchSummary() {
   const bm = el('brief-mission'), bo = el('brief-mode');
   if (bm) bm.textContent = mission;
   if (bo) bo.textContent = mode;
+  const ba = el('brief-ammo'), bf = el('brief-fuel');
+  const am = AMMO_MODES[store.ammoMode] || AMMO_MODES.easy;
+  const md = MODES[store.mode] || MODES.L1;
+  if (ba) ba.textContent = am.unlimited ? '简单 · 无限弹药' : (am.groundOnly ? '困难 · 仅机场补给' : '普通 · 空中+地面补给');
+  if (bf) bf.textContent = `地面/空中加油 · 油耗 ${md.fuelRate}× · 风 ${md.windFactor}×`;
 }
 
 /* ---------- 首页「敌方」Tab：敌军开关与难度（含战损比说明） ---------- */
@@ -886,10 +931,10 @@ function refreshMenuPreview(force = false) {
       : activeMenuTab === 'missions' ? `mission:${store.mission}:${store.mode}`
       : activeMenuTab === 'multiplayer' ? `mp:${mpMode}:${net.connected ? 1 : 0}`
         : activeMenuTab === 'parent' ? `parent:${store.restMinutes || 0}`
-          : activeMenuTab === 'maps' ? `map:${store.map}`
-            : activeMenuTab === 'weather' ? `wx:${store.weather}:${store.hour}`
-              : activeMenuTab === 'enemy' ? `enemy:${store.enemyEnabled ? 1 : 0}:${store.enemyLevel}`
-                : `view:${store.view}`;
+          : activeMenuTab === 'ammo' ? `ammo:${store.ammoMode}`
+            : activeMenuTab === 'maps' ? `map:${store.map}:${store.weather}:${store.hour}`
+            : activeMenuTab === 'enemy' ? `enemy:${store.enemyEnabled ? 1 : 0}:${store.enemyLevel}`
+              : `view:${store.view}`;
   if (!force && key === lastPreviewKey) return;
   lastPreviewKey = key;
   if (activeMenuTab === 'controls') {
@@ -920,16 +965,23 @@ function refreshMenuPreview(force = false) {
     const v = VEHICLES.find(x => x.id === store.vehicle) || VEHICLES[0];
     setPreviewSpecs(['车辆', '最高时速', '加速', '转向'], [v.name, v.speedText, v.accel.toFixed(0), v.turnRate.toFixed(1)], '🚗 3D 车辆模拟');
     stageLoading(`正在装载 ${v.name}…`, hangar.showPreview('vehicles', { vehicleId: v.id }));
+  } else if (activeMenuTab === 'ammo') {
+    const a = AMMO_MODES[store.ammoMode] || AMMO_MODES.easy;
+    setPreviewSpecs(['弹药', '补给', '初始导弹', '初始炸弹'], [
+      a.short, a.unlimited ? '无需补给' : (a.groundOnly ? '仅机场地面' : '空中 + 地面'),
+      a.unlimited ? '∞' : '8 / 5 发', a.unlimited ? '∞' : '6 / 4 枚'
+    ], '📦 弹药补给模拟');
+    stageLoading(`正在装载 ${a.short} 弹药规则…`, hangar.showPreview('ammo', { mode: a.id }));
   } else if (activeMenuTab === 'maps') {
     const m = MAPS.find(x => x.id === store.map) || MAPS[0];
-    const rwCount = world?.map?.airports?.reduce((n, a) => n + (a.runways?.length || 1), 0) || 0;
-    setPreviewSpecs(['地图', '机场', '跑道', '范围'], [m.name, `${world?.map?.airports?.length || 2} 座`, `${rwCount} 条`, '64 km'], '🗺 3D 地图沙盘');
-    stageLoading(`正在装载 ${m.name} 沙盘…`, hangar.showPreview('maps', { map: m }));
-  } else if (activeMenuTab === 'weather') {
     const w = WEATHER_PRESETS[store.weather] || WEATHER_PRESETS.clear;
     const h = `${String(store.hour).padStart(2, '0')}:00`;
-    setPreviewSpecs(['天气', '时刻', '风', '能见度'], [w.name, h, `${world?.windVector ? Math.round(world.windVector.length() * 1.94384) : 6} kt`, store.weather === 'fog' ? '低' : '良好'], '🌤 实时天气模拟');
-    stageLoading(`正在模拟 ${w.name}…`, hangar.showPreview('weather', { weather: store.weather, hour: store.hour }));
+    setPreviewSpecs(['地图', '天气 · 时刻', '机场', '范围'], [
+      m.name, `${w.name} · ${h}`, `${world?.map?.airports?.length || 2} 座`, '64 km'
+    ], '🗺 环境实时沙盘');
+    stageLoading(`正在装载 ${m.name} · ${w.name}…`, hangar.showPreview('maps', {
+      map: m, weather: store.weather, hour: store.hour
+    }));
   } else if (activeMenuTab === 'enemy') {
     const lv = ENEMY_LEVELS[store.enemyLevel] || ENEMY_LEVELS.normal;
     setPreviewSpecs(['难度', '战损比', '敌方兵力', '我方僚机'], [
@@ -998,7 +1050,7 @@ function startMission(spawn = null, planeId = null) {
   // 接入地面高度查询与风 —— 与渲染网格同源，杜绝穿模
   flight.groundHeight = (x, z) => world.groundHeight(x, z);
   flight.overRunway = (x, z) => world.isOverRunway(x, z) || world.isOverLandingZone(x, z);
-  if (world.windVector) flight.wind.copy(world.windVector);
+  if (world.windVector) flight.wind.copy(world.windVector).multiplyScalar(mode.windFactor ?? 1);
   // ILS 目标：所选跑道入口（进近时显示航向道与下滑道偏差）
   const th = startRw.threshold;
   flight.ilsTarget = {
@@ -1016,12 +1068,36 @@ function startMission(spawn = null, planeId = null) {
   ground?.stop();
   show('ground-hud', false);
   flight.mode = mode;
+  // 档位差异：L1 默认开启自动油门与辅助，L2/L3 全手动
+  flight.autoAssist = mode.id === 'L1';
   // 战斗机导弹系统（每次开局重置弹药，绑定当前地图的 AI 交通）
   if (!missiles) missiles = new MissileSystem(scene, world.traffic, world.life);
   missiles.traffic = world.traffic;
   missiles.life = world.life;
   missiles.providers = [world.traffic, world.life].filter(Boolean);
-  missiles.reset(planeConfig.role === 'fighter' ? (planeConfig.missiles || 8) : 0);
+  const al = ammoLoadout(planeConfig, store.ammoMode);
+  missiles.reset(al.missile, al);
+  if (!supply) {
+    supply = new SupplySystem(scene, world.map, (x, z) => world.groundHeight(x, z), {
+      onSupply: (info) => handleSupplyCollected(info)
+    });
+  } else {
+    supply.map = world.map;
+    supply.getHeight = (x, z) => world.groundHeight(x, z);
+  }
+  supply.configure(store.ammoMode);
+  if (!refuel) {
+    refuel = new RefuelSystem(scene, world.map, (x, z) => world.groundHeight(x, z), {
+      onRefuel: (info) => handleRefuelDone(info)
+    });
+  } else {
+    refuel.map = world.map;
+    refuel.getHeight = (x, z) => world.groundHeight(x, z);
+    refuel.time = 0;
+    refuel.dockTimer = 0;
+    refuel.docking = false;
+    refuel.cooldown = 0;
+  }
   missiles.onHit = (target, pos, res, weapon) => {
     if (!res) return;
     // 三阶段打击：冒烟 → 着火 → 爆炸击毁；只有最终击毁才加星
@@ -2212,6 +2288,52 @@ el('btn-flare')?.addEventListener('pointerdown', (e) => {
   fireFlares();
 });
 
+/** 经过补给点：补满弹药（地面点同时加油/维修并给短时护盾） */
+function handleSupplyCollected(info = {}) {
+  sfx.cue('decoy');
+  if (info.pos) missiles?.spawnBurst(info.pos, 1.0);
+  const isGroundPoint = info.kind === 'ground';
+  // 主机端只给本机结算；客机的地面补给由主机回放事件给客机端自行结算
+  if (isGroundPoint && (!info.who || info.who === 'host')) {
+    if (flight) { flight.fuel = 1; flight.refuelShieldTimer = 3.5; }
+    if (enemy) enemy.playerHp = enemy.playerMaxHp;
+  }
+  showAlert(ground ? '⛽ 机场补给完成：燃油与弹药已补满，护盾保护中！' : '📦 补给完成：弹药已补满！', 1600);
+  voice.say(ground ? '地面补给完成' : '弹药补满', { priority: false });
+  if (mp?.active && mp.role === 'host') {
+    mp.events.push({ type: 'supply', who: info.who || 'host', kind: info.kind || 'air', pos: info.pos ? info.pos.toArray() : null });
+  }
+  updateBoostMissileHUD();
+}
+
+/** 空中加油对接完成 */
+function handleRefuelDone(info = {}) {
+  sfx.cue('decoy');
+  if (info.pos) missiles?.spawnBurst(info.pos, 1.1);
+  showAlert('⛽ 空中加油完成：燃油已补满，护盾保护中！', 1800);
+  voice.say('空中加油完成', { priority: true });
+  if (mp?.active && mp.role === 'host') {
+    mp.events.push({ type: 'refuel', who: info.who || 'host', pos: info.pos ? info.pos.toArray() : null });
+  }
+  updateBoostMissileHUD();
+}
+
+function updateRefuelHUD() {
+  const e = el('refuel-status');
+  if (!e) return;
+  const shielded = (flight?.refuelShieldTimer || 0) > 0;
+  const docking = !!refuel?.docking;
+  const show = phase === 'flying' && (shielded || docking);
+  e.classList.toggle('hidden', !show);
+  if (!show) return;
+  if (docking) {
+    const pct = Math.round((refuel.dockTimer / (flight?.mode?.refuelSeconds || 2.8)) * 100);
+    e.textContent = `⛽ 空中加油对接中 ${pct}% · 护盾保护`;
+  } else {
+    e.textContent = `🛡 补给护盾保护中 ${Math.ceil(flight.refuelShieldTimer)}s`;
+  }
+}
+
 function updateBoostMissileHUD() {
   const b = el('btn-boost'), bv = el('boost-val');
   if (flight && b) {
@@ -2255,11 +2377,15 @@ function updateBoostMissileHUD() {
       dock.classList.toggle('hidden', visibleCombat === 0);
     }
     if (showGuided && mv) mv.textContent = missiles.unlimited ? '∞' : String(missiles.ammo);
+    const gv = el('gun-val');
+    if (showGuided && gv) gv.textContent = missiles.unlimited ? 'HOLD' : String(missiles.gunAmmo);
     if (bomb && !bomb.classList.contains('hidden') && bombVal) {
       const cd = missiles.bombCooldown || 0;
-      bombVal.textContent = cd > 0 ? `CD ${cd.toFixed(1)}` : 'READY';
-      bomb.classList.toggle('active', cd <= 0);
-      bomb.classList.toggle('warn', cd > 0);
+      bombVal.textContent = missiles.unlimited
+        ? (cd > 0 ? `CD ${cd.toFixed(1)}` : 'READY')
+        : `${missiles.bombAmmo} 枚`;
+      bomb.classList.toggle('active', cd <= 0 && (missiles.unlimited || missiles.bombAmmo > 0));
+      bomb.classList.toggle('warn', cd > 0 || (!missiles.unlimited && missiles.bombAmmo <= 0));
     }
     if (fb && !fb.classList.contains('hidden') && fv) {
       const cd = Math.max(enemy?.flareCooldown || 0, missiles.flareCooldown || 0);
@@ -2395,7 +2521,8 @@ function setupEnemy(startPt) {
           voice.say('导弹来袭，快放干扰弹', { priority: true });
         }
       },
-      onFlareFired: () => { sfx.cue('flare'); },
+      onFlareFired: (player) => { sfx.cue('flare'); missiles?.spawnFlareVisual(player || flight); },
+      isInvulnerable: () => (flight?.refuelShieldTimer || 0) > 0,
       onWingFire: () => {
         const now = performance.now();
         if (now - lastWingFireSfx > 900) { lastWingFireSfx = now; sfx.cue('missile'); }
@@ -3462,6 +3589,26 @@ function mpEnsureSession() {
     getAircraft: () => aircraft,
     getMissiles: () => missiles,
     getEnemy: () => enemy,
+    getMode: () => store.mode,
+    getAmmoMode: () => store.ammoMode,
+    getSupplyPoints: () => supply?.getDynamicPoints?.() || [],
+    getTankers: () => refuel?.getTankerSnapshots?.() || [],
+    syncTankers: (list) => refuel?.applyTankerSnapshots?.(list),
+    syncAmmoMode: (m) => {
+      if (!AMMO_MODES[m] || (m === store.ammoMode && supply?.mode === m)) return;
+      store.ammoMode = m;
+      supply?.configure(m);
+      if (mp?.active && mp.role === 'guest' && flight?.config) {
+        missiles?.reset(0, ammoLoadout(flight.config, m));
+      }
+      renderMenu();
+    },
+    syncSupplyPoints: (list) => {
+      const sig = JSON.stringify(list || []);
+      if (sig === lastSupplySig) return;
+      lastSupplySig = sig;
+      supply?.setDynamicPoints?.(list);
+    },
     hooks: {
       getLocalInput: () => guestLocal,
       onSetup: (mode) => {
@@ -3475,7 +3622,7 @@ function mpEnsureSession() {
             await worldReady();
           }
           // 机型由队友自己首页选择，不跟随房主覆盖
-          for (const k of ['mode', 'mission', 'weather', 'hour', 'enemyEnabled', 'enemyLevel']) {
+          for (const k of ['mode', 'mission', 'weather', 'hour', 'enemyEnabled', 'enemyLevel', 'ammoMode']) {
             if (cfg.store[k] !== undefined) store[k] = cfg.store[k];
           }
           save(store);
@@ -3500,11 +3647,34 @@ function mpEnsureSession() {
           sfx.cue('boost');
         } else if (ev.type === 'flare') {
           sfx.cue('flare');
-          // 房主投放干扰弹时，客机端按权威快照位置补一份视觉
-          const hp = mp?.role === 'guest' && ev.who === 'host' ? mp.latest?.p?.[0] : null;
-          if (hp) missiles?.spawnFlareVisual({
-            pos: new THREE.Vector3(hp[2], hp[3], hp[4]), yaw: hp[6], pitch: hp[5], speed: hp[8]
-          });
+          // 客机端按权威快照/本机位置补一份干扰弹视觉（房主与本机投放都要看得见）
+          if (mp?.role === 'guest') {
+            const hp = ev.who === 'host' ? mp.latest?.p?.[0] : null;
+            const src = hp ? {
+              pos: new THREE.Vector3(hp[2], hp[3], hp[4]), yaw: hp[6], pitch: hp[5], speed: hp[8],
+              config: mp.guestCfg || flight?.config
+            } : (ev.who === 'guest' && mp.guestFlight ? mp.guestFlight : null);
+            if (src?.pos) missiles?.spawnFlareVisual(src);
+          }
+        } else if (ev.type === 'supply') {
+          sfx.cue('decoy');
+          if (Array.isArray(ev.pos)) missiles?.spawnBurst(new THREE.Vector3(ev.pos[0], ev.pos[1], ev.pos[2]), 1.0);
+          const g = ev.kind === 'ground';
+          if (g && flight) { flight.fuel = 1; flight.refuelShieldTimer = 3.5; }
+          showAlert(g ? '⛽ 机场补给完成：燃油与弹药已补满，护盾保护中！' : '📦 补给完成：弹药已补满！', 1600);
+          voice.say(g ? '地面补给完成' : '弹药补满');
+        } else if (ev.type === 'refuel') {
+          sfx.cue('decoy');
+          if (ev.who === 'guest' && mp?.role === 'host') {
+            showAlert('🤝 队友完成空中加油', 1400);
+          } else if (ev.who === 'host' && mp?.role === 'guest') {
+            showAlert('🤝 房主完成空中加油', 1400);
+          } else {
+            if (flight) { flight.fuel = 1; flight.refuelShieldTimer = 3.5; }
+            if (Array.isArray(ev.pos)) missiles?.spawnBurst(new THREE.Vector3(ev.pos[0], ev.pos[1], ev.pos[2]), 1.1);
+            showAlert('⛽ 空中加油完成：燃油已补满，护盾保护中！', 1800);
+            voice.say('空中加油完成');
+          }
         } else if (ev.type === 'burst' && Array.isArray(ev.pos)) {
           missiles?.spawnBurst(new THREE.Vector3(ev.pos[0], ev.pos[1], ev.pos[2]), ev.scale || 2.2, ev.long ? 3.2 : 1);
           sfx.explode(0.85);
@@ -3999,6 +4169,40 @@ function tick(now) {
     mp?.updateHost?.(dt, now);
     mp?.updateTags?.(camera);
     if (missiles) missiles.update(dt);
+    if (supply) {
+      const extra = mp?.active && mp.role === 'host' && mp.guestFlight?.pos
+        ? [{
+          pos: mp.guestFlight.pos,
+          onGround: (mp.guestFlight.speed || 0) < 25,
+          speed: mp.guestFlight.speed,
+          missiles: mp.guestMissiles,
+          who: 'guest'
+        }]
+        : [];
+      supply.update(dt, flight, missiles, {
+        authority: !(mp?.active && mp.role === 'guest'), extraTargets: extra
+      });
+    }
+    if (refuel) {
+      const extra = mp?.active && mp.role === 'host' && mp.guestFlight
+        ? [{ pos: mp.guestFlight.pos, state: mp.guestFlight, missiles: mp.guestMissiles, who: 'guest' }]
+        : [];
+      refuel.update(dt, flight, missiles, {
+        authority: !(mp?.active && mp.role === 'guest'), extraTargets: extra
+      });
+    }
+    if (flight) {
+      if (flight.refuelShieldTimer > 0) flight.refuelShieldTimer = Math.max(0, flight.refuelShieldTimer - dt);
+      const shielded = (flight.refuelShieldTimer || 0) > 0;
+      refuelShield.visible = shielded && phase === 'flying';
+      if (refuelShield.visible) {
+        refuelShield.position.copy(flight.pos);
+        const s = Math.max(1, (flight.config?.wingspan || 24) / 24);
+        refuelShield.scale.setScalar(s * (1 + Math.sin(now * 0.006) * 0.04));
+        refuelShield.material.opacity = 0.16 + Math.sin(now * 0.008) * 0.06;
+      }
+    }
+    updateRefuelHUD();
     if (enemy) {
       const ps = enemyPlayerState();
       if (ps) { enemy.update(dt, ps); updateEnemyHUD(); }
@@ -4977,6 +5181,17 @@ window.__mpDebug = () => ({
 window.__voiceDebug = () => ({
   lastText: voice.lastText, minGap: voice.minGap, enabled: voice.enabled,
   names: ['XM218 波音 737', 'XM102 空客 A320', 'XM415 波音 747'].map(voiceTargetName)
+});
+window.__supplyDebug = () => ({
+  mode: supply?.mode, points: supply?.points?.length || 0, dynamic: supply?.dynamic?.length || 0,
+  ammoMode: store.ammoMode, ammo: missiles?.getAmmoSnapshot?.() || null,
+  lifeHitRadius: world?.life?.entities?.[0]?.ref?.hitRadius || null
+});
+window.__refuelDebug = () => ({
+  tankers: refuel?.tankers?.length || 0, docking: !!refuel?.docking,
+  dockTimer: +(refuel?.dockTimer || 0).toFixed(2), fuel: +(flight?.fuel ?? 1).toFixed(3),
+  shield: +(flight?.refuelShieldTimer || 0).toFixed(2), mode: flight?.mode?.id,
+  windFactor: flight?.mode?.windFactor, fuelRate: flight?.mode?.fuelRate
 });
 window.__riverDebug = () => {
   const path = world?.riverPaths?.[0]?.points || [];

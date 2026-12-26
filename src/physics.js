@@ -312,9 +312,10 @@ export function stepFlight(state, mode, dt, guide = null) {
 
   /* ---------- 3. 速度与航迹角积分 ---------- */
   if (!state.onGround && state.reverse) state.reverse = false;
-  // 燃油消耗：温和设定（满油门约 40 分钟），耗尽只保留滑翔推力，不会直接坠毁
+  // 燃油消耗：L1≈30min / L2≈15min / L3≈11min，耗尽只保留滑翔推力，不会直接坠毁
   if (state.fuel > 0) {
-    state.fuel = Math.max(0, state.fuel - (0.00015 + state.throttle * 0.00027 + (boostOn ? 0.0007 : 0)) * dt);
+    const rate = (0.00040 + state.throttle * 0.00070 + (boostOn ? 0.0016 : 0)) * (mode.fuelRate || 1);
+    state.fuel = Math.max(0, state.fuel - rate * dt);
   }
   state.overspeed = state.speed > (state.vmo || 400) * (boostOn ? 1.7 : 1);
   const thrust = state.throttle * a.maxThrust * (boostOn ? 2.35 : 1) * (state.fuel > 0 ? 1 : 0.30);

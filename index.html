@@ -221,6 +221,7 @@
           <div id="trim-val" class="aux-status">配平 0</div>
           </div>
         </div>
+        <div id="refuel-status" class="refuel-status hidden"></div>
         <div id="adv-panel" class="adv-panel hidden">
           <div class="adv-row">
             <span class="adv-label">FUEL</span>
@@ -293,7 +294,7 @@
             <button id="btn-gun" class="sw-btn sw-missile hidden" aria-label="机枪扫射">
               <span class="sw-led"></span>
               <span class="sw-title">🔫 机枪扫射</span>
-              <span class="sw-val">HOLD</span>
+              <span id="gun-val" class="sw-val">HOLD</span>
             </button>
             <button id="btn-bomb" class="sw-btn sw-bomb hidden" aria-label="投放反潜导弹">
               <span class="sw-led"></span>
@@ -414,8 +415,8 @@
             <button class="menu-tab" data-tab="controls" role="tab"><span class="tab-ico">🕹</span><span>操纵</span></button>
             <button class="menu-tab" data-tab="missions" role="tab"><span class="tab-ico">🎯</span><span>任务</span></button>
             <button class="menu-tab" data-tab="enemy" role="tab"><span class="tab-ico">⚔</span><span>敌方</span></button>
-            <button class="menu-tab" data-tab="maps" role="tab"><span class="tab-ico">🗺</span><span>地图</span></button>
-            <button class="menu-tab" data-tab="weather" role="tab"><span class="tab-ico">🌤</span><span>天气</span></button>
+            <button class="menu-tab" data-tab="ammo" role="tab"><span class="tab-ico">📦</span><span>弹药</span></button>
+            <button class="menu-tab" data-tab="maps" role="tab"><span class="tab-ico">🗺</span><span>环境</span></button>
             <button class="menu-tab" data-tab="view" role="tab"><span class="tab-ico">🎥</span><span>视角</span></button>
             <button class="menu-tab" data-tab="multiplayer" role="tab"><span class="tab-ico">🌐</span><span>联机</span></button>
             <button class="menu-tab" data-tab="parent" role="tab"><span class="tab-ico">⚙</span><span>家长</span></button>
@@ -502,6 +503,8 @@
                 <div><span>操纵档位</span><b id="brief-mode">—</b></div>
                 <div><span>基础操作</span><b>左摇杆转向 · 右油门 · 长按反推</b></div>
                 <div><span>进阶玩法</span><b>超级加速 · 纵向武器栏 · 自动导航 · 地面探索</b></div>
+                <div><span>弹药补给</span><b id="brief-ammo">—</b></div>
+                <div><span>燃油与加油</span><b id="brief-fuel">—</b></div>
               </div>
             </div>
           </div>
@@ -524,14 +527,28 @@
             </div>
           </div>
 
+          <div class="menu-tab-pane" data-tab="ammo">
+            <div class="menu-section">
+              <h2>弹药模式 <span>AMMO SUPPLY · 简单 / 普通 / 困难</span></h2>
+              <div id="ammo-mode-list" class="mode-row"></div>
+              <p id="ammo-brief" class="env-hint"></p>
+            </div>
+            <div class="menu-section">
+              <h2>补给规则 <span>HOW RESUPPLY WORKS</span></h2>
+              <div class="enemy-rules-grid">
+                <div><span>∞ 简单</span><b>导弹、反潜导弹、机枪全部无限，放心开火；干扰弹始终无限</b></div>
+                <div><span>🛰 普通</span><b>天空与地面密布补给光环，并按飞行位置在前方刷新；经过即补满，无需减速对准</b></div>
+                <div><span>🛢 困难</span><b>弹药更少且无空中补给；降落机场或低空低速掠过跑道补给点，同步加油补给</b></div>
+                <div><span>✨ 干扰弹</span><b>防御装备，三种模式均无限供应，冷却 1 秒</b></div>
+              </div>
+            </div>
+          </div>
+
           <div class="menu-tab-pane" data-tab="maps">
             <div class="menu-section">
               <h2>选择地图 <span>MAP · 精品开放世界</span></h2>
               <div id="map-list" class="card-row map-grid"></div>
             </div>
-          </div>
-
-          <div class="menu-tab-pane" data-tab="weather">
             <div class="menu-section menu-section-env">
               <div class="env-block">
                 <h2>天气 <span>WEATHER</span></h2>

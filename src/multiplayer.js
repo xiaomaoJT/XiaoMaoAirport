@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createFlightState, stepFlight } from './physics.js';
 import { createAircraft, updateAircraftVisuals } from './aircraft.js';
-import { PLANES, aircraftLoadout } from './config.js';
+import { PLANES, MODES, aircraftLoadout, ammoLoadout } from './config.js';
 import { MpTagLayer } from './mp-tags.js';
 
 const Q = (n, s = 10) => Math.round((Number(n) || 0) * s);
@@ -181,7 +181,8 @@ export class MultiplayerSession {
     g.yaw = host.yaw;
     g.groundHeight = (x, z) => this.world.groundHeight(x, z);
     g.overRunway = (x, z) => this.world.isOverRunway(x, z) || this.world.isOverLandingZone(x, z);
-    if (this.world.windVector) g.wind.copy(this.world.windVector);
+    g.mode = MODES[this.getMode?.()] || MODES.L1;
+    if (this.world.windVector) g.wind.copy(this.world.windVector).multiplyScalar(g.mode.windFactor ?? 1);
     g.ilsTarget = host.ilsTarget;
     this.guestFlight = g;
     if (this.guestRef) this.guestRef.name = `队友 ${cfg.name}`;
@@ -207,7 +208,7 @@ export class MultiplayerSession {
       this.guestMissiles = new missiles.constructor(this.scene, this.world.traffic, this.world.life);
       this.guestMissiles.traffic = this.world.traffic;
       this.guestMissiles.life = this.world.life;
-      this.guestMissiles.reset(aircraftLoadout(cfg).missile ? (cfg.missiles || 8) : 0);
+      this.guestMissiles.reset(0, ammoLoadout(cfg, this.getAmmoMode?.() || 'easy'));
       this.guestMissiles.onHit = missiles.onHit;
       this.guestMissiles.onExpire = missiles.onExpire;
       this.guestMissiles.providers = [...(missiles.providers || [])];
@@ -441,6 +442,13 @@ export class MultiplayerSession {
       gb: pack(this.guestMissiles?.bursts, b => posRot(b.group, [Q(b.age, 100)])),
       gt: pack(this.guestMissiles?.tracers, t => posRot(t.mesh)),
       wl: this.tick % 5 === 0 ? pack(this.world.life?.entities, e => posRot(e.holder, [e.stage || 0])) : null,
+      sa: missiles?.getAmmoSnapshot?.() || null,
+      ga: this.guestMissiles?.getAmmoSnapshot?.() || null,
+      am: this.getAmmoMode?.() || 'easy',
+      dy: this.tick % 5 === 0 ? (this.getSupplyPoints?.() || []) : null,
+      tk: this.tick % 5 === 0 ? (this.getTankers?.() || []) : null,
+      sh: (host?.refuelShieldTimer || 0) > 0 ? 1 : 0,
+      fu: Math.round((host?.fuel ?? 1) * 100),
       evts: this.events.splice(0, this.events.length)
     };
     return snap;
@@ -540,6 +548,23 @@ export class MultiplayerSession {
     });
     const enemy = this.getEnemy?.();
     const missiles = this.getMissiles?.();
+    // 弹药与动态补给点由主机权威同步，保证双端弹药数、补给位置一致
+    if (curr.am) this.syncAmmoMode?.(curr.am);
+    if (Array.isArray(curr.ga) && missiles && missiles.unlimited !== (curr.ga[0] < 0)) {
+      missiles.unlimited = curr.ga[0] < 0;
+      missiles.maxAmmo = missiles.maxBombAmmo = missiles.maxGunAmmo = Infinity;
+    }
+    if (Array.isArray(curr.ga) && missiles && !missiles.unlimited) {
+      missiles.ammo = curr.ga[0];
+      missiles.bombAmmo = curr.ga[1];
+      missiles.gunAmmo = curr.ga[2];
+    }
+    if (curr.dy) this.syncSupplyPoints?.(curr.dy);
+    if (curr.tk) this.syncTankers?.(curr.tk);
+    if (f) {
+      if (curr.fu !== undefined) f.fuel = curr.fu / 100;
+      if (curr.sh) f.refuelShieldTimer = Math.max(f.refuelShieldTimer || 0, 0.25);
+    }
     apply(curr.ef, prev.ef, () => enemy?.fighters || [], e => e.holder);
     apply(curr.es, prev.es, () => enemy?.soldiers || [], e => e.holder);
     apply(curr.ev, prev.ev, () => enemy?.vehicles || [], e => e.holder);

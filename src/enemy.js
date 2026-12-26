@@ -413,6 +413,7 @@ export class EnemySystem {
   _makeRef(e, kind, radius) {
     return {
       id: e.id, name: e.name, kind, radius,
+      hitRadius: Math.max(16, radius * 2.3),
       position: e.pos, alive: true, faction: 'enemy',
       hp: e.hp, maxHp: e.maxHp, stage: 0,
       provider: this, entity: e
@@ -435,6 +436,7 @@ export class EnemySystem {
     add(new THREE.Mesh(G.sPack, M.sDark), 0, 1.15, 0.26);
     const beacon = add(new THREE.Mesh(G.beaconGround, M.beaconGround), 0, 2.55, 0);
     g.userData.beacon = beacon;
+    g.scale.setScalar(1.35); // 稍放大，低空高速掠过时能看清并打中
     return g;
   }
 
@@ -450,6 +452,7 @@ export class EnemySystem {
     const beacon = new THREE.Mesh(G.beaconGround, M.beaconGround);
     beacon.position.y = 2.25; beacon.scale.setScalar(0.8); g.add(beacon);
     g.userData.beacon = beacon;
+    g.scale.setScalar(1.45);
     return g;
   }
 
@@ -1036,7 +1039,7 @@ export class EnemySystem {
 
   /** 玩家本机受损（敌机导弹/机炮/地面战车命中） */
   _damagePlayerPlane(dmg, source, pos) {
-    if (this.playerDown) return;
+    if (this.playerDown || this.hooks.isInvulnerable?.()) return;
     if (this.clock < this.startGraceUntil) {
       this._dbgHits.push({ t: +this.clock.toFixed(1), source, grace: true });
       return;
@@ -1068,46 +1071,15 @@ export class EnemySystem {
     if (this.flareCooldown > 0) return { ok: false, reason: 'cooldown' };
     this.flareCooldown = 1.0;
     this.flareShieldUntil = this.clock + 2.2; // 保护期内新发射的导弹也会被诱骗
-    this.hooks.onFlareFired?.();
+    // 视觉统一由 MissileSystem.spawnFlareVisual 负责，敌军系统只做诱骗判定
+    this.hooks.onFlareFired?.(player);
     const yaw = player.yaw || 0, pitch = player.pitch || 0;
     const fwd = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
     const right = new THREE.Vector3(Math.cos(yaw), 0, -Math.sin(yaw));
-    const v0 = player.speed || 80;
-    let decoy = null;
-    const glowTex = glowTexture();
-    for (let k = 0; k < 14; k++) {
-      const off = (k - 6.5) * 3.4;
-      const p = player.pos.clone()
-        .addScaledVector(right, off)
-        .addScaledVector(fwd, -6 - Math.abs(off) * 0.22);
-      p.y -= 2.0;
-      const g = new THREE.Group();
-      const core = new THREE.Mesh(this.geo.flareCore, this.mat.flareCore);
-      const halo = new THREE.Mesh(this.geo.flareHalo, this.mat.flareHalo);
-      const glow = new THREE.Sprite(new THREE.SpriteMaterial({
-        map: glowTex, color: '#fff3b0', transparent: true, opacity: 0.95,
-        blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
-      }));
-      glow.scale.setScalar(14);
-      g.add(core, halo, glow);
-      g.position.copy(p);
-      this.root.add(g);
-      const vel = fwd.clone().multiplyScalar(v0 * 0.35 + 10)
-        .addScaledVector(right, (k - 6.5) * 10)
-        .add(new THREE.Vector3(0, -9 - Math.random() * 6, 0));
-      const f = { group: g, halo, glow, pos: p, vel, age: 0, life: 3.0 + Math.random() * 0.6, puffTimer: 0 };
-      this.flares.push(f);
-      if (k === 7) decoy = p.clone();
-    }
-    // 醒目金色爆闪：确保玩家一眼看到干扰弹已生效
-    const flash = new THREE.Sprite(new THREE.SpriteMaterial({
-      map: glowTex, color: '#ffdf8a', transparent: true, opacity: 0.95,
-      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
-    }));
-    flash.position.copy(player.pos).addScaledVector(fwd, -9);
-    flash.scale.setScalar(26);
-    this.root.add(flash);
-    this.flareFlash = { sprite: flash, age: 0, life: 0.55 };
+    const decoy = player.pos.clone()
+      .addScaledVector(right, (Math.random() - 0.5) * 14)
+      .addScaledVector(fwd, -10);
+    decoy.y -= 2.0;
     // 诱骗附近锁定玩家的导弹（成功率更高、范围更宽，点击即有明确反馈）
     let decoyed = 0, failed = 0, total = 0;
     const success = Math.min(1, this.level.flareSuccess + 0.18);

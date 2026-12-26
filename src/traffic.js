@@ -252,6 +252,7 @@ export class TrafficSystem {
         name: names[i % names.length],
         kind: 'traffic',
         radius: p.radius,
+        hitRadius: (p.radius || 24) * 1.6,
         position: holder.position,
         alive: true,
         faction: 'neutral',

@@ -527,31 +527,43 @@ export const MODES = {
   L1: {
     id: 'L1',
     name: 'L1 小小副驾',
-    desc: '手动油门与姿态稳定，轻松开大飞机',
-    autoThrottle: false,
+    desc: '自动油门 + 失速保护 + 无风，空中加油自动吸附',
+    autoThrottle: true,
     autoCoordTurn: true,
     stallProtection: true,
     showFullInstruments: false,
+    fuelRate: 0.5,
+    windFactor: 0,
+    refuelRadius: 150,
+    refuelSeconds: 2.0,
     unlockStars: 0
   },
   L2: {
     id: 'L2',
     name: 'L2 实习机长',
-    desc: '手动油门、襟翼与完整起降流程',
+    desc: '手动油门、标准油耗、轻风与常规空中加油对接',
     autoThrottle: false,
     autoCoordTurn: true,
     stallProtection: false,
     showFullInstruments: false,
+    fuelRate: 1.0,
+    windFactor: 0.6,
+    refuelRadius: 115,
+    refuelSeconds: 2.8,
     unlockStars: 2
   },
   L3: {
     id: 'L3',
     name: 'L3 真实机长',
-    desc: '全手动操纵与完整仪表，挑战侧风',
+    desc: '全手动、1.4× 油耗、强侧风、精准对接加油',
     autoThrottle: false,
     autoCoordTurn: false,
     stallProtection: false,
     showFullInstruments: true,
+    fuelRate: 1.4,
+    windFactor: 1.3,
+    refuelRadius: 72,
+    refuelSeconds: 3.5,
     unlockStars: 5
   }
 };
@@ -792,4 +804,36 @@ export function aircraftLoadout(plane) {
     bomb: role === 'fighter' || role === 'transport',
     flare: true
   };
+}
+
+/** 弹药难度：简单无限 / 普通空中密集补给 / 困难仅机场地面整备 */
+export const AMMO_MODES = {
+  easy: {
+    id: 'easy', name: '简单 · 无限弹药', short: '简单', icon: '∞',
+    desc: '导弹、反潜导弹、机枪全部无限，放心开火；干扰弹始终无限',
+    unlimited: true, groundOnly: false, scale: 1
+  },
+  normal: {
+    id: 'normal', name: '普通 · 空中补给', short: '普通', icon: '🛰',
+    desc: '弹药有限；天空与地面都有很多补给光环，飞过即补满，不用减速对准',
+    unlimited: false, groundOnly: false, scale: 1
+  },
+  hard: {
+    id: 'hard', name: '困难 · 机场整备', short: '困难', icon: '🛢',
+    desc: '弹药更少且取消空中补给；需降落机场或低空掠过跑道补给点，并同步加油',
+    unlimited: false, groundOnly: true, scale: 0.65
+  }
+};
+
+/** 按机型与弹药档位返回初始弹药上限；干扰弹不设上限 */
+export function ammoLoadout(plane, modeId = 'easy') {
+  const loadout = aircraftLoadout(plane);
+  const mode = AMMO_MODES[modeId] || AMMO_MODES.easy;
+  const scale = mode.unlimited ? 1 : mode.scale;
+  const base = {
+    missile: loadout.missile ? Math.round(8 * scale) : 0,
+    bomb: loadout.bomb ? Math.round((plane?.role === 'transport' ? 10 : 6) * scale) : 0,
+    gun: loadout.gun ? Math.round(600 * scale) : 0
+  };
+  return { ...base, unlimited: mode.unlimited, groundOnly: mode.groundOnly };
 }

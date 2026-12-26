@@ -890,62 +890,85 @@ export class World {
     });
     const roofMat = new THREE.MeshStandardMaterial({ color: '#8e9aa6', roughness: 0.55, metalness: 0.35 });
 
+    // 程序化占位体只用于稳定的撞击碰撞盒；外观由 CC0 GLB 建筑异步替换
+    const addBuilding = (url, target, x, y0, z, ry = 0) => {
+      const h = new THREE.Group();
+      h.position.set(x, y0, z);
+      h.rotation.y = ry;
+      h.userData.modelUrl = url;
+      h.userData.modelTarget = target;
+      h.visible = false;
+      g.add(h);
+      this.supportHolders = this.supportHolders || [];
+      this.supportHolders.push({ obj: h, apron: { x: ap.x, z: ap.z } });
+      return h;
+    };
+
     // 航站楼（弧形玻璃幕墙）
     const term = new THREE.Group();
     const termW = 190, termD = 62, termH = 26;
     const shell = new THREE.Mesh(new THREE.BoxGeometry(termW, termH, termD), wallMat);
     shell.position.set(0, termH / 2, 0);
-    shell.castShadow = true; shell.receiveShadow = true;
     shell.userData.collideBuilding = '航站楼';
+    shell.visible = false;
     term.add(shell);
     const glass = new THREE.Mesh(new THREE.BoxGeometry(termW - 6, termH * 0.62, termD + 0.6), glassMat);
     glass.position.set(0, termH * 0.58, 0);
+    glass.visible = false;
     term.add(glass);
     const roof = new THREE.Mesh(new THREE.BoxGeometry(termW + 10, 2.6, termD + 10), roofMat);
     roof.position.set(0, termH + 1.1, 0);
-    roof.castShadow = true;
+    roof.visible = false;
     term.add(roof);
     term.position.set(rwid / 2 + 120, y, rw * 0.06);
     term.rotation.y = Math.PI / 2;
     g.add(term);
+    addBuilding('./models/airport-terminal-building.glb', 140, rwid / 2 + 120, y, rw * 0.06, Math.PI / 2);
 
     // 塔台
     const tower = new THREE.Group();
     const shaft = new THREE.Mesh(new THREE.CylinderGeometry(4.2, 6.2, 52, 14), wallMat);
-    shaft.position.y = 26; shaft.castShadow = true;
+    shaft.position.y = 26;
     shaft.userData.collideBuilding = '塔台';
+    shaft.visible = false;
     tower.add(shaft);
     const cab = new THREE.Mesh(new THREE.CylinderGeometry(9.5, 8.2, 10, 14), glassMat);
     cab.position.y = 57;
     cab.userData.collideBuilding = '塔台';
+    cab.visible = false;
     tower.add(cab);
     const cap = new THREE.Mesh(new THREE.CylinderGeometry(10.5, 10.5, 2.2, 14), roofMat);
-    cap.position.y = 63;
+    cap.position.y = 63; cap.visible = false;
     tower.add(cap);
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.28, 0.28, 16, 6), roofMat);
-    mast.position.y = 72;
+    mast.position.y = 72; mast.visible = false;
     tower.add(mast);
     const radar = new THREE.Mesh(new THREE.BoxGeometry(6, 1.2, 0.6), wallMat);
-    radar.position.y = 78;
+    radar.position.y = 78; radar.visible = false;
     tower.add(radar);
     tower.position.set(rwid / 2 + 58, y, rw * 0.06 + 88);
     g.add(tower);
+    addBuilding('./models/airport-control-tower.glb', 78, rwid / 2 + 58, y, rw * 0.06 + 88);
 
-    // 机库
+    // 机库 + 货运仓库
     for (let k = 0; k < 2; k++) {
       const hangar = new THREE.Group();
       const body = new THREE.Mesh(new THREE.BoxGeometry(84, 22, 58), wallMat);
-      body.position.y = 11; body.castShadow = true;
+      body.position.y = 11;
       body.userData.collideBuilding = '机库';
+      body.visible = false;
       hangar.add(body);
       const arch = new THREE.Mesh(new THREE.CylinderGeometry(29, 29, 84, 14, 1, false, 0, Math.PI), roofMat);
       arch.rotation.z = Math.PI / 2;
       arch.rotation.y = Math.PI / 2;
       arch.position.y = 22;
+      arch.visible = false;
       hangar.add(arch);
       hangar.position.set(rwid / 2 + 168, y, -rw * 0.18 + k * 74);
       g.add(hangar);
+      addBuilding('./models/aircraft-hangar.glb', 90, rwid / 2 + 168, y, -rw * 0.18 + k * 74);
     }
+    addBuilding('./models/low-poly-warehouse.glb', 52, rwid / 2 + 230, y, rw * 0.18 + 120, 0.3);
 
     // XiaoMao 灯牌
     const signTex = this.makeSignTexture();
@@ -956,8 +979,9 @@ export class World {
     sign.position.set(rwid / 2 + 120, y + 40, rw * 0.06 + 32);
     g.add(sign);
 
-    // ---- 地面保障设备（CC0 外部模型）----
+    // ---- 地面保障设备与建筑 CC0 模型 ----
     g.add(this.buildGroundSupport(ap, y, rwid, rw));
+    trackReady(this.loadSupportModels(g));
 
     return g;
   }
@@ -980,7 +1004,8 @@ export class World {
       { url: './models/Scene-aircraft-fuel-tanker-truck.glb', scale: 0.05, off: [-44, 0, 46], ry: 1.7, y: 0, name: '加油车', drive: true },
       { url: './models/Scene-aircraft-tow-tug.glb', scale: 0.05, off: [-30, 0, -14], ry: -0.5, y: 0, name: '牵引车', drive: true },
       { url: './models/Scene-aircraft-cargo-loader.glb', scale: 0.045, off: [-56, 0, -22], ry: 0.4, y: 0, name: '货运装载车', drive: true },
-      { url: './models/Scene-airport-catering-truck.glb', scale: 0.045, off: [-48, 0, 38], ry: 2.4, y: 0, name: '配餐车', drive: true }
+      { url: './models/Scene-airport-catering-truck.glb', scale: 0.045, off: [-48, 0, 38], ry: 2.4, y: 0, name: '配餐车', drive: true },
+      { url: './models/airport-windsock.glb', scale: 0.02, target: 14, off: [4, 0, -rw * 0.35], ry: 0.4, y: 0 }
     ];
 
     // 3 辆地服车沿停机坪巡回行驶（行李拖车 / 加油车 / 拖车），让机场动起来
@@ -1000,6 +1025,7 @@ export class World {
       holder.rotation.y = baseRy;
       holder.userData.modelUrl = it.url;
       holder.userData.modelScale = it.scale;
+      if (it.target) holder.userData.modelTarget = it.target;
       if (it.drive) {
         holder.userData.groundInteractable = { kind: 'vehicle', name: it.name || '地服车辆' };
         this.groundInteractables.push(holder);
@@ -1064,8 +1090,8 @@ export class World {
     const { createGLTFLoader } = await import('./gltf-loader.js');
     const loader = createGLTFLoader();
     const holders = group.children.filter(c => c.userData.modelUrl);
-    const loadNormalized = (url, modelScale) => {
-      const key = `${url}|${modelScale}`;
+    const loadNormalized = (url, modelScale, modelTarget) => {
+      const key = `${url}|${modelScale}|${modelTarget || 0}`;
       if (supportGlbCache.has(key)) return supportGlbCache.get(key);
       const p = loader.loadAsync(url).then(gltf => {
         const root = gltf.scene;
@@ -1083,8 +1109,8 @@ export class World {
         const box = new THREE.Box3().setFromObject(root);
         const size = box.getSize(new THREE.Vector3());
         const longest = Math.max(size.x, size.y, size.z) || 1;
-        // 目标：最长边约 9~13 米的地面设备
-        const target = 9 + (modelScale * 100) % 5;
+        // 地面设备归一到 9~13 米；建筑按 modelTarget 指定真实尺度
+        const target = modelTarget || (9 + (modelScale * 100) % 5);
         root.scale.setScalar(target / longest);
         const box2 = new THREE.Box3().setFromObject(root);
         root.position.y -= box2.min.y;
@@ -1094,7 +1120,7 @@ export class World {
       return p;
     };
     await Promise.all(holders.map(async (holder) => {
-      const root = await loadNormalized(holder.userData.modelUrl, holder.userData.modelScale);
+      const root = await loadNormalized(holder.userData.modelUrl, holder.userData.modelScale, holder.userData.modelTarget);
       if (root) holder.add(root.clone(true));
     }));
   }
@@ -1729,6 +1755,7 @@ export class World {
     const cityMat = new THREE.MeshStandardMaterial({ color: '#9aa3ad', roughness: 0.68, metalness: 0.12 });
     const glassMat = new THREE.MeshStandardMaterial({ color: '#3d5f7a', roughness: 0.14, metalness: 0.72 });
     const boxGeo = new THREE.BoxGeometry(1, 1, 1);
+    const facadePalette = ['#9aa3ad', '#b5bcc4', '#8793a1', '#c3c9ce', '#96a6b4', '#a8a29a'].map(c => new THREE.Color(c));
     const concrete = loadTextureSet('./textures/concrete', 8);
     // 夜间玻璃幕墙透出暖黄灯光，白天只保留镜面反射
     glassMat.emissive = new THREE.Color('#ffd48a');
@@ -1773,6 +1800,7 @@ export class World {
         q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), Math.floor(rand() * 4) * Math.PI / 2);
         m.compose(p, q, s);
         buildings.setMatrixAt(placed, m);
+        buildings.setColorAt(placed, facadePalette[Math.floor(rand() * facadePalette.length)]);
         // 玻璃幕墙贴在楼顶下方一点
         s.set(w * 1.005, ht * 0.66, d * 1.005);
         p.set(x, baseY + ht * 0.5 - 1.5, z);
@@ -1782,6 +1810,7 @@ export class World {
       }
       buildings.count = windows.count = placed;
       buildings.instanceMatrix.needsUpdate = true;
+      if (buildings.instanceColor) buildings.instanceColor.needsUpdate = true;
       windows.instanceMatrix.needsUpdate = true;
       buildings.castShadow = true;
       buildings.receiveShadow = true;

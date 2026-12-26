@@ -150,8 +150,80 @@ function makeMapOverlayTexture(map) {
   return tex;
 }
 
-/** 地图沙盘：按地图档案生成不同地貌（绿色群山 / 蓝海群岛） */
-function buildMapDiorama(map) {
+/** 天气氛围（云 / 雨雪 / 夜间跑道灯 / 时刻光照）：地图沙盘与天气模拟共用一套判定 */
+function weatherAtmosphere(g, weather, hour) {
+  const night = hour >= 19 || hour < 6;
+  const dusk = !night && (hour >= 16 && hour < 19 || hour >= 6 && hour < 8);
+  const presets = {
+    clear:   { sky: night ? '#0b1a32' : (dusk ? '#d98b62' : '#7fc8f5'), fog: 0.004, key: night ? 0.55 : (dusk ? 2.0 : 3.1), hemi: night ? 0.35 : 0.8, rain: 0, snow: 0, cloud: 0.25 },
+    partly:  { sky: night ? '#152337' : '#9bb2c4', fog: 0.008, key: night ? 0.45 : 1.9, hemi: 0.75, rain: 0, snow: 0, cloud: 0.65 },
+    overcast:{ sky: night ? '#111f30' : '#8595a4', fog: 0.012, key: night ? 0.4 : 1.5, hemi: 0.7, rain: 0, snow: 0, cloud: 0.9 },
+    cloudy:  { sky: night ? '#152337' : '#9bb2c4', fog: 0.008, key: night ? 0.45 : 1.9, hemi: 0.75, rain: 0, snow: 0, cloud: 0.85 },
+    rain:    { sky: night ? '#101d2d' : '#648096', fog: 0.014, key: night ? 0.4 : 1.35, hemi: 0.6, rain: 1, snow: 0, cloud: 0.95 },
+    storm:   { sky: '#2a3748', fog: 0.02, key: 0.85, hemi: 0.5, rain: 1.4, snow: 0, cloud: 1.0, lightning: true },
+    snow:    { sky: night ? '#1a2d44' : '#b7c9d8', fog: 0.016, key: night ? 0.5 : 1.8, hemi: 0.85, rain: 0, snow: 1, cloud: 0.8 },
+    fog:     { sky: '#b7c5c9', fog: 0.06, key: 1.2, hemi: 0.8, rain: 0, snow: 0, cloud: 0.5 }
+  };
+  const w = presets[weather] || presets.clear;
+  const cloudMat = std(w.cloud > 0.6 ? '#6d7f92' : '#f2f6fa', { transparent: true, opacity: 0.9, roughness: 1 });
+  const cloudN = Math.round(3 + w.cloud * 7);
+  for (let i = 0; i < cloudN; i++) {
+    const a = i * 2.4, r = 4 + (i % 4) * 2.5;
+    const c = new THREE.Mesh(new THREE.SphereGeometry(1.1 + (i % 3) * 0.4, 8, 6), cloudMat);
+    c.scale.set(1.6, 0.55, 1.1);
+    c.position.set(Math.cos(a) * r, 8.5 + (i % 3) * 0.9, Math.sin(a) * r);
+    g.add(c);
+  }
+  if (night) {
+    const glow = new THREE.MeshBasicMaterial({ color: '#ffe9a8' });
+    for (let z = -8; z <= 8; z += 2) {
+      for (const x of [-1.45, 1.45]) {
+        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 5), glow);
+        bulb.position.set(x, 0.15, z); g.add(bulb);
+      }
+    }
+  }
+  const particles = [];
+  if (w.rain > 0) {
+    const mat = new THREE.LineBasicMaterial({ color: '#b8dcff', transparent: true, opacity: 0.55 });
+    for (let i = 0; i < 140; i++) {
+      const geo = new THREE.BufferGeometry().setFromPoints([
+        new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.9, 0)
+      ]);
+      const line = new THREE.Line(geo, mat);
+      line.position.set((Math.random() - 0.5) * 26, Math.random() * 14, (Math.random() - 0.5) * 26);
+      g.add(line); particles.push({ obj: line, speed: 16 + Math.random() * 8, kind: 'rain' });
+    }
+  }
+  if (w.snow > 0) {
+    const mat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
+    const geo = new THREE.SphereGeometry(0.09, 5, 4);
+    for (let i = 0; i < 130; i++) {
+      const flake = new THREE.Mesh(geo, mat);
+      flake.position.set((Math.random() - 0.5) * 26, Math.random() * 14, (Math.random() - 0.5) * 26);
+      g.add(flake); particles.push({ obj: flake, speed: 2 + Math.random() * 1.6, kind: 'snow', phase: Math.random() * 6.28 });
+    }
+  }
+  return {
+    env: { sky: w.sky, fog: w.fog, key: w.key, hemi: w.hemi },
+    animate: (dt, t) => {
+      for (const pt of particles) {
+        const o = pt.obj;
+        o.position.y -= pt.speed * dt;
+        if (pt.kind === 'snow') o.position.x += Math.sin(t * 1.5 + pt.phase) * 0.6 * dt;
+        if (o.position.y < 0) o.position.y = 13 + Math.random() * 2;
+      }
+      if (w.lightning) {
+        const flash = Math.sin(t * 2.7) > 0.985 ? 4.5 : w.key;
+        return { key: flash };
+      }
+      return null;
+    }
+  };
+}
+
+/** 地图沙盘：按地图档案生成不同地貌（绿色群山 / 蓝海群岛），并实时响应天气与时刻 */
+function buildMapDiorama(map, weather = 'clear', hour = 10) {
   const g = new THREE.Group();
   const archipelago = map?.id === 'archipelago';
   const info = new THREE.Mesh(
@@ -197,7 +269,8 @@ function buildMapDiorama(map) {
   }
   const p = miniPlane('#f4f7fa', 0.75);
   p.position.set(-3, 5.5, -2); p.rotation.z = 0.12; g.add(p);
-  return { group: g, env: { sky: archipelago ? '#6ec6f5' : '#8ccaf0', fog: null, key: 2.8, hemi: 0.8 } };
+  const wx = weatherAtmosphere(g, weather, hour);
+  return { group: g, env: wx.env, animate: wx.animate };
 }
 
 /** 天气实时模拟：晴 / 多云 / 雨 / 雷暴 / 雪 / 雾 + 时刻光照 */
@@ -206,76 +279,37 @@ function buildWeatherDiorama(weather, hour) {
   g.add(miniAirport(false));
   const p = miniPlane('#f3f7fb', 0.9);
   p.position.set(-1.5, 5.2, -1); p.rotation.z = 0.18; g.add(p);
+  const wx = weatherAtmosphere(g, weather, hour);
+  return { group: g, env: wx.env, animate: wx.animate };
+}
 
-  const night = hour >= 19 || hour < 6;
-  const dusk = !night && (hour >= 16 && hour < 19 || hour >= 6 && hour < 8);
-  const presets = {
-    clear:   { sky: night ? '#0b1a32' : (dusk ? '#d98b62' : '#7fc8f5'), fog: 0.004, key: night ? 0.55 : (dusk ? 2.0 : 3.1), hemi: night ? 0.35 : 0.8, rain: 0, snow: 0, cloud: 0.25 },
-    partly:  { sky: night ? '#152337' : '#9bb2c4', fog: 0.008, key: night ? 0.45 : 1.9, hemi: 0.75, rain: 0, snow: 0, cloud: 0.65 },
-    overcast:{ sky: night ? '#111f30' : '#8595a4', fog: 0.012, key: night ? 0.4 : 1.5, hemi: 0.7, rain: 0, snow: 0, cloud: 0.9 },
-    cloudy:  { sky: night ? '#152337' : '#9bb2c4', fog: 0.008, key: night ? 0.45 : 1.9, hemi: 0.75, rain: 0, snow: 0, cloud: 0.85 },
-    rain:    { sky: night ? '#101d2d' : '#648096', fog: 0.014, key: night ? 0.4 : 1.35, hemi: 0.6, rain: 1, snow: 0, cloud: 0.95 },
-    storm:   { sky: '#2a3748', fog: 0.02, key: 0.85, hemi: 0.5, rain: 1.4, snow: 0, cloud: 1.0, lightning: true },
-    snow:    { sky: night ? '#1a2d44' : '#b7c9d8', fog: 0.016, key: night ? 0.5 : 1.8, hemi: 0.85, rain: 0, snow: 1, cloud: 0.8 },
-    fog:     { sky: '#b7c5c9', fog: 0.06, key: 1.2, hemi: 0.8, rain: 0, snow: 0, cloud: 0.5 }
+/** 弹药补给沙盘：演示简单无限 / 普通空中密集补给 / 困难仅机场补给 */
+function buildAmmoDiorama(data = {}) {
+  const mode = data.mode || 'easy';
+  const g = new THREE.Group();
+  g.add(miniAirport(false));
+  const p = miniPlane('#e8f4ff', 0.85);
+  p.position.set(-2.5, 5.6, -1.5); p.rotation.z = 0.14; g.add(p);
+  const gold = std('#ffd15a', { emissive: '#ff9f2e', emissiveIntensity: 0.8, roughness: 0.3 });
+  const rings = [];
+  const addRing = (x, y, z, scale = 1) => {
+    const r = new THREE.Mesh(new THREE.TorusGeometry(1.6 * scale, 0.14 * scale, 8, 28), gold);
+    r.rotation.x = Math.PI / 2;
+    r.position.set(x, y, z);
+    g.add(r); rings.push(r);
   };
-  const w = presets[weather] || presets.clear;
-  const cloudMat = std(w.cloud > 0.6 ? '#6d7f92' : '#f2f6fa', { transparent: true, opacity: 0.9, roughness: 1 });
-  const cloudN = Math.round(3 + w.cloud * 7);
-  for (let i = 0; i < cloudN; i++) {
-    const a = i * 2.4, r = 4 + (i % 4) * 2.5;
-    const c = new THREE.Mesh(new THREE.SphereGeometry(1.1 + (i % 3) * 0.4, 8, 6), cloudMat);
-    c.scale.set(1.6, 0.55, 1.1);
-    c.position.set(Math.cos(a) * r, 8.5 + (i % 3) * 0.9, Math.sin(a) * r);
-    g.add(c);
-  }
-  // 夜间跑道灯
-  if (night) {
-    const glow = new THREE.MeshBasicMaterial({ color: '#ffe9a8' });
-    for (let z = -8; z <= 8; z += 2) {
-      for (const x of [-1.45, 1.45]) {
-        const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.1, 6, 5), glow);
-        bulb.position.set(x, 0.15, z); g.add(bulb);
-      }
-    }
-  }
-  const particles = [];
-  if (w.rain > 0) {
-    const mat = new THREE.LineBasicMaterial({ color: '#b8dcff', transparent: true, opacity: 0.55 });
-    for (let i = 0; i < 140; i++) {
-      const geo = new THREE.BufferGeometry().setFromPoints([
-        new THREE.Vector3(0, 0, 0), new THREE.Vector3(0, -0.9, 0)
-      ]);
-      const line = new THREE.Line(geo, mat);
-      line.position.set((Math.random() - 0.5) * 26, Math.random() * 14, (Math.random() - 0.5) * 26);
-      g.add(line); particles.push({ obj: line, speed: 16 + Math.random() * 8, kind: 'rain' });
-    }
-  }
-  if (w.snow > 0) {
-    const mat = new THREE.MeshBasicMaterial({ color: '#ffffff' });
-    const geo = new THREE.SphereGeometry(0.09, 5, 4);
-    for (let i = 0; i < 130; i++) {
-      const flake = new THREE.Mesh(geo, mat);
-      flake.position.set((Math.random() - 0.5) * 26, Math.random() * 14, (Math.random() - 0.5) * 26);
-      g.add(flake); particles.push({ obj: flake, speed: 2 + Math.random() * 1.6, kind: 'snow', phase: Math.random() * 6.28 });
-    }
+  addRing(0.5, 0.3, 2.2, 1.1); // 机场地面补给点
+  if (mode === 'normal') {
+    addRing(2.5, 5.7, -2.5, 0.8);
+    addRing(-5.5, 6.6, 3.5, 0.8);
+    addRing(6.0, 7.2, 4.0, 0.8);
+  } else if (mode === 'easy') {
+    addRing(2.5, 6.2, -2.0, 1.3);
   }
   return {
     group: g,
-    env: { sky: w.sky, fog: w.fog, key: w.key, hemi: w.hemi },
-    animate: (dt, t) => {
-      for (const pt of particles) {
-        const o = pt.obj;
-        o.position.y -= pt.speed * dt;
-        if (pt.kind === 'snow') o.position.x += Math.sin(t * 1.5 + pt.phase) * 0.6 * dt;
-        if (o.position.y < 0) o.position.y = 13 + Math.random() * 2;
-      }
-      if (w.lightning) {
-        const flash = Math.sin(t * 2.7) > 0.985 ? 4.5 : w.key;
-        return { key: flash };
-      }
-      return null;
-    }
+    env: { sky: '#7fc8f5', fog: 0.004, key: 2.8, hemi: 0.85 },
+    animate: (dt) => { for (let i = 0; i < rings.length; i++) rings[i].rotation.z += dt * (0.8 + i * 0.2); return null; }
   };
 }
 
@@ -600,7 +634,8 @@ export async function buildPreview(kind, data = {}) {
   if (kind === 'multiplayer') return buildMultiplayerDiorama(data);
   if (kind === 'parent') return buildParentDiorama();
   if (kind === 'enemy') return buildEnemyDiorama(data);
-  if (kind === 'maps') return buildMapDiorama(data.map);
+  if (kind === 'ammo') return buildAmmoDiorama(data.mode);
+  if (kind === 'maps') return buildMapDiorama(data.map, data.weather, data.hour);
   if (kind === 'weather') return buildWeatherDiorama(data.weather, data.hour);
   if (kind === 'view') {
     const g = new THREE.Group();
