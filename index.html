@@ -256,47 +256,56 @@
 
       <div class="cockpit-center">
         <div class="panel-caption">飞行控制 · CONTROL<span id="target-count" class="target-count hidden">🎯 0 个可打击目标</span></div>
-        <div id="switches" class="switches">
-          <button id="btn-flaps" class="sw-btn" data-l1="1">
-            <span class="sw-led"></span>
-            <span class="sw-title">FLAPS 襟翼</span>
-            <span id="flaps-val" class="sw-val">UP</span>
-          </button>
-          <button id="btn-gear" class="sw-btn" data-l1="1">
-            <span class="sw-led"></span>
-            <span class="sw-title">GEAR 起落架</span>
-            <span id="gear-val" class="sw-val">DOWN</span>
-          </button>
-          <button id="btn-brake" class="sw-btn" data-l1="1">
-            <span class="sw-led"></span>
-            <span class="sw-title">BRAKE 刹车</span>
-            <span id="brake-val" class="sw-val">OFF</span>
-          </button>
-          <button id="btn-assist" class="sw-btn sw-assist" data-l1="1">
-            <span class="sw-led"></span>
-            <span class="sw-title">AUTO 辅助</span>
-            <span id="assist-val" class="sw-val">OFF</span>
-          </button>
-          <button id="btn-boost" class="sw-btn sw-boost" aria-label="超级加速">
-            <span class="sw-led"></span>
-            <span class="sw-title">⚡ 超级加速</span>
-            <span id="boost-val" class="sw-val">READY</span>
-          </button>
-          <button id="btn-missile" class="sw-btn sw-missile hidden" aria-label="发射导弹">
-            <span class="sw-led"></span>
-            <span class="sw-title">🚀 发射导弹</span>
-            <span id="missile-val" class="sw-val">8</span>
-          </button>
-          <button id="btn-gun" class="sw-btn sw-missile hidden" aria-label="机枪扫射">
-            <span class="sw-led"></span>
-            <span class="sw-title">🔫 机枪扫射</span>
-            <span class="sw-val">HOLD</span>
-          </button>
-          <button id="btn-flare" class="sw-btn sw-flare hidden" aria-label="发射干扰弹">
-            <span class="sw-led"></span>
-            <span class="sw-title">✨ 干扰弹</span>
-            <span id="flare-val" class="sw-val">∞</span>
-          </button>
+        <div class="center-row">
+          <div id="switches" class="switches">
+            <button id="btn-flaps" class="sw-btn" data-l1="1">
+              <span class="sw-led"></span>
+              <span class="sw-title">FLAPS 襟翼</span>
+              <span id="flaps-val" class="sw-val">UP</span>
+            </button>
+            <button id="btn-gear" class="sw-btn" data-l1="1">
+              <span class="sw-led"></span>
+              <span class="sw-title">GEAR 起落架</span>
+              <span id="gear-val" class="sw-val">DOWN</span>
+            </button>
+            <button id="btn-brake" class="sw-btn" data-l1="1">
+              <span class="sw-led"></span>
+              <span class="sw-title">BRAKE 刹车</span>
+              <span id="brake-val" class="sw-val">OFF</span>
+            </button>
+            <button id="btn-assist" class="sw-btn sw-assist" data-l1="1">
+              <span class="sw-led"></span>
+              <span class="sw-title">AUTO 辅助</span>
+              <span id="assist-val" class="sw-val">OFF</span>
+            </button>
+            <button id="btn-boost" class="sw-btn sw-boost" aria-label="超级加速">
+              <span class="sw-led"></span>
+              <span class="sw-title">⚡ 超级加速</span>
+              <span id="boost-val" class="sw-val">READY</span>
+            </button>
+          </div>
+          <div id="combat-dock" class="combat-dock" aria-label="机载攻击武器">
+            <button id="btn-missile" class="sw-btn sw-missile hidden" aria-label="发射导弹">
+              <span class="sw-led"></span>
+              <span class="sw-title">🚀 发射导弹</span>
+              <span id="missile-val" class="sw-val">8</span>
+            </button>
+            <button id="btn-gun" class="sw-btn sw-missile hidden" aria-label="机枪扫射">
+              <span class="sw-led"></span>
+              <span class="sw-title">🔫 机枪扫射</span>
+              <span class="sw-val">HOLD</span>
+            </button>
+            <button id="btn-bomb" class="sw-btn sw-bomb hidden" aria-label="投放反潜导弹">
+              <span class="sw-led"></span>
+              <span class="sw-title">🛢️ 反潜导弹</span>
+              <span id="bomb-val" class="sw-val">READY</span>
+            </button>
+            <button id="btn-flare" class="sw-btn sw-flare hidden" aria-label="发射干扰弹">
+              <span class="sw-led"></span>
+              <span class="sw-title">✨ 干扰弹</span>
+              <span id="flare-val" class="sw-val">∞</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -467,6 +476,14 @@
               </div>
               <p id="ctrl-gyro-status" class="env-hint">选择「手机陀螺仪」会请求动作与方向权限；手触摇杆或键盘输入时自动优先手动。联机时陀螺仪自动禁用并切回万向杆。</p>
             </div>
+            <div class="menu-section">
+              <h2>机载攻击装备 <span>WEAPON LOADOUT · 按机型配备</span></h2>
+              <div class="enemy-rules-grid">
+                <div><span>🚀 战斗机</span><b>发射导弹 + 机枪扫射 + 反潜导弹（自由落体投放，B 键）+ 干扰弹（F 键）</b></div>
+                <div><span>🛢 运输机</span><b>反潜导弹（自由落体投放，B 键）+ 干扰弹（F 键）</b></div>
+                <div><span>✨ 客机 / 公务机</span><b>仅配备干扰弹（F 键），可诱骗来袭导弹，数量无限</b></div>
+              </div>
+            </div>
           </div>
 
           <div class="menu-tab-pane" data-tab="missions">
@@ -484,7 +501,7 @@
                 <div><span>当前任务</span><b id="brief-mission">—</b></div>
                 <div><span>操纵档位</span><b id="brief-mode">—</b></div>
                 <div><span>基础操作</span><b>左摇杆转向 · 右油门 · 长按反推</b></div>
-                <div><span>进阶玩法</span><b>超级加速 · 导弹机枪 · 自动导航 · 地面探索</b></div>
+                <div><span>进阶玩法</span><b>超级加速 · 纵向武器栏 · 自动导航 · 地面探索</b></div>
               </div>
             </div>
           </div>

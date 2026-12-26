@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLANES, MODES, MISSIONS, ENEMY_LEVELS, canFlatLand } from './config.js';
+import { PLANES, MODES, MISSIONS, ENEMY_LEVELS, canFlatLand, aircraftLoadout } from './config.js';
 import { EnemySystem } from './enemy.js';
 import { MAPS, getMap } from './maps.js';
 import { World, worldTerrainHeight, worldReady, WEATHER_PRESETS } from './world.js';
@@ -365,7 +365,17 @@ function lockedAlert(kind, id) {
   sfx.cue('ui');
 }
 
+/** 首页开局模式始终跟随当前 Tab：在飞机页绝不残留「上车出发」 */
+function syncStartModeWithTab() {
+  if (activeMenuTab === 'planes' && store.startMode !== 'plane') {
+    store.startMode = 'plane'; save(store);
+  } else if (activeMenuTab === 'vehicles' && store.startMode !== 'vehicle') {
+    store.startMode = 'vehicle'; save(store);
+  }
+}
+
 function renderMenu() {
+  syncStartModeWithTab();
   const pl = el('plane-list');
   const keepScroll = pl.scrollTop;
   pl.innerHTML = '';
@@ -467,6 +477,7 @@ function renderMenu() {
 
 /** 未选中飞机/汽车 Tab 时隐藏右下角开始按钮，并提示先选开局类型 */
 function updateLaunchStart() {
+  syncStartModeWithTab();
   const canLaunch = activeMenuTab === 'planes' || activeMenuTab === 'vehicles';
   const btn = el('start-btn'), hint = el('launch-hint'), sum = el('launch-summary');
   if (btn) { btn.classList.toggle('hidden', !canLaunch); btn.disabled = !canLaunch; }
@@ -2179,7 +2190,21 @@ for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
 }
 window.addEventListener('blur', clearGunHold);
 
-// 干扰弹：诱骗来袭导弹（仅敌军演习开启时显示）
+// 反潜导弹：自由落体投放航弹（战斗机 / 运输机配备）
+el('btn-bomb')?.addEventListener('pointerdown', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  voice.unlock();
+  if (mp?.active && mp.role === 'guest') { mp.queueGuestAction('bomb'); return; }
+  if (phase !== 'flying' || !flight || !missiles || !aircraftLoadout(flight.config).bomb || crashed) return;
+  if (missiles.dropBomb(flight)) {
+    sfx.cue('throw');
+    voice.subtitle('反潜导弹已投放');
+    markEvent(flightLog, flightElapsed, '投放反潜导弹');
+    updateBoostMissileHUD();
+  }
+});
+
+// 干扰弹：全机型配备，敌军演习时还可诱骗来袭导弹
 el('btn-flare')?.addEventListener('pointerdown', (e) => {
   e.preventDefault(); e.stopPropagation();
   voice.unlock();
@@ -2201,24 +2226,47 @@ function updateBoostMissileHUD() {
       b.classList.remove('active', 'warn');
     }
   }
+  const flying = phase === 'flying' && !!flight && !crashed && !chute && !flight.ejected;
+  const loadout = aircraftLoadout(flight?.config || planeConfig);
   const m = el('btn-missile'), mv = el('missile-val'), gun = el('btn-gun');
-  if (missiles && m) {
-    const isFighter = flight?.config?.role === 'fighter' && phase === 'flying' && !flight?.ejected;
-    m.classList.toggle('hidden', !isFighter);
-    gun?.classList.toggle('hidden', !isFighter);
+  const bomb = el('btn-bomb'), bombVal = el('bomb-val'), fb = el('btn-flare'), fv = el('flare-val');
+  if (missiles) {
+    const showGuided = flying && loadout.missile;
+    m?.classList.toggle('hidden', !showGuided);
+    gun?.classList.toggle('hidden', !showGuided);
+    bomb?.classList.toggle('hidden', !(flying && loadout.bomb));
+    fb?.classList.toggle('hidden', !(flying && loadout.flare));
     const tc = el('target-count');
     if (tc) {
-      tc.classList.toggle('hidden', !isFighter);
-      if (isFighter) tc.textContent = `🎯 ${missiles.getTargets().length} 个可打击目标`;
+      tc.classList.toggle('hidden', !(flying && (loadout.missile || loadout.bomb)));
+      tc.textContent = loadout.missile
+        ? `🎯 ${missiles.getTargets().length} 个可打击目标`
+        : '🛢️ 自由落体投放';
     }
     const sw = el('switches');
     if (sw) {
-      sw.classList.toggle('fighter-mode', isFighter);
-      const visibleBtns = [...sw.querySelectorAll('.sw-btn')].filter(b => !b.classList.contains('hidden')).length;
+      const visibleBtns = [...sw.querySelectorAll('.sw-btn')].filter(btn => !btn.classList.contains('hidden')).length;
       // 全部可见按钮始终排成紧凑一排，靠缩小按键而非折行占满视野
       sw.style.setProperty('--sw-cols', String(visibleBtns || 5));
     }
-    if (isFighter) mv.textContent = missiles.unlimited ? '∞' : String(missiles.ammo);
+    const dock = el('combat-dock');
+    if (dock) {
+      const visibleCombat = [...dock.querySelectorAll('.sw-btn')].filter(btn => !btn.classList.contains('hidden')).length;
+      dock.classList.toggle('hidden', visibleCombat === 0);
+    }
+    if (showGuided && mv) mv.textContent = missiles.unlimited ? '∞' : String(missiles.ammo);
+    if (bomb && !bomb.classList.contains('hidden') && bombVal) {
+      const cd = missiles.bombCooldown || 0;
+      bombVal.textContent = cd > 0 ? `CD ${cd.toFixed(1)}` : 'READY';
+      bomb.classList.toggle('active', cd <= 0);
+      bomb.classList.toggle('warn', cd > 0);
+    }
+    if (fb && !fb.classList.contains('hidden') && fv) {
+      const cd = Math.max(enemy?.flareCooldown || 0, missiles.flareCooldown || 0);
+      fv.textContent = cd > 0 ? 'CD' : '∞';
+      fb.classList.toggle('active', cd <= 0);
+      fb.classList.toggle('warn', cd > 0);
+    }
   }
 }
 
@@ -2401,12 +2449,14 @@ function dirLabel(rel) {
 
 function fireFlares() {
   if (mp?.active && mp.role === 'guest') { mp.queueGuestAction('flare'); return { ok: true }; }
-  if (phase !== 'flying' || !flight || !enemy || crashed) return null;
-  const r = enemy.useFlares(flight);
+  if (phase !== 'flying' || !flight || crashed) return null;
+  const r = enemy ? enemy.useFlares(flight) : missiles?.fireFlares(flight);
+  if (!r) return null;
   if (!r.ok) {
     if (r.reason === 'cooldown') voice.subtitle('干扰弹冷却中，稍等一下');
     return r;
   }
+  if (!enemy) sfx.cue('flare');
   if (r.decoyed > 0) {
     sfx.cue('decoy');
     showAlert(`✨ 干扰弹诱骗了 ${r.decoyed} 枚导弹！`, 1500);
@@ -2420,7 +2470,8 @@ function fireFlares() {
     voice.subtitle('发射干扰弹');
   }
   markEvent(flightLog, flightElapsed, '发射干扰弹');
-  updateEnemyHUD();
+  if (mp?.active && mp.role === 'host') mp.events.push({ type: 'flare', who: 'host' });
+  updateBoostMissileHUD();
   return r;
 }
 
@@ -2535,7 +2586,6 @@ function updateEnemyHUD() {
   if (!active) {
     bar.classList.add('hidden');
     bar.classList.remove('danger', 'near');
-    el('btn-flare')?.classList.add('hidden');
     el('enemy-indicators')?.classList.add('hidden');
     enemyHudSig = '';
     enemyArrowSig = '';
@@ -2590,17 +2640,6 @@ function updateEnemyHUD() {
     el('ep-vehicles').textContent = `${st.vehiclesAlive}/${st.vehiclesTotal}`;
     el('ep-flares').textContent = st.flareUnlimited ? '∞ 无限' : `${st.flareCharges}/${st.flareMax}`;
     el('ep-flares').title = '干扰弹无限，仅 1 秒发射冷却';
-  }
-  // 干扰弹按钮状态（随冷却实时刷新）
-  const fb = el('btn-flare');
-  if (fb) {
-    const show = phase === 'flying' && !!flight && !ground?.active && !crashed && !chute && !flight.ejected;
-    fb.classList.toggle('hidden', !show);
-    if (show) {
-      el('flare-val').textContent = st.flareCooldown > 0 ? 'CD' : '∞';
-      fb.classList.toggle('warn', st.playerHp <= 1);
-      fb.classList.toggle('active', st.flareCooldown <= 0);
-    }
   }
   updateEnemyArrows();
 }
@@ -3219,6 +3258,16 @@ window.addEventListener('keydown', (e) => {
   if (e.repeat) return;
   const k = e.key.toLowerCase();
   if (phase === 'flying' && k === 'f') { fireFlares(); return; }
+  if (phase === 'flying' && k === 'b') {
+    if (mp?.active && mp.role === 'guest') mp.queueGuestAction('bomb');
+    else if (flight && missiles && aircraftLoadout(flight.config).bomb && missiles.dropBomb(flight)) {
+      sfx.cue('throw');
+      voice.subtitle('反潜导弹已投放');
+      markEvent(flightLog, flightElapsed, '投放反潜导弹');
+      updateBoostMissileHUD();
+    }
+    return;
+  }
   if (phase === 'ground' && ground?.active && ground.mode === 'vehicle') {
     if (k === 'r') { ground.activateBoost(); return; }
     if (ground.vehicleCfg?.weapon && (k === 'e' || k === 'f' || k === ' ')) {
@@ -3451,6 +3500,11 @@ function mpEnsureSession() {
           sfx.cue('boost');
         } else if (ev.type === 'flare') {
           sfx.cue('flare');
+          // 房主投放干扰弹时，客机端按权威快照位置补一份视觉
+          const hp = mp?.role === 'guest' && ev.who === 'host' ? mp.latest?.p?.[0] : null;
+          if (hp) missiles?.spawnFlareVisual({
+            pos: new THREE.Vector3(hp[2], hp[3], hp[4]), yaw: hp[6], pitch: hp[5], speed: hp[8]
+          });
         } else if (ev.type === 'burst' && Array.isArray(ev.pos)) {
           missiles?.spawnBurst(new THREE.Vector3(ev.pos[0], ev.pos[1], ev.pos[2]), ev.scale || 2.2, ev.long ? 3.2 : 1);
           sfx.explode(0.85);
@@ -4912,6 +4966,9 @@ window.__mpDebug = () => ({
   flightPos: flight ? flight.pos.toArray().map(v => +v.toFixed(1)) : null,
   instSpeed: el('inst-speed')?.textContent,
   missileBtnHidden: el('btn-missile')?.classList.contains('hidden'),
+  weaponButtons: ['btn-missile', 'btn-gun', 'btn-bomb', 'btn-flare']
+    .reduce((o, id) => { o[id] = !el(id)?.classList.contains('hidden'); return o; }, {}),
+  bombCount: missiles?.bombs?.length || 0,
   topButtons: ['pause-btn', 'view-cycle', 'env-more', 'minimap-toggle', 'weather-cycle',
     'hour-cycle', 'adv-toggle', 'nav-toggle', 'ground-toggle', 'btn-parachute', 'quick-land']
     .reduce((o, id) => { o[id] = !el(id)?.classList.contains('hidden'); return o; }, {}),

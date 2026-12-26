@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { createFlightState, stepFlight } from './physics.js';
 import { createAircraft, updateAircraftVisuals } from './aircraft.js';
-import { PLANES } from './config.js';
+import { PLANES, aircraftLoadout } from './config.js';
 import { MpTagLayer } from './mp-tags.js';
 
 const Q = (n, s = 10) => Math.round((Number(n) || 0) * s);
@@ -61,6 +61,7 @@ export class MultiplayerSession {
     this.fxRoot.name = 'mp-guest-fx';
     this.scene.add(this.fxRoot);
     this.fxMissiles = [];
+    this.fxBombs = [];
     this.fxBursts = [];
     this.fxTracers = [];
     this.fxGeo = new THREE.CylinderGeometry(0.18, 0.22, 3.6, 6);
@@ -75,7 +76,7 @@ export class MultiplayerSession {
   _emptyInput() {
     return {
       pitch: 0, roll: 0, yaw: 0, throttle: 0, brakes: false,
-      gear: false, flaps: false, boost: false, missile: false, gun: false, flare: false,
+      gear: false, flaps: false, boost: false, missile: false, gun: false, bomb: false, flare: false,
       seq: 0
     };
   }
@@ -206,7 +207,7 @@ export class MultiplayerSession {
       this.guestMissiles = new missiles.constructor(this.scene, this.world.traffic, this.world.life);
       this.guestMissiles.traffic = this.world.traffic;
       this.guestMissiles.life = this.world.life;
-      this.guestMissiles.reset(cfg.role === 'fighter' ? (cfg.missiles || 8) : 8);
+      this.guestMissiles.reset(aircraftLoadout(cfg).missile ? (cfg.missiles || 8) : 0);
       this.guestMissiles.onHit = missiles.onHit;
       this.guestMissiles.onExpire = missiles.onExpire;
       this.guestMissiles.providers = [...(missiles.providers || [])];
@@ -329,9 +330,14 @@ export class MultiplayerSession {
             g.boostCooldown = 22;
             this.events.push({ type: 'boost', who: 'guest' });
           }
-          if (inp.missile) wm.fire(g);
-          if (inp.gun) wm.gun(g);
-          if (inp.flare) this.events.push({ type: 'flare', who: 'guest' });
+          const loadout = aircraftLoadout(this.guestCfg || {});
+          if (loadout.missile && inp.missile) wm.fire(g);
+          if (loadout.missile && inp.gun) wm.gun(g);
+          if (loadout.bomb && inp.bomb) wm.dropBomb(g);
+          if (loadout.flare && inp.flare) {
+            wm.fireFlares(g);
+            this.events.push({ type: 'flare', who: 'guest' });
+          }
         }
       }
     }
@@ -365,10 +371,10 @@ export class MultiplayerSession {
       gear: Q(get('gear', f.gear), 100) / 100,
       flaps: Q(get('flaps', f.flaps), 100) / 100,
       boost: !!this._pendingBoost, missile: !!this._pendingMissile,
-      gun: !!this._pendingGun, flare: !!this._pendingFlare,
+      gun: !!this._pendingGun, bomb: !!this._pendingBomb, flare: !!this._pendingFlare,
       seq: (this.guestInput.seq || 0) + 1
     };
-    this._pendingBoost = this._pendingMissile = this._pendingGun = this._pendingFlare = false;
+    this._pendingBoost = this._pendingMissile = this._pendingGun = this._pendingBomb = this._pendingFlare = false;
     this.guestInput = inp;
     this.net.sendInput(inp);
   }
@@ -378,6 +384,7 @@ export class MultiplayerSession {
     if (kind === 'boost') this._pendingBoost = true;
     else if (kind === 'missile') this._pendingMissile = true;
     else if (kind === 'gun') this._pendingGun = true;
+    else if (kind === 'bomb') this._pendingBomb = true;
     else if (kind === 'flare') this._pendingFlare = true;
     else return false;
     return true;
@@ -427,8 +434,10 @@ export class MultiplayerSession {
       ew: pack(enemy?.wingmen, w => posRot(w.holder, [w.stage || 0])),
       em: pack(enemy?.enemyMissiles, m => posRot(m.group || m.mesh)),
       mm: pack(missiles?.missiles, m => posRot(m.group || m.mesh)),
+      bd: pack(missiles?.bombs, b => posRot(b.group)),
       mb: pack(missiles?.bursts, b => posRot(b.group, [Q(b.age, 100)])),
       gm: pack(this.guestMissiles?.missiles, m => posRot(m.group || m.mesh)),
+      gd: pack(this.guestMissiles?.bombs, b => posRot(b.group)),
       gb: pack(this.guestMissiles?.bursts, b => posRot(b.group, [Q(b.age, 100)])),
       gt: pack(this.guestMissiles?.tracers, t => posRot(t.mesh)),
       wl: this.tick % 5 === 0 ? pack(this.world.life?.entities, e => posRot(e.holder, [e.stage || 0])) : null,
@@ -538,6 +547,7 @@ export class MultiplayerSession {
     apply(curr.ew, prev.ew, () => enemy?.wingmen || [], e => e.holder);
     apply(curr.em, prev.em, () => enemy?.enemyMissiles || [], e => e.group || e.mesh);
     apply(curr.mm, prev.mm, () => missiles?.missiles || [], e => e.group || e.mesh);
+    apply(curr.bd, prev.bd, () => missiles?.bombs || [], e => e.group);
     apply(curr.mb, prev.mb, () => missiles?.bursts || [], e => e.group);
     if (curr.wl) apply(curr.wl, prev.wl, () => this.world.life?.entities || [], e => e.holder);
 
@@ -545,6 +555,10 @@ export class MultiplayerSession {
     this._syncFx(curr.gm, this.fxMissiles, () => new THREE.Mesh(
       this.fxGeo,
       new THREE.MeshBasicMaterial({ color: '#ffd05a', transparent: true, opacity: 0.95 })
+    ));
+    this._syncFx(curr.gd, this.fxBombs, () => new THREE.Mesh(
+      this.fxGeo,
+      new THREE.MeshBasicMaterial({ color: '#ffb45c', transparent: true, opacity: 0.95 })
     ));
     this._syncFx(curr.gb, this.fxBursts, () => new THREE.Mesh(
       this.fxBurstGeo,
@@ -605,6 +619,7 @@ export class MultiplayerSession {
       arr.length = 0;
     };
     drop(this.fxMissiles);
+    drop(this.fxBombs);
     drop(this.fxBursts);
     drop(this.fxTracers);
   }

@@ -53,7 +53,8 @@ export const PLANES = [
     maxThrust: 1377000,
     noseYaw: 0,
     detail: 'high',
-    hasWheels: true
+    hasWheels: true,
+    role: 'transport'
   },
   {
     id: 'mint-superjumbo',
@@ -251,7 +252,8 @@ export const PLANES = [
     maxThrust: 233000,
     noseYaw: Math.PI,
     detail: 'mid',
-    hasWheels: false
+    hasWheels: false,
+    role: 'transport'
   },
   {
     id: 'mint-bomber',
@@ -273,7 +275,8 @@ export const PLANES = [
     maxThrust: 267000,
     noseYaw: Math.PI,
     detail: 'mid',
-    hasWheels: false
+    hasWheels: false,
+    role: 'transport'
   },
   {
     id: 'mint-lowpoly-jet',
@@ -773,4 +776,20 @@ export const ENEMY_LEVELS = {
 export function canFlatLand(plane) {
   if (!plane) return false;
   return (plane.wingspan || 40) <= 46 && (plane.vStall || 70) <= 58;
+}
+
+/**
+ * 机载攻击装备配置（按机型用途区分）：
+ *  - 战斗机：制导导弹 + 机枪 + 自由落体反潜导弹 + 干扰弹
+ *  - 运输机（含 An-225 / C-130 / 灭火专机）：自由落体反潜导弹 + 干扰弹
+ *  - 客机 / 公务机 / 其他：仅干扰弹
+ */
+export function aircraftLoadout(plane) {
+  const role = plane?.role;
+  return {
+    missile: role === 'fighter',
+    gun: role === 'fighter',
+    bomb: role === 'fighter' || role === 'transport',
+    flare: true
+  };
 }

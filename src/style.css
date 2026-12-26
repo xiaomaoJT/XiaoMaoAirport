@@ -420,12 +420,21 @@ a, [role="button"] { touch-action: manipulation; }
   font-family: var(--mono); font-size: 9px; letter-spacing: 0.8px; color: var(--muted);
 }
 
-/* 飞行控制：单行紧凑质感按键，按可见键数动态铺满中间通道 */
+/* 飞行控制：单行紧凑质感按键，按可见键数动态铺满中间通道；攻击武器单独纵向排布 */
+.center-row { display: flex; align-items: flex-end; gap: 6px; width: 100%; min-width: 0; }
 .switches {
   --sw-cols: 5;
   display: grid; grid-template-columns: repeat(var(--sw-cols), minmax(0, 1fr));
-  gap: 6px; width: 100%;
+  gap: 6px; flex: 1 1 auto; min-width: 0;
 }
+.combat-dock {
+  display: flex; flex-direction: column; align-items: stretch; gap: 10px;
+  flex: 0 0 auto; width: 112px;
+}
+.combat-dock .sw-btn { min-height: 58px; padding: 6px 6px 5px; gap: 5px; }
+.combat-dock .sw-title { font-size: 9.5px; }
+.combat-dock .sw-val { font-size: 16px; }
+.combat-dock .sw-led { width: 6px; height: 6px; top: 7px; right: 7px; }
 .sw-btn {
   min-width: 0; min-height: 54px; padding: 6px 5px 5px; border-radius: 9px;
   background: linear-gradient(165deg, rgba(22, 46, 70, 0.88), rgba(8, 20, 34, 0.92));
@@ -448,6 +457,11 @@ a, [role="button"] { touch-action: manipulation; }
 .sw-val { font-family: var(--mono); font-size: 13.5px; font-weight: 700; color: var(--cyan); letter-spacing: 0.5px; line-height: 1.1; text-shadow: 0 0 8px rgba(56, 214, 255, 0.28); }
 .sw-btn.active .sw-val { color: var(--green); }
 .sw-btn.warn .sw-val { color: var(--amber); }
+/* 常用飞行控制按键更紧凑，把视觉重心留给右侧独立纵向攻击栏 */
+.switches .sw-btn { min-height: 42px; padding: 4px 4px 3px; gap: 2px; }
+.switches .sw-title { font-size: 7.5px; }
+.switches .sw-val { font-size: 12px; }
+.switches .sw-boost .sw-val { font-size: 12.5px; }
 /* 超级加速与导弹发射 */
 .sw-boost .sw-val { color: var(--amber); font-size: 14px; }
 .sw-boost.active { border-color: var(--amber); background: rgba(255, 181, 77, 0.18); box-shadow: 0 0 18px rgba(255, 181, 77, 0.32); }
@@ -457,6 +471,11 @@ a, [role="button"] { touch-action: manipulation; }
 .sw-missile .sw-title { color: #ffb3a7; }
 .sw-missile .sw-val { color: var(--red); }
 .sw-missile.hidden { display: none; }
+.sw-bomb { border-color: rgba(255, 181, 77, 0.5); }
+.sw-bomb .sw-title { color: #ffd79a; }
+.sw-bomb .sw-val { color: var(--amber); }
+.sw-bomb.active { border-color: var(--amber); background: rgba(255, 181, 77, 0.16); }
+.sw-bomb.warn { border-color: rgba(142, 168, 194, 0.4); }
 
 .throttle {
   display: flex; flex-direction: column; align-items: stretch;
@@ -509,6 +528,11 @@ a, [role="button"] { touch-action: manipulation; }
   .yoke { width: 120px; height: 120px; }
   .sw-btn { min-height: 46px; padding: 4px 3px; }
   .switches { gap: 4px; }
+  .switches .sw-btn { min-height: 36px; padding: 3px 3px 2px; }
+  .combat-dock { width: 98px; gap: 7px; }
+  .combat-dock .sw-btn { min-height: 48px; padding: 5px 4px 4px; }
+  .combat-dock .sw-title { font-size: 8.5px; }
+  .combat-dock .sw-val { font-size: 14px; }
   .aux-btn { min-width: 52px; min-height: 32px; font-size: 9px; }
   .throttle-track, .throttle-scale { height: 140px; }
   .throttle-track { width: 48px; }
@@ -963,6 +987,13 @@ body.in-ground #ground-toggle { display: none; }
   .sw-val { font-size: 11px; }
   .sw-boost .sw-val { font-size: 10px; }
   .switches { gap: 3px; }
+  .switches .sw-btn { min-height: 32px; padding: 2px 2px 1px; }
+  .switches .sw-title { font-size: 7px; }
+  .switches .sw-val { font-size: 10.5px; }
+  .combat-dock { width: 88px; gap: 5px; }
+  .combat-dock .sw-btn { min-height: 38px; padding: 4px 3px 3px; }
+  .combat-dock .sw-title { font-size: 7.5px; }
+  .combat-dock .sw-val { font-size: 12.5px; }
   .throttle-track, .throttle-scale { height: 118px; }
   .throttle-track { width: 46px; }
   .throttle-handle { width: 60px; height: 24px; left: -8px; margin-bottom: -12px; }
@@ -997,6 +1028,8 @@ body.in-ground #ground-toggle { display: none; }
   .throttle-track, .throttle-scale { height: 100px; }
   .rev-btn { padding: 6px 8px; }
   .sw-btn { min-height: 36px; }
+  .switches .sw-btn { min-height: 28px; }
+  .combat-dock .sw-btn { min-height: 32px; }
   .sw-title { font-size: 7.5px; }
   .sw-val { font-size: 10px; }
   .aux-btn { min-width: 44px; }
@@ -1009,6 +1042,8 @@ body.in-ground #ground-toggle { display: none; }
   .hud-env { gap: 3px; }
   .sw-btn { padding: 2px 1px; }
   .switches { gap: 2px; }
+  .switches .sw-btn { min-height: 26px; }
+  .combat-dock .sw-btn { min-height: 30px; }
   .sw-title { font-size: 6.5px; }
   .sw-val { font-size: 9px; }
   .sw-boost .sw-val { font-size: 8.5px; }
