@@ -1910,10 +1910,292 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 }
 .enemy-count-chip {
   position: absolute; left: 50%; transform: translateX(-50%);
+  top: calc(50% + min(30vw, 26vh, 220px) + 4px);
   padding: 2px 10px; border-radius: 999px;
   font-family: var(--mono); font-size: 10px; letter-spacing: 0.4px;
   color: #ffb0b8; background: rgba(24, 10, 16, 0.42);
   border: 1px solid rgba(255, 97, 115, 0.34);
   backdrop-filter: blur(3px); -webkit-backdrop-filter: blur(3px);
   opacity: 0.7; white-space: nowrap;
+}
+
+/* ============================================================
+   HUD 视野优化：让出中间主视野，兼容手机 / 平板 / 桌面各尺寸
+   ============================================================ */
+.hud {
+  --hud-glass: rgba(7, 20, 34, 0.64);
+  --hud-glass-strong: rgba(7, 19, 33, 0.74);
+  --hud-blur: blur(8px);
+}
+.hud .chip,
+.hud .instruments,
+.hud .throttle,
+.hud .yoke,
+.hud .aux-panel,
+.hud .minimap-panel,
+.hud .quick-land-btn,
+.hud .env-chip,
+.hud .env-extra,
+.hud .enemy-panel {
+  background: var(--hud-glass);
+  backdrop-filter: var(--hud-blur);
+  -webkit-backdrop-filter: var(--hud-blur);
+}
+.hud .sw-btn {
+  background: linear-gradient(165deg, rgba(22, 46, 70, 0.66), rgba(8, 20, 34, 0.74));
+}
+.hud .xm-chip { background: linear-gradient(155deg, rgba(22, 52, 78, 0.72), rgba(7, 20, 34, 0.76)); }
+.hud .enemy-panel {
+  background: linear-gradient(160deg, rgba(42, 14, 22, 0.68), rgba(7, 16, 28, 0.76));
+}
+.hud .env-chip, .hud .chip, .hud .instruments, .hud .throttle, .hud .yoke, .hud .aux-panel { box-shadow: 0 8px 24px rgba(0, 8, 20, 0.34); }
+
+/* 1. ATC 字幕：极轻提示，不再占据中间通道 */
+.hud-top-center {
+  top: var(--hud-row2);
+  width: min(300px, 28vw);
+}
+.hud-top-center.live .guide-bubble { opacity: 0.42; }
+.guide-bubble { font-size: 11px; padding: 4px 9px; min-height: 26px; }
+.guide-bubble > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* 2. 统一通知栈：右对齐落在油门上方的侧边空档，彻底让出中间视野 */
+.hud-notices {
+  top: calc(var(--hud-row2) + 38px);
+  left: auto; right: calc(14px + var(--safe-r));
+  transform: none;
+  align-items: flex-end;
+  width: min(250px, 22vw);
+  gap: 5px;
+}
+.hud-notices > * { max-width: 100%; }
+.range-hint {
+  font-size: 11px; font-weight: 700; padding: 5px 11px; border-radius: 7px;
+  background: rgba(8, 126, 132, 0.72); border: 1px solid rgba(175, 255, 232, 0.72);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+  animation: none;
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+.range-hint.gun {
+  background: rgba(178, 118, 18, 0.72); border-color: rgba(255, 232, 152, 0.72);
+}
+.alert-banner, .threat-bar, .stall-warn, .nav-status, .badge-toast.in-stack {
+  font-size: 11px; padding: 4px 10px; opacity: 0.82;
+}
+.threat-bar { border-radius: 7px; }
+.stall-warn { font-size: 11px; letter-spacing: 1px; padding: 4px 9px; }
+.badge-toast.in-stack { padding: 6px 10px; font-size: 10.5px; }
+
+/* 3. 战况面板：固定在左上相位条下方，不再压住左下操纵盘 */
+.enemy-panel {
+  top: calc(var(--hud-row2) + 28px);
+  left: calc(14px + var(--safe-l));
+  width: 174px;
+  background: linear-gradient(160deg, rgba(42, 14, 22, 0.7), rgba(7, 16, 28, 0.78));
+  opacity: 0.9;
+}
+
+/* 4. 底部攻击栏：由 1×N 高竖列改为 2×N 紧凑网格，仅占底部一条 */
+.combat-dock {
+  display: flex; flex-direction: row; flex-wrap: wrap;
+  align-self: flex-end;
+  width: 150px; gap: 4px;
+}
+.combat-dock .sw-btn {
+  flex: 1 1 calc(50% - 2px);
+  min-width: 0; min-height: 38px; padding: 3px 4px; gap: 1px;
+}
+.combat-dock .sw-title { font-size: 8px; }
+.combat-dock .sw-val { font-size: 12.5px; }
+.combat-dock .sw-led { width: 4px; height: 4px; top: 4px; right: 4px; }
+
+/* 5. 飞行控制标题与开关条：降低不透明度，弱化存在感 */
+.cockpit-center .panel-caption {
+  background: rgba(6, 20, 36, 0.42); border-color: rgba(56, 214, 255, 0.14);
+  color: rgba(56, 214, 255, 0.78); font-size: 8px; padding: 1px 7px; margin-bottom: 4px;
+}
+.target-count { opacity: 0.78; }
+.switches .sw-btn { min-height: 38px; }
+.switches .sw-title { font-size: 7.5px; }
+.switches .sw-val { font-size: 11.5px; }
+
+/* 6. 油门与操纵盘：压缩纵向高度，留出右侧与左下中部视野 */
+.yoke { width: 118px; height: 118px; background: rgba(7, 20, 34, 0.58); }
+.yoke-label { font-size: 8px; bottom: 6px; }
+.throttle { padding: 8px 10px; }
+.throttle .panel-caption { margin-bottom: 5px; font-size: 9px; }
+.throttle-track, .throttle-scale { height: 128px; }
+.throttle-scale { font-size: 9px; }
+.throttle-track { width: 44px; }
+.throttle-handle { width: 58px; height: 22px; left: -7px; margin-bottom: -11px; }
+.rev-btn { margin-top: 8px; padding: 6px 8px; font-size: 10px; }
+.quick-land-btn { padding: 5px 9px; font-size: 11px; background: rgba(8, 44, 36, 0.62); }
+
+/* 7. 环境快捷条：窄屏收纳文字标签，仅留图标 */
+.hud-env .env-extra .env-chip { padding: 5px 8px; min-height: 30px; }
+
+/* 8. 中等宽度 / 平板：隐藏次要仪表，收紧侧栏 */
+@media (max-width: 1180px) {
+  .hud-top-center { width: min(240px, 22vw); }
+  .hud-notices { width: min(220px, 22vw); }
+  .inst { min-width: 50px; padding: 4px 7px; }
+  .inst-val { font-size: 16px; }
+  .enemy-panel { width: 158px; }
+}
+@media (max-width: 1040px) {
+  .hud-top-right .inst:nth-child(3) { display: none; }
+  .hud-top-center { width: min(210px, 20vw); }
+  .hud-notices { width: min(200px, 21vw); }
+  .combat-dock { width: 126px; }
+  .yoke { width: 104px; height: 104px; }
+}
+@media (max-width: 900px), (orientation: portrait) {
+  .hud-top-right .inst-n1 { display: none; }
+  .hud-top-center { display: none; }
+  .hud-notices {
+    width: min(190px, 22vw);
+    top: calc(var(--hud-row2) + 34px);
+  }
+  .hud-env .env-chip > span:last-child { display: none; }
+  .hud-env .env-chip { padding: 4px 7px; min-width: 28px; min-height: 28px; justify-content: center; }
+  .enemy-panel { width: 148px; padding: 6px 8px 7px; }
+  .ep-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ep-grid span { font-size: 9px; }
+  .ep-flare-row { display: none; }
+  .minimap-panel canvas { width: 96px; height: 96px; }
+  .throttle-track, .throttle-scale { height: 104px; }
+  .throttle-track { width: 38px; }
+  .throttle-handle { width: 52px; height: 20px; left: -7px; margin-bottom: -10px; }
+  .yoke { width: 96px; height: 96px; }
+  .combat-dock { width: 112px; }
+  .combat-dock .sw-btn { min-height: 32px; }
+  .combat-dock .sw-title { font-size: 7px; }
+  .combat-dock .sw-val { font-size: 11px; }
+  .switches .sw-btn { min-height: 32px; }
+  .switches .sw-title { font-size: 7px; }
+  .switches .sw-val { font-size: 10.5px; }
+}
+@media (max-width: 780px) {
+  .hud-top-right .inst-vsi { display: none; }
+  .hud-notices { width: min(170px, 22vw); }
+  .enemy-panel { width: 136px; }
+  .ep-grid { display: none; }
+  .cockpit { gap: 6px; left: calc(10px + var(--safe-l)); right: calc(10px + var(--safe-r)); }
+  .combat-dock { width: 96px; }
+  .combat-dock .sw-btn { min-height: 28px; }
+  .combat-dock .sw-title { font-size: 6.5px; }
+  .combat-dock .sw-val { font-size: 10px; }
+  .switches .sw-btn { min-height: 28px; }
+  .switches .sw-title { font-size: 6.5px; }
+  .switches .sw-val { font-size: 10px; }
+  .throttle { padding: 6px 8px; }
+  .throttle-track, .throttle-scale { height: 88px; }
+  .throttle-track { width: 34px; }
+  .throttle-handle { width: 46px; height: 18px; left: -6px; margin-bottom: -9px; }
+  .throttle-scale { font-size: 8px; }
+  .rev-btn { margin-top: 6px; padding: 4px 6px; font-size: 9px; }
+  .yoke { width: 84px; height: 84px; }
+  .yoke-knob { width: 18px; height: 18px; margin: -9px 0 0 -9px; }
+  .yoke-label { font-size: 7px; bottom: 4px; }
+  .aux-toggle { font-size: 9.5px; }
+}
+
+/* 9. 矮屏横屏（主流手机横屏）：进一步收纳战况明细与标题 */
+@media (max-height: 500px) and (orientation: landscape) {
+  .hud { --hud-row2: calc(72px + var(--safe-t)); --hud-notice-top: calc(108px + var(--safe-t)); }
+  .hud-top-center { display: none; }
+  .hud-notices {
+    width: min(180px, 22vw);
+    top: calc(var(--hud-row2) + 34px);
+    gap: 4px;
+  }
+  .hud-env .env-chip > span:last-child { display: none; }
+  .hud-env .env-chip { padding: 3px 6px; min-width: 26px; min-height: 26px; justify-content: center; }
+  .enemy-panel {
+    top: calc(var(--hud-row2) + 26px);
+    width: 140px; padding: 5px 7px 6px;
+    opacity: 0.84;
+  }
+  .ep-grid, .ep-flare-row, .ep-ratio-wrap i { display: none; }
+  .ep-level { font-size: 9.5px; }
+  .ep-ratio-wrap b { font-size: 11px; }
+  .ep-hp { margin-top: 4px; }
+  /* 打开小地图时让出左上位置给小地图，避免与战况面板重叠 */
+  #hud:has(.minimap-panel:not(.hidden)) .enemy-panel { display: none !important; }
+  .minimap-panel {
+    left: calc(10px + var(--safe-l)); transform: none;
+    top: calc(var(--hud-row2) + 26px); padding: 4px;
+  }
+  .minimap-panel canvas { width: 56px; height: 56px; }
+  .minimap-caption { display: none; }
+  .range-hint, .threat-bar, .alert-banner, .stall-warn { font-size: 10px; padding: 3px 8px; }
+  .cockpit-center .panel-caption { font-size: 7.5px; padding: 1px 6px; }
+  .throttle-track, .throttle-scale { height: 84px; }
+  .throttle-track { width: 34px; }
+  .throttle-handle { width: 46px; height: 18px; left: -6px; margin-bottom: -9px; }
+  .throttle-scale { font-size: 8px; }
+  .rev-btn { margin-top: 6px; padding: 4px 6px; font-size: 9px; }
+  .combat-dock { width: 96px; }
+  .combat-dock .sw-btn { min-height: 28px; padding: 2px 3px; }
+  .combat-dock .sw-title { font-size: 6.5px; }
+  .combat-dock .sw-val { font-size: 10px; }
+  .switches .sw-btn { min-height: 28px; }
+  .switches .sw-title { font-size: 6.5px; }
+  .switches .sw-val { font-size: 10px; }
+  .yoke { width: 84px; height: 84px; }
+  .yoke-knob { width: 18px; height: 18px; margin: -9px 0 0 -9px; }
+  .yoke-label { font-size: 7px; bottom: 4px; }
+  .aux-panel { padding: 3px 5px; }
+  .aux-toggle { font-size: 9.5px; }
+  #enemy-count-chip { font-size: 9px; padding: 1px 7px; opacity: 0.55; }
+}
+@media (max-height: 400px) and (orientation: landscape) {
+  .cockpit-center .panel-caption { display: none; }
+  .hud-notices { width: min(160px, 21vw); top: calc(var(--hud-row2) + 28px); }
+  .enemy-panel { top: calc(var(--hud-row2) + 22px); width: 124px; }
+  .throttle-track, .throttle-scale { height: 66px; }
+  .throttle-scale { display: none; }
+  .throttle-body { justify-content: center; }
+  .throttle .panel-caption { display: none; }
+  .combat-dock, .switches .sw-btn { min-height: 24px; }
+  .yoke { width: 72px; height: 72px; }
+  .aux-panel .aux-toggle { font-size: 8.5px; }
+}
+@media (max-width: 780px) and (max-height: 500px) and (orientation: landscape) {
+  .hud-top-right .attitude { width: 48px; height: 48px; }
+  .hud-top-right .inst { min-width: 44px; padding: 3px 5px; }
+  .hud-top-right .inst-val { font-size: 14px; }
+  .hud-top-right .chip-icon { width: 32px; min-height: 32px; }
+  .hud-top-right .chip-icon svg { width: 15px; height: 15px; }
+  .hud-top-left .chip, .hud-top-left .brand-chip { min-height: 34px; height: 34px; }
+  .hud-top-left .xm-chip { width: 34px; }
+  .hud-top-left .mode-badge { font-size: 10px; padding: 2px 5px; }
+  .phase-banner { font-size: 8.5px; padding: 2px 6px; }
+  .hud-notices { width: min(150px, 21vw); }
+  .enemy-panel { width: 122px; }
+  .combat-dock { width: 86px; }
+  .cockpit { gap: 5px; }
+}
+
+/* 10. 手机竖屏：旋转提示为唯一可见层 */
+@media (orientation: portrait) and (max-width: 600px) {
+  #hud, #ground-hud, #chute-hud { visibility: hidden !important; }
+}
+
+/* 11. 收尾：矮屏进一步精简顶栏与快捷条，彻底清空中央通道 */
+@media (max-height: 560px) {
+  .hud-top-center { display: none; }
+  .hud-env .env-chip > span:last-child { display: none; }
+  .hud-env .env-chip { padding: 4px 7px; min-width: 28px; min-height: 28px; justify-content: center; }
+}
+@media (max-width: 900px) and (max-height: 420px) and (orientation: landscape) {
+  .hud-top-right .attitude { width: 48px; height: 48px; }
+  .hud-top-right .inst-val { font-size: 14px; }
+  .hud-top-right .chip-icon { width: 32px; min-height: 32px; }
+}
+@media (orientation: portrait) and (max-width: 600px) {
+  #hud, #ground-hud, #chute-hud { display: none !important; }
+}
+@media (max-height: 560px) {
+  .cockpit-center .panel-caption { display: none; }
 }

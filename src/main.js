@@ -2353,7 +2353,7 @@ function updateBoostMissileHUD() {
     }
   }
   const flying = phase === 'flying' && !!flight && !crashed && !chute && !flight.ejected;
-  const loadout = aircraftLoadout(flight?.config || planeConfig);
+  const loadout = aircraftLoadout(flight?.config || PLANES.find(p => p.id === store.plane) || PLANES[0]);
   const m = el('btn-missile'), mv = el('missile-val'), gun = el('btn-gun');
   const bomb = el('btn-bomb'), bombVal = el('bomb-val'), fb = el('btn-flare'), fv = el('flare-val');
   if (missiles) {
@@ -2651,7 +2651,10 @@ function updateRangeHint() {
     const sig = `${inRange.target.id}|${weapon}|${Math.round(inRange.dist / 25)}`;
     if (sig !== lastRangeSig) {
       lastRangeSig = sig;
-      el('range-text').textContent = `🎯 进入射程：${inRange.target.name} · ${Math.round(inRange.dist)}m · 可发射${weapon}`;
+      const compact = window.innerWidth < 1180 || window.innerHeight < 600;
+      el('range-text').textContent = compact
+        ? `🎯 ${Math.round(inRange.dist)}m · 可发射${weapon}`
+        : `🎯 进入射程：${inRange.target.name} · ${Math.round(inRange.dist)}m · 可发射${weapon}`;
     }
     box?.classList.toggle('gun', !!inRange.gun);
     if (inRange.target.id !== lastRangeTargetId && now - rangeLockAt > 1000) {
@@ -2793,7 +2796,8 @@ function updateEnemyArrows() {
   const vw = window.innerWidth, vh = window.innerHeight;
   const cx = vw / 2, cy = vh / 2;
   const R = Math.min(vw * 0.30, vh * 0.26, 220);
-  chip.style.top = `${Math.round(cy + R + 4)}px`;
+  // 计数胶囊位置由 CSS 按视口实时计算，避免旋转/缩放后残留旧坐标而越界
+  chip.style.removeProperty('top');
   chip.textContent = `✈ 敌机 ${live.length}`;
   camera.getWorldDirection(_arrowCamDir);
   const fl = Math.hypot(_arrowCamDir.x, _arrowCamDir.z) || 1;
@@ -3940,7 +3944,7 @@ window.addEventListener('resize', () => {
   renderer.setSize(window.innerWidth, window.innerHeight);
   hangar.resize();
   updateBoostMissileHUD();
-  updateEnemyArrows();
+  requestAnimationFrame(updateEnemyArrows);
 });
 
 document.addEventListener('visibilitychange', () => {
