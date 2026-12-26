@@ -33,14 +33,14 @@ function mulberry32(seed) {
 function ensureFloatGeometry(geo) {
   for (const name of ['position', 'normal']) {
     const attr = geo.getAttribute(name);
-    if (!attr || attr.array instanceof Float32Array) continue;
+    if (!attr || attr.array instanceof Float32Array || attr.itemSize !== 3) continue;
     const arr = new Float32Array(attr.count * 3);
     for (let i = 0; i < attr.count; i++) {
       arr[i * 3] = attr.getX(i);
       arr[i * 3 + 1] = attr.getY(i);
       arr[i * 3 + 2] = attr.getZ(i);
     }
-    geo.setAttribute(name, new THREE.BufferAttribute(arr, false));
+    geo.setAttribute(name, new THREE.BufferAttribute(arr, 3, false));
   }
   return geo;
 }
@@ -102,7 +102,7 @@ export class SettlementSystem {
             mat = o.material.clone();
           }
         });
-        if (geo) {
+        if (geo && Number.isFinite(geo.attributes.position.count)) {
           geo.computeBoundingBox();
           const bb = geo.boundingBox;
           const width = Math.max(bb.max.x - bb.min.x, bb.max.z - bb.min.z);

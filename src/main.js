@@ -4315,7 +4315,7 @@ async function init() {
   sanitizeSelection(store);
   renderGrowthPanel();
   updateMenuScale();
-  const qKey =   applyQualityTier(store.quality);
+  const qKey = applyQualityTier(store.quality);
   adaptiveRes.max = QUALITY_PRESET.maxDpr;
   adaptiveRes.baseCull = QUALITY_PRESET.cull;
   adaptiveRes.baseTrafficVis = QUALITY_PRESET.trafficVis;
