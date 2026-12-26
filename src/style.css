@@ -2266,3 +2266,6 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
   .combat-dock .sw-title { font-size: 6px; }
   .combat-dock .sw-val { font-size: 9.5px; }
 }
+.livery-btn, .env-pill, .hangar-hint, .badge-btn, .preview-badge {
+  flex-shrink: 0; white-space: nowrap; line-height: 1.35;
+}
