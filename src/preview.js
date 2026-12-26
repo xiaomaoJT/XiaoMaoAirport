@@ -435,6 +435,137 @@ function buildEnemyDiorama(data = {}) {
   };
 }
 
+/** 操纵 Tab：万向杆 + 倾斜手机 + 飞机/汽车双载体演示 */
+function buildControlsDiorama(data = {}) {
+  const g = new THREE.Group();
+  g.add(miniAirport(false));
+  const isGyro = data.mode === 'gyro';
+  const cyan = std('#38d6ff', { emissive: '#38d6ff', emissiveIntensity: 0.6 });
+  const amber = std('#ffd24a', { emissive: '#ff9a2a', emissiveIntensity: 0.5 });
+
+  // 万向杆底座 + 摇杆头
+  const base = new THREE.Mesh(new THREE.CylinderGeometry(2.4, 2.7, 0.5, 28), std('#243545', { metalness: 0.4 }));
+  base.position.set(-5.2, 0.25, 1.5); g.add(base);
+  const stick = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.3, 2.8, 12), std('#a7b9ca', { metalness: 0.5 }));
+  stick.position.set(-5.2, 1.6, 1.5); g.add(stick);
+  const knob = new THREE.Mesh(new THREE.SphereGeometry(0.75, 16, 12), isGyro ? std('#63788a') : cyan);
+  knob.position.set(-5.2, 3.1, 1.5); g.add(knob);
+
+  // 倾斜手机（陀螺仪）
+  const phone = new THREE.Mesh(new THREE.BoxGeometry(2.1, 3.6, 0.32), std('#182838', { metalness: 0.5 }));
+  phone.position.set(5.2, 4.2, 1.5); phone.rotation.z = -0.26; g.add(phone);
+  const screen = new THREE.Mesh(new THREE.PlaneGeometry(1.8, 3.1), isGyro ? cyan : std('#3a5368'));
+  screen.position.set(0, 0, 0.18); phone.add(screen);
+
+  // 上方飞机与下方汽车，表示两种载体都支持
+  const plane = miniPlane('#f2f7ff', 0.85);
+  plane.position.set(-2.2, 6.4, -3.2); g.add(plane);
+  const car = new THREE.Mesh(new THREE.BoxGeometry(2.3, 1.2, 4.0), amber);
+  car.position.set(2.8, 1.4, -4.2); g.add(car);
+
+  return {
+    group: g,
+    env: { sky: '#1a3d5e', fog: 0.003, key: 2.7, hemi: 0.75 },
+    animate: (t) => {
+      knob.position.x = -5.2 + Math.sin(t * 1.6) * (isGyro ? 0.12 : 0.7);
+      knob.position.z = 1.5 + Math.cos(t * 1.6) * (isGyro ? 0.12 : 0.7);
+      phone.rotation.z = -0.26 + Math.sin(t * 1.4) * (isGyro ? 0.18 : 0.02);
+      plane.position.y = 6.4 + Math.sin(t * 1.5) * 0.25;
+      plane.rotation.z = Math.sin(t * 1.5) * 0.1;
+    }
+  };
+}
+
+/** 任务 Tab：跑道起飞 + 目标航点航线沙盘 */
+function buildMissionDiorama(data = {}) {
+  const g = new THREE.Group();
+  g.add(miniAirport(false));
+  const mission = String(data.missionId || 'cross');
+  const colors = { cross: '#38d6ff', sight: '#ffd24a', carrier: '#ff8a3d', free: '#65e5a0' };
+  const accent = colors[mission] || '#38d6ff';
+  const glow = std(accent, { emissive: accent, emissiveIntensity: 0.7, roughness: 0.3 });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(4.2, 0.22, 10, 40), glow);
+  ring.rotation.x = Math.PI / 2; ring.position.set(6.5, 5.6, -4.5); g.add(ring);
+  const ring2 = new THREE.Mesh(new THREE.TorusGeometry(2.6, 0.14, 8, 32), glow);
+  ring2.rotation.x = Math.PI / 2; ring2.position.set(6.5, 5.6, -4.5); g.add(ring2);
+  const beacon = new THREE.Mesh(new THREE.ConeGeometry(0.8, 2.4, 8), glow);
+  beacon.position.set(6.5, 8.2, -4.5); beacon.rotation.x = Math.PI; g.add(beacon);
+  const plane = miniPlane('#f4f8ff', 1.05);
+  plane.position.set(-4.5, 4.8, 3.5); g.add(plane);
+  const pts = [new THREE.Vector3(-4.5, 4.8, 3.5), new THREE.Vector3(1, 6.2, 0), new THREE.Vector3(6.5, 5.6, -4.5)];
+  const route = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts),
+    new THREE.LineDashedMaterial({ color: accent, dashSize: 0.55, gapSize: 0.35 }));
+  route.computeLineDistances(); g.add(route);
+  return {
+    group: g,
+    env: { sky: '#1d4264', fog: 0.003, key: 2.8, hemi: 0.75 },
+    animate: (t) => {
+      const p = (t * 0.16) % 1;
+      const a = new THREE.Vector3().lerpVectors(pts[0], pts[1], Math.min(1, p * 2));
+      const pos = p < 0.5 ? a : new THREE.Vector3().lerpVectors(pts[1], pts[2], (p - 0.5) * 2);
+      plane.position.copy(pos);
+      plane.rotation.y = -0.65 + Math.sin(t * 0.8) * 0.08;
+      ring.rotation.z = t * 0.5;
+      ring2.rotation.z = -t * 0.8;
+      beacon.position.y = 8.2 + Math.sin(t * 2.4) * 0.35;
+    }
+  };
+}
+
+/** 联机 Tab：两架飞机 + 数据链路，合作蓝色 / 对抗红蓝 */
+function buildMultiplayerDiorama(data = {}) {
+  const g = new THREE.Group();
+  g.add(miniAirport(false));
+  const versus = data.mode === 'versus';
+  const linked = data.connected !== false;
+  const a = miniPlane('#e8f5ff', 0.95);
+  const b = miniPlane(versus ? '#ff6b57' : '#45d9a0', 0.95);
+  a.position.set(-4.6, 5.4, 0); b.position.set(4.6, 5.4, 0);
+  g.add(a, b);
+  const linkColor = linked ? (versus ? '#ff9a5a' : '#38d6ff') : '#8899aa';
+  const link = new THREE.Line(new THREE.BufferGeometry().setFromPoints([
+    new THREE.Vector3(-4.6, 5.4, 0), new THREE.Vector3(0, 7.8, 0), new THREE.Vector3(4.6, 5.4, 0)
+  ]), new THREE.LineDashedMaterial({ color: linkColor, dashSize: 0.5, gapSize: 0.3 }));
+  link.computeLineDistances(); g.add(link);
+  const orb = new THREE.Mesh(new THREE.SphereGeometry(0.45, 12, 10),
+    std(linkColor, { emissive: linkColor, emissiveIntensity: 0.9 }));
+  orb.position.set(0, 7.8, 0); g.add(orb);
+  return {
+    group: g,
+    env: { sky: '#173a5a', fog: 0.003, key: 2.6, hemi: 0.75 },
+    animate: (t) => {
+      a.position.y = 5.4 + Math.sin(t * 1.4) * 0.35;
+      b.position.y = 5.4 + Math.sin(t * 1.4 + Math.PI) * 0.35;
+      a.rotation.z = Math.sin(t * 1.1) * 0.10;
+      b.rotation.z = -Math.sin(t * 1.1) * 0.10;
+      orb.scale.setScalar(linked ? 1 + Math.sin(t * 3.5) * 0.18 : 0.7);
+    }
+  };
+}
+
+/** 家长 Tab：夜间守护机场 + 安全锁与休息时钟 */
+function buildParentDiorama() {
+  const g = new THREE.Group();
+  g.add(miniAirport(false));
+  const gold = std('#ffd24a', { emissive: '#ff9a2a', emissiveIntensity: 0.55, metalness: 0.5 });
+  const body = new THREE.Mesh(new THREE.BoxGeometry(3.4, 2.8, 1.2), gold);
+  body.position.set(0, 8.4, 0); g.add(body);
+  const shackle = new THREE.Mesh(new THREE.TorusGeometry(1.15, 0.28, 10, 28, Math.PI), gold);
+  shackle.position.set(0, 9.8, 0); g.add(shackle);
+  const dial = new THREE.Mesh(new THREE.TorusGeometry(5.4, 0.16, 8, 44),
+    std('#38d6ff', { emissive: '#38d6ff', emissiveIntensity: 0.6 }));
+  dial.rotation.x = Math.PI / 2; dial.position.y = 6.4; g.add(dial);
+  return {
+    group: g,
+    env: { sky: '#14253d', fog: 0.005, key: 1.7, hemi: 0.55 },
+    animate: (t) => {
+      body.position.y = 8.4 + Math.sin(t * 1.2) * 0.2;
+      shackle.position.y = 9.8 + Math.sin(t * 1.2) * 0.2;
+      dial.rotation.z = t * 0.25;
+    }
+  };
+}
+
 /**
  * 首页中央模拟展示：按 Tab 与当前选择生成实时 3D 内容
  * @returns {Promise<{group, env?, animate?}>}
@@ -464,6 +595,10 @@ export async function buildPreview(kind, data = {}) {
     ring.rotation.x = -Math.PI / 2; ring.position.y = 0.06; g.add(ring);
     return { group: g };
   }
+  if (kind === 'controls') return buildControlsDiorama(data);
+  if (kind === 'missions') return buildMissionDiorama(data);
+  if (kind === 'multiplayer') return buildMultiplayerDiorama(data);
+  if (kind === 'parent') return buildParentDiorama();
   if (kind === 'enemy') return buildEnemyDiorama(data);
   if (kind === 'maps') return buildMapDiorama(data.map);
   if (kind === 'weather') return buildWeatherDiorama(data.weather, data.hour);

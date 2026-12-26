@@ -22,6 +22,12 @@ import { GyroController } from './gyro.js';
 import { QUALITY_PRESET, QUALITY_TIERS, applyQualityTier, IS_PHONE } from './device.js';
 import { applyTargetDamage } from './damage.js';
 import { createFlightLog, sampleFlight, markEvent, logSummary, exportLogCSV, exportReportPNG, downloadText } from './flightlog.js';
+import { NetSession, makeRoomCode, inviteUrl, normalizeRoomCode } from './net.js';
+import { MultiplayerSession } from './multiplayer.js';
+import {
+  GROWTH_TIERS, GROWTH_ITEMS, growthActive, tierForPoints, nextTier,
+  isUnlocked, unlockedKeys, sanitizeSelection, awardPoints, redeemItem
+} from './growth.js';
 
 const SAVE_KEY = 'xiaomao-airport-save-v2';
 const loadSave = () => {
@@ -80,10 +86,18 @@ const store = Object.assign({
   enemyEnabled: false,    // 敌军演习开关：开启后有敌机/敌兵进攻，并配僚机护航
   enemyLevel: 'normal',   // 敌军难度：easy / normal / hard
   achievements: [],       // 已解锁成就
-  stats: createStats()    // 飞行统计（成就依据）
+  stats: createStats(),   // 飞行统计（成就依据）
+  unlockAll: false,       // 家长控制：全解锁（默认关闭）
+  growthEnabled: false,   // 家长控制：成长加分机制（默认关闭）
+  points: 0,              // 当前可用成长积分（家长手动加分）
+  totalPoints: 0,         // 累计成长积分（决定成长阶段）
+  unlocked: [],           // 家长用积分兑换的条目 key
+  pointLog: []            // 家长加分记录
 }, loadSave());
 store.stats = normalizeStats(store.stats);
 if (!Array.isArray(store.achievements)) store.achievements = [];
+if (!Array.isArray(store.unlocked)) store.unlocked = [];
+if (!Array.isArray(store.pointLog)) store.pointLog = [];
 voice.volume = store.volume;
 sfx.setVolume(store.volume);
 
@@ -131,6 +145,10 @@ let selectedRunway = { airport: 'xm', index: 0 };
 const el = (id) => document.getElementById(id);
 const gyro = new GyroController();
 let manualMoveUntil = 0; // 手动摇杆/键盘优先，避免陀螺仪与手指抢控制权
+const net = new NetSession();
+const MP_BUILD = 'xm-mp-1';
+let mp = null;
+let mpMode = 'coop';
 
 /**
  * 多点触控安全的按钮绑定：用 pointerdown 直接响应，避免 iOS Safari 在另一指按住摇杆时
@@ -327,6 +345,25 @@ async function selectHangarPlane(p) {
   if (!ok) showAlert('这架飞机没装好，再点一次试试');
 }
 
+/** 成长锁：标记卡片并在点击时给出家长加分解锁提示 */
+function decorateLock(btn, kind, id) {
+  if (isUnlocked(store, kind, id)) return true;
+  const item = GROWTH_ITEMS.find(i => i.kind === kind && i.id === id);
+  btn.classList.add('locked');
+  const tag = document.createElement('span');
+  tag.className = 'lock-tag';
+  tag.textContent = `🔒 ${item ? `Lv.${item.tier}·${item.min}分` : '待解锁'}`;
+  (btn.querySelector('.title') || btn).appendChild(tag);
+  return false;
+}
+function lockedAlert(kind, id) {
+  const item = GROWTH_ITEMS.find(i => i.kind === kind && i.id === id);
+  showAlert(item
+    ? `🔒「${item.name}」需累计 ${item.min} 分（或家长用 ${item.cost} 分提前兑换）`
+    : '🔒 请家长在「家长」Tab 解锁', 2600);
+  sfx.cue('ui');
+}
+
 function renderMenu() {
   const pl = el('plane-list');
   const keepScroll = pl.scrollTop;
@@ -336,7 +373,8 @@ function renderMenu() {
     b.className = 'pick-card plane-card' + (store.plane === p.id ? ' active' : '');
     b.dataset.plane = p.id;
     b.innerHTML = `<span class="title">${p.name}</span><span class="sub">${p.sub}</span><span class="tag">${p.tag}</span>`;
-    b.onclick = () => selectHangarPlane(p);
+    const open = decorateLock(b, 'planes', p.id);
+    b.onclick = () => open ? selectHangarPlane(p) : lockedAlert('planes', p.id);
     pl.appendChild(b);
   }
   pl.scrollTop = keepScroll;
@@ -344,11 +382,12 @@ function renderMenu() {
   const ml = el('mission-list');
   ml.innerHTML = '';
   for (const m of MISSIONS) {
-    // 默认解锁全部任务与档位，星星仅作为飞行成就感计数
     const b = document.createElement('button');
     b.className = 'pick-card' + (store.mission === m.id ? ' active' : '');
     b.innerHTML = `<span class="title">${m.icon} ${m.name}</span><span class="sub">${m.sub}</span>`;
+    const open = decorateLock(b, 'missions', m.id);
     b.onclick = () => {
+      if (!open) return lockedAlert('missions', m.id);
       store.mission = m.id;
       save(store);
       renderMenu();
@@ -364,7 +403,9 @@ function renderMenu() {
     const b = document.createElement('button');
     b.className = 'mode-btn' + (store.mode === key ? ' active' : '');
     b.textContent = m.name;
+    const open = decorateLock(b, 'modes', key);
     b.onclick = () => {
+      if (!open) return lockedAlert('modes', key);
       store.mode = key;
       save(store);
       renderMenu();
@@ -379,7 +420,9 @@ function renderMenu() {
       const b = document.createElement('button');
       b.className = 'pick-card' + (store.startMode === 'vehicle' && store.vehicle === v.id ? ' active' : '');
       b.innerHTML = `<span class="title">${v.icon} ${v.name}<i class="vehicle-swatch" style="background:${v.color}"></i></span><span class="sub">${v.sub} · ${v.speedText}</span>`;
+      const open = decorateLock(b, 'vehicles', v.id);
       b.onclick = () => {
+        if (!open) return lockedAlert('vehicles', v.id);
         store.startMode = 'vehicle';
         store.vehicle = v.id;
         save(store);
@@ -400,6 +443,12 @@ function renderMenu() {
       : '开始飞行 <span>START FLIGHT</span>';
   }
   el('menu-stars').textContent = store.stars;
+  const gChip = el('menu-growth-chip');
+  if (gChip) {
+    gChip.classList.toggle('hidden', !growthActive(store));
+    const t = tierForPoints(store.totalPoints || 0);
+    el('menu-points').textContent = `${store.points || 0}分 · Lv.${t.level}`;
+  }
 
   renderMapList();
   renderWeatherList();
@@ -412,10 +461,21 @@ function renderMenu() {
   updateBadgeCount();
   updateLaunchSummary();
   refreshControlModeUI();
+  document.querySelector('.menu-tab[data-tab="multiplayer"]')?.classList.toggle('locked', !isUnlocked(store, 'features', 'mp'));
+}
+
+/** 未选中飞机/汽车 Tab 时隐藏右下角开始按钮，并提示先选开局类型 */
+function updateLaunchStart() {
+  const canLaunch = activeMenuTab === 'planes' || activeMenuTab === 'vehicles';
+  const btn = el('start-btn'), hint = el('launch-hint'), sum = el('launch-summary');
+  if (btn) { btn.classList.toggle('hidden', !canLaunch); btn.disabled = !canLaunch; }
+  if (hint) hint.classList.toggle('hidden', canLaunch);
+  if (sum) sum.classList.toggle('hidden', !canLaunch);
 }
 
 /** 起飞栏显示当前飞行配置摘要，避免进入游戏前还要逐个 Tab 核对 */
 function updateLaunchSummary() {
+  updateLaunchStart();
   const box = el('launch-summary');
   if (!box) return;
   const plane = PLANES.find(p => p.id === store.plane)?.name || '—';
@@ -449,7 +509,9 @@ function renderEnemyOptions() {
     tog.innerHTML = store.enemyEnabled
       ? '<span class="et-dot on"></span><span class="et-text"><b>敌军演习：已开启</b><small>敌机 / 敌兵会进攻，僚机伴飞护航</small></span><span class="et-state">ON</span>'
       : '<span class="et-dot"></span><span class="et-text"><b>敌军演习：已关闭</b><small>自由飞行，不会受到攻击</small></span><span class="et-state">OFF</span>';
+    tog.classList.toggle('locked', !isUnlocked(store, 'features', 'enemy'));
     tog.onclick = () => {
+      if (!isUnlocked(store, 'features', 'enemy')) return lockedAlert('features', 'enemy');
       sfx.cue('ui');
       store.enemyEnabled = !store.enemyEnabled;
       save(store);
@@ -548,7 +610,7 @@ function toastBadge(badge) {
     document.body.appendChild(t);
   }
   setTimeout(() => t.remove(), 3600);
-  voice.say(`获得徽章：${badge.name}`, { force: true });
+  voice.say(`获得徽章，${badge.name}`, { priority: true });
 }
 
 /** 检查并广播新解锁的成就 */
@@ -586,7 +648,8 @@ function renderMapList() {
     b.className = 'pick-card env-card' + (store.map === m.id ? ' active' : '');
     b.dataset.map = m.id;
     b.innerHTML = `<span class="title">${m.name}</span><span class="sub">${m.sub}</span>`;
-    b.onclick = () => selectMap(m.id);
+    const open = decorateLock(b, 'maps', m.id);
+    b.onclick = () => open ? selectMap(m.id) : lockedAlert('maps', m.id);
     box.appendChild(b);
   }
 }
@@ -601,7 +664,8 @@ function renderWeatherList() {
     b.className = 'env-pill' + (store.weather === id ? ' active' : '');
     b.dataset.weather = id;
     b.innerHTML = `<span class="env-icon">${w.icon}</span><span>${w.name}</span>`;
-    b.onclick = () => selectWeather(id);
+    const open = decorateLock(b, 'weather', id);
+    b.onclick = () => open ? selectWeather(id) : lockedAlert('weather', id);
     box.appendChild(b);
   }
 }
@@ -647,7 +711,8 @@ function renderViewList() {
     b.dataset.view = v.id;
     b.innerHTML = `<span class="env-icon">${v.icon}</span><span>${v.name}</span>`;
     b.title = v.desc;
-    b.onclick = () => selectView(v.id);
+    const open = decorateLock(b, 'views', v.id);
+    b.onclick = () => open ? selectView(v.id) : lockedAlert('views', v.id);
     box.appendChild(b);
   }
 }
@@ -803,15 +868,43 @@ function setPreviewSpecs(keys, vals, badge) {
 
 /** 首页中央 3D 模拟展示：按当前 Tab 与选择实时切换 */
 function refreshMenuPreview(force = false) {
-  if (phase !== 'menu' || !hangar?.renderer || activeMenuTab === 'planes' || activeMenuTab === 'parent') return;
+  if (phase !== 'menu' || !hangar?.renderer || activeMenuTab === 'planes') return;
   const key = activeMenuTab === 'vehicles' ? `veh:${store.vehicle}`
-    : activeMenuTab === 'maps' ? `map:${store.map}`
-      : activeMenuTab === 'weather' ? `wx:${store.weather}:${store.hour}`
-        : activeMenuTab === 'enemy' ? `enemy:${store.enemyEnabled ? 1 : 0}:${store.enemyLevel}`
-          : `view:${store.view}`;
+    : activeMenuTab === 'controls' ? `ctrl:${store.controlMode}`
+      : activeMenuTab === 'missions' ? `mission:${store.mission}:${store.mode}`
+      : activeMenuTab === 'multiplayer' ? `mp:${mpMode}:${net.connected ? 1 : 0}`
+        : activeMenuTab === 'parent' ? `parent:${store.restMinutes || 0}`
+          : activeMenuTab === 'maps' ? `map:${store.map}`
+            : activeMenuTab === 'weather' ? `wx:${store.weather}:${store.hour}`
+              : activeMenuTab === 'enemy' ? `enemy:${store.enemyEnabled ? 1 : 0}:${store.enemyLevel}`
+                : `view:${store.view}`;
   if (!force && key === lastPreviewKey) return;
   lastPreviewKey = key;
-  if (activeMenuTab === 'vehicles') {
+  if (activeMenuTab === 'controls') {
+    const gyro = store.controlMode === 'gyro';
+    setPreviewSpecs(['当前方式', '飞机', '汽车', '联机'], [
+      gyro ? '📱 手机陀螺仪' : '🕹 万向杆', gyro ? '倾斜滚转 / 俯仰' : '驾驶杆俯仰滚转',
+      gyro ? '倾斜前进转向' : '圆盘前进转向', '自动万向杆'
+    ], gyro ? '📱 陀螺仪操纵模拟' : '🕹 万向杆操纵模拟');
+    stageLoading('正在装载操纵演示…', hangar.showPreview('controls', { mode: store.controlMode }));
+  } else if (activeMenuTab === 'missions') {
+    const m = MISSIONS.find(x => x.id === store.mission) || MISSIONS[0];
+    const mode = MODES[store.mode]?.name || '自由飞行';
+    setPreviewSpecs(['任务', '玩法', '地图', '天气'], [m.name, mode, (MAPS.find(x => x.id === store.map) || MAPS[0]).name, (WEATHER_PRESETS[store.weather] || WEATHER_PRESETS.clear).name], '🎯 任务航线模拟');
+    stageLoading(`正在规划 ${m.name}…`, hangar.showPreview('missions', { missionId: store.mission, modeId: store.mode }));
+  } else if (activeMenuTab === 'multiplayer') {
+    const versus = mpMode === 'versus';
+    setPreviewSpecs(['模式', '房间', '状态', '操控'], [
+      versus ? '双人对抗' : '双人合作', net.roomCode || '未创建', net.connected ? '已连接' : '等待加入', '万向杆'
+    ], versus ? '🌐 双人对抗模拟' : '🌐 双人合作模拟');
+    stageLoading('正在装载联机演示…', hangar.showPreview('multiplayer', { mode: mpMode, connected: net.connected }));
+  } else if (activeMenuTab === 'parent') {
+    setPreviewSpecs(['守护', '休息提醒', '难度', '敌军'], [
+      '家长门禁已开启', store.restMinutes ? `${store.restMinutes} 分钟` : '未设置',
+      (ENEMY_LEVELS[store.enemyLevel] || ENEMY_LEVELS.normal).name, store.enemyEnabled ? '开启' : '关闭'
+    ], '⚙ 家长守护模拟');
+    stageLoading('正在装载家长守护…', hangar.showPreview('parent', {}));
+  } else if (activeMenuTab === 'vehicles') {
     const v = VEHICLES.find(x => x.id === store.vehicle) || VEHICLES[0];
     setPreviewSpecs(['车辆', '最高时速', '加速', '转向'], [v.name, v.speedText, v.accel.toFixed(0), v.turnRate.toFixed(1)], '🚗 3D 车辆模拟');
     stageLoading(`正在装载 ${v.name}…`, hangar.showPreview('vehicles', { vehicleId: v.id }));
@@ -840,6 +933,11 @@ function refreshMenuPreview(force = false) {
 
 /* ---------- 任务与阶段 ---------- */
 function startMission(spawn = null, planeId = null) {
+  if (phase === 'menu' && !mp?.active && activeMenuTab !== 'planes' && activeMenuTab !== 'vehicles') {
+    updateLaunchStart();
+    showAlert('请先选择「飞机」或「汽车」Tab 再开始', 1800);
+    return;
+  }
   const planeConfig = PLANES.find(p => p.id === (planeId || store.plane)) || PLANES[0];
   const missionConfig = MISSIONS.find(m => m.id === store.mission) || MISSIONS[0];
   const mode = MODES[store.mode] || MODES.L1;
@@ -922,7 +1020,7 @@ function startMission(spawn = null, planeId = null) {
       renderMenu();
       markEvent(flightLog, flightElapsed, `击毁 ${target.name}`);
       showAlert(`🎯 击毁 ${target.name}！ ★+1`, 1800);
-      voice.say('击毁目标', { force: true });
+      voice.say(`击落 ${voiceTargetName(target.name)}`, { priority: true });
     } else if (res.stage === 1) {
       sfx.cue('smoke');
       markEvent(flightLog, flightElapsed, `命中 ${target.name}（冒烟）`);
@@ -939,6 +1037,14 @@ function startMission(spawn = null, planeId = null) {
   missiles.onExpire = () => {
     const now = performance.now();
     if (now - lastExplodeSfx > 140) { lastExplodeSfx = now; sfx.explode(0.45); }
+  };
+  // 客机击落后坠毁：大范围长余焰爆炸，并同步给联机队友
+  world.traffic.onCrash = (pos, ref) => {
+    missiles.spawnBurst(pos, 2.2, 3.2);
+    sfx.explode(1);
+    if (mp?.active && mp.role === 'host') {
+      mp.events.push({ type: 'burst', pos: pos.toArray().map(v => +v.toFixed(1)), scale: 2.2, long: true });
+    }
   };
   // 敌军演习：按首页开关与难度创建敌机/敌兵/僚机，并把敌军目标并入统一打击目标池
   setupEnemy(startPt);
@@ -1044,13 +1150,13 @@ function startMission(spawn = null, planeId = null) {
   camDir.setView(store.view);
   camDir.snap(flight);
   cockpit = new Cockpit(flight, {
-    onTouch: () => voice.unlock(),
+    onTouch: () => { voice.unlock(); manualMoveUntil = performance.now() + 600; },
     onFlaps: () => { voice.chime('ok'); sfx.cue('flaps'); voice.subtitle('襟翼调整'); },
     onGear: () => { voice.chime('ok'); sfx.cue('gear'); voice.subtitle('起落架收放'); },
-    onAssist: (v) => { sfx.cue('ui'); voice.say(v ? '自动辅助接通' : '自动辅助关闭，全手动', { force: true }); },
+    onAssist: (v) => { sfx.cue('ui'); voice.subtitle(v ? '自动辅助接通' : '自动辅助关闭，全手动'); },
     onManualThrottle: () => voice.subtitle('手动油门'),
     onBrake: (v) => { sfx.cue('brake'); voice.subtitle(v ? '刹车接通' : '刹车松开'); },
-    onReverse: (v, inAir) => { sfx.cue('ui'); voice.say(inAir ? '反推仅限地面使用' : (v ? '反推接通' : '反推关闭'), { force: true }); },
+    onReverse: (v, inAir) => { sfx.cue('ui'); voice.subtitle(inAir ? '反推仅限地面使用' : (v ? '反推接通' : '反推关闭')); },
     onTrim: (v) => { if (cockpit) el('trim-val').textContent = `配平 ${Math.round(v * 100) > 0 ? '+' : ''}${Math.round(v * 100)}`; },
     onRudder: () => {},
     onSpoiler: (v) => voice.subtitle(v ? '扰流板打开' : '扰流板收起'),
@@ -1072,7 +1178,7 @@ function startMission(spawn = null, planeId = null) {
       show('cockpit', false);
       show('ground-hud', true);
       sfx.silence();
-      voice.say(`坐进${car.userData.vehicleConfig?.name || '地勤车辆'}驾驶座，用万向摇杆出发吧`, { force: true });
+      voice.subtitle(`坐进${car.userData.vehicleConfig?.name || '地勤车辆'}`);
     }
   }
 
@@ -1095,14 +1201,16 @@ function startMission(spawn = null, planeId = null) {
     setTimeout(() => show('loading', false), 180);
     const kind = missionConfig.kind;
     const dest = kind === 'cross' ? world.map.airports[1] : null;
-    const opening = kind === 'free'
-      ? `XiaoMao Airport 塔台：${planeConfig.name}已就绪，自由飞行开始。`
-      : kind === 'cross'
-        ? `XiaoMao Airport 塔台：${planeConfig.name}已就绪，目标${dest.name}，沿航标飞往目的地。`
-        : mode.id === 'L1'
-          ? `XiaoMao Airport 塔台：${planeConfig.name}已就绪。襟翼一档，推满油门，达到抬轮速度后拉杆起飞。`
-          : `XiaoMao Airport 塔台：${planeConfig.name}已就绪。请手动设置襟翼与推力，达到抬轮速度后拉杆起飞。`;
-    if (phase === 'flying') voice.say(opening, { force: true });
+    const opening = kind === 'cross'
+      ? `${planeConfig.name}，前往${dest.name}`
+      : `${planeConfig.name}，准备起飞`;
+    if (phase === 'flying') voice.say(opening, { priority: true });
+    if (mp?.active && phase === 'flying') {
+      if (mp.role === 'host') mp.setupHost({ planeId: store.plane, mode: mpMode });
+      else mp.setupGuest({ planeId: store.plane });
+      mp.running = true;
+      mpUpdateHud();
+    }
   }).catch((err) => {
     console.error(err);
     setLoading(100, '模型加载失败');
@@ -1110,11 +1218,20 @@ function startMission(spawn = null, planeId = null) {
   });
 }
 
+/** 语音播报用的目标简称：去掉航班编号与末尾序号，保留机型，读起来简短清楚 */
+function voiceTargetName(name = '') {
+  return String(name)
+    .replace(/^XM\d+\s*/, '')
+    .replace(/\s+\d+$/, '')
+    .trim() || '目标';
+}
+
+// 任务引导只走字幕：重要事件才发声，避免每局反复朗读教学语
 function guideSay(text, force = false) {
   if (!missionState) return;
   if (missionState.lastGuide === text && !force) return;
   missionState.lastGuide = text;
-  voice.say(text, { force });
+  voice.subtitle(text);
 }
 
 function currentTargetRing() {
@@ -1366,7 +1483,7 @@ function triggerCrash(reason = '') {
       : '没关系，小机长！每次失败都是练习的一部分。我们再飞一次，这次一定会更稳！';
   }
   voice.chime('warn');
-  voice.say(reason ? `${reason}，我们再试一次` : '发生碰撞，请重试', { force: true });
+  voice.say(reason ? `撞上 ${voiceTargetName(reason.replace(/^撞上了?/, ''))}` : '发生碰撞，请重试', { priority: true });
   setTimeout(() => {
     if (crashed) show('crash-modal', true);
   }, 1800);
@@ -1412,6 +1529,7 @@ function finishMission() {
 }
 
 function backToMenu() {
+  if (mp?.active) mpStop();
   clearGunHold();
   phase = 'menu';
   replay = null;
@@ -1580,10 +1698,10 @@ function toggleAP(axis) {
       ap.targetAlt = Math.max(120, Math.round(flight.pos.y / 100) * 100);
       ap.targetSpd = Math.max(55, Math.min(180, Math.round(flight.speed / 5) * 5));
       ap.hdg = ap.alt = ap.spd = true;
-      voice.say('自动驾驶接通', { force: true });
+      voice.subtitle('自动驾驶接通');
     } else {
       ap.hdg = ap.alt = ap.spd = false;
-      voice.say('自动驾驶断开', { force: true });
+      voice.subtitle('自动驾驶断开');
     }
   } else {
     if (!ap.on) { ap.on = true; ap.hdg = ap.alt = ap.spd = false; }
@@ -1607,7 +1725,7 @@ function openParentGate() {
   parentQuestion = a + b;
   el('parent-question').textContent = `请回答：${a} + ${b} = ？`;
   el('parent-answer').value = '';
-  el('parent-gate-hint').textContent = '答对后可调整操作档位、休息提醒与音量；切走再回来需重新答题';
+  el('parent-gate-hint').textContent = '答对后可调整档位、全解锁、成长加分与重置进度；切走再回来需重新答题';
   el('parent-gate').classList.remove('hidden');
   el('parent-controls').classList.add('hidden');
   setTimeout(() => el('parent-answer')?.focus(), 80);
@@ -1620,6 +1738,10 @@ el('parent-ok').onclick = () => {
     el('setting-mode').value = store.mode;
     el('setting-rest').value = String(store.restMinutes);
     el('setting-volume').value = String(store.volume);
+    el('setting-unlock-all').checked = !!store.unlockAll;
+    el('setting-growth').checked = !!store.growthEnabled;
+    disarmReset();
+    renderGrowthPanel();
     sfx.cue('ui');
   } else {
     showAlert('答案不对哦，请再试一次');
@@ -1632,10 +1754,82 @@ el('parent-answer').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') el('parent-ok').click();
 });
 
+/** 家长成长面板：阶段进度、加分、积分兑换与记录 */
+function renderGrowthPanel() {
+  const panel = el('growth-panel');
+  panel?.classList.toggle('hidden', !store.growthEnabled);
+  if (!store.growthEnabled) return;
+  const total = store.totalPoints || 0;
+  const tier = tierForPoints(total);
+  const next = nextTier(total);
+  const lv = el('growth-level'), pts = el('growth-points'), bar = el('growth-bar-fill'), nt = el('growth-next');
+  if (lv) lv.textContent = `${tier.icon} Lv.${tier.level} ${tier.name}`;
+  if (pts) pts.textContent = `可用 ${store.points || 0} 分 · 累计 ${total} 分`;
+  if (bar) bar.style.width = next ? `${Math.min(100, (total - tier.min) / (next.min - tier.min) * 100)}%` : '100%';
+  if (nt) nt.textContent = next ? `再获得 ${next.min - total} 分解锁 Lv.${next.level} ${next.name}` : '已解锁全部成长阶段';
+
+  const shop = el('growth-shop');
+  if (shop) {
+    shop.innerHTML = '';
+    const locked = GROWTH_ITEMS.filter(i => !isUnlocked(store, i.kind, i.id) && i.cost > 0);
+    for (const item of locked) {
+      const row = document.createElement('div');
+      row.className = 'growth-shop-row';
+      const label = document.createElement('span');
+      label.innerHTML = `${item.name} <small>Lv.${item.tier}</small>`;
+      const btn = document.createElement('button');
+      btn.className = 'mp-btn';
+      btn.textContent = `兑换 ${item.cost}分`;
+      btn.disabled = (store.points || 0) < item.cost;
+      btn.onclick = () => {
+        const r = redeemItem(store, item.key);
+        if (!r.ok) return;
+        save(store);
+        sfx.cue('ok');
+        showAlert(`已解锁 ${r.item.name}`);
+        renderGrowthPanel();
+        renderMenu();
+      };
+      row.append(label, btn);
+      shop.appendChild(row);
+    }
+    if (!locked.length) shop.innerHTML = '<div class="growth-log">当前累计积分已开放全部内容，无需兑换。</div>';
+  }
+  const log = el('growth-log');
+  if (log) {
+    log.innerHTML = (store.pointLog || []).slice(0, 5)
+      .map(e => `+${e.amount} 分 · ${e.reason} · ${new Date(e.at).toLocaleDateString()}`).join('<br/>')
+      || '暂无加分记录，家长完成奖励后会自动记录在此';
+  }
+}
+
+function parentAward(amount, reason) {
+  const n = awardPoints(store, amount, reason);
+  if (!n) return showAlert('请输入 1~200 之间的分值');
+  save(store);
+  sfx.cue('ok');
+  const tier = tierForPoints(store.totalPoints || 0);
+  showAlert(`已加 ${n} 分！当前 ${tier.icon} Lv.${tier.level} ${tier.name}`, 2200);
+  renderGrowthPanel();
+  renderMenu();
+}
+for (const b of document.querySelectorAll('[data-growth-add]')) {
+  b.onclick = () => parentAward(Number(b.dataset.growthAdd), b.dataset.growthReason);
+}
+el('growth-add-btn').onclick = () => {
+  parentAward(Number(el('growth-amount').value), el('growth-reason').value);
+  el('growth-amount').value = '';
+  el('growth-reason').value = '';
+};
+
 function saveParentSettings() {
+  const wasGrowing = growthActive(store);
   store.mode = el('setting-mode').value;
   store.restMinutes = Number(el('setting-rest').value);
   store.volume = Number(el('setting-volume').value);
+  store.unlockAll = !!el('setting-unlock-all')?.checked;
+  store.growthEnabled = !!el('setting-growth')?.checked;
+  if (growthActive(store)) sanitizeSelection(store);
   voice.volume = store.volume;
   sfx.setVolume(store.volume);
   save(store);
@@ -1644,17 +1838,43 @@ function saveParentSettings() {
     cockpit.applyMode(flight.mode);
     if (missionState) missionState.mode = flight.mode;
   }
+  renderGrowthPanel();
+  if (wasGrowing !== growthActive(store)) {
+    lastPreviewKey = '';
+    refreshMenuPreview(true);
+  }
   sfx.cue('ok');
   showAlert('家长设置已保存');
   renderMenu();
 }
 el('parent-save').onclick = saveParentSettings;
+
+let resetArmTimer = null;
+function disarmReset() {
+  clearTimeout(resetArmTimer);
+  resetArmTimer = null;
+  el('parent-reset')?.classList.remove('hidden');
+  el('parent-reset-confirm')?.classList.add('hidden');
+}
 el('parent-reset').onclick = () => {
+  el('parent-reset').classList.add('hidden');
+  el('parent-reset-confirm').classList.remove('hidden');
+  resetArmTimer = setTimeout(disarmReset, 6000);
+};
+el('parent-reset-confirm').onclick = () => {
+  disarmReset();
   store.stars = 0;
   store.mode = 'L1';
+  store.points = 0;
+  store.totalPoints = 0;
+  store.unlocked = [];
+  store.pointLog = [];
+  store.achievements = [];
+  store.stats = createStats();
   save(store);
+  renderGrowthPanel();
   renderMenu();
-  showAlert('进度已重置');
+  showAlert('进度、星星与成长积分已重置');
 };
 
 /* ---------- HUD 快捷条：视角 / 天气 / 时间 / 小地图 ---------- */
@@ -1898,10 +2118,11 @@ el('ap-spd').onclick = () => toggleAP('spd');
 el('btn-boost').addEventListener('pointerdown', (e) => {
   e.preventDefault(); e.stopPropagation();
   voice.unlock();
+  if (mp?.active && mp.role === 'guest') { mp.queueGuestAction('boost'); return; }
   if (phase !== 'flying' || !flight) return;
   if (activateBoost(flight)) {
     sfx.cue('boost');
-    voice.say('超级加速，冲啊', { force: true });
+    voice.say('超级加速', { priority: true });
     showAlert('⚡ 超级加速启动！', 1100);
     markEvent(flightLog, flightElapsed, '超级加速');
   } else if (flight.boostCooldown > 0) {
@@ -1911,6 +2132,7 @@ el('btn-boost').addEventListener('pointerdown', (e) => {
 el('btn-missile').addEventListener('pointerdown', (e) => {
   e.preventDefault(); e.stopPropagation();
   voice.unlock();
+  if (mp?.active && mp.role === 'guest') { mp.queueGuestAction('missile'); return; }
   if (phase !== 'flying' || !flight || !missiles) return;
   if (missiles.fire(flight)) {
     sfx.cue('missile');
@@ -1927,6 +2149,7 @@ let gunHoldTimer = null;
 function clearGunHold() { if (gunHoldTimer) { clearInterval(gunHoldTimer); gunHoldTimer = null; } }
 let lastGunHitSfx = 0;
 const fireGun = () => {
+  if (mp?.active && mp.role === 'guest') { mp.queueGuestAction('gun'); return; }
   if (phase !== 'flying' || !flight || !missiles || crashed) { clearGunHold(); return; }
   if (missiles.gun(flight)) {
     sfx.cue('gun');
@@ -1934,9 +2157,10 @@ const fireGun = () => {
     const res = missiles.lastHitResult;
     if (res && performance.now() - lastGunHitSfx > 200) {
       lastGunHitSfx = performance.now();
-      if (res.destroyed) { sfx.hit(); voice.subtitle('机枪击毁目标'); }
-      else if (res.stage === 1) { sfx.cue('smoke'); voice.subtitle('机枪命中，目标冒烟'); }
-      else if (res.stage === 2) { sfx.cue('fire'); voice.subtitle('目标着火啦'); }
+      // 命中与击毁的统一播报由 missiles.onHit 负责，这里只补音效避免重复刷屏
+      if (res.destroyed) sfx.hit();
+      else if (res.stage === 1) sfx.cue('smoke');
+      else if (res.stage === 2) sfx.cue('fire');
     }
   }
 };
@@ -2093,7 +2317,7 @@ function setupEnemy(startPt) {
       onWingmanDown: (w, st) => {
         sfx.explode();
         showAlert(`💥 僚机 ${w.name} 被击落！稍后会有僚机来支援`, 1800);
-        voice.say('僚机被击落了，注意躲避', { force: true });
+        voice.say('僚机被击落', { priority: true });
         markEvent(flightLog, flightElapsed, `僚机 ${w.name} 被击落`);
       },
       onWingmanHit: (w, hp, max) => { sfx.cue('impact'); voice.subtitle(`僚机 ${w.name} 受损 ${hp}/${max}`); },
@@ -2117,7 +2341,7 @@ function setupEnemy(startPt) {
           threatVoiceAt = now;
           threatAlarmAt = now;
           sfx.cue('alarm');
-          voice.say('导弹来袭！快按干扰弹，或者急转弯躲避', { force: true });
+          voice.say('导弹来袭，快放干扰弹', { priority: true });
         }
       },
       onFlareFired: () => { sfx.cue('flare'); },
@@ -2150,7 +2374,7 @@ function handleGroundHit(info) {
     const r = ground.takeHit(info || {});
     if (r?.down) {
       showAlert('💥 被敌军击中！已经撤回飞机旁休息，体力恢复啦', 2400);
-      voice.say('被击中了，我们回到飞机旁边休息一下', { force: true });
+      voice.say('被击中', { priority: true });
     } else if (r?.hit) {
       flashDamage();
       sfx.cue('impact');
@@ -2173,6 +2397,7 @@ function dirLabel(rel) {
 }
 
 function fireFlares() {
+  if (mp?.active && mp.role === 'guest') { mp.queueGuestAction('flare'); return { ok: true }; }
   if (phase !== 'flying' || !flight || !enemy || crashed) return null;
   const r = enemy.useFlares(flight);
   if (!r.ok) {
@@ -2521,13 +2746,13 @@ function runNavAction(action) {
   if (action === 'turn') {
     nav.startTurnaround(flight);
     showAlert('↩ 自动掉头中', 1400);
-    voice.say('自动掉头', { force: true });
+    voice.subtitle('自动掉头');
   } else if (action === 'cruise' || action === 'land') {
     nav.startCruise(flight, selectedRunway.airport, selectedRunway.index, action === 'land');
     const r = getRunwayInfo(world.map.airports.find(a => a.id === selectedRunway.airport), selectedRunway.index);
     if (r) flight.ilsTarget = { x: r.threshold.x, z: r.threshold.z, heading: r.heading, elevation: r.ap.elevation || 0 };
     showAlert(action === 'land' ? '🛬 自动降落程序启动' : '∞ 无限巡航已接通', 1500);
-    voice.say(action === 'land' ? '自动降落开始' : '自动巡航接通', { force: true });
+    voice.subtitle(action === 'land' ? '自动降落开始' : '自动巡航接通');
   } else {
     nav.cancel(flight);
     showAlert('导航已关闭', 1100);
@@ -2551,7 +2776,7 @@ function runQuickLand(forcedSpot = null) {
   nav.startQuickLand(flight, spot);
   el('quick-land')?.classList.add('active');
   showAlert(`🛬 一键降落 → ${spot.name}`, 1800);
-  voice.say('一键降落开始', { force: true });
+  voice.subtitle('一键降落开始');
   updateNavHUD();
 }
 
@@ -2591,6 +2816,10 @@ el('nav-off').onclick = () => { runNavAction('off'); show('nav-modal', false); }
   for (const tab of tabs) {
     tab.addEventListener('click', () => {
       const name = tab.dataset.tab;
+      if (name === 'multiplayer' && !isUnlocked(store, 'features', 'mp')) {
+        lockedAlert('features', 'mp');
+        return;
+      }
       sfx.cue('ui');
       activeMenuTab = name;
       document.body.dataset.menuTab = name;
@@ -2600,8 +2829,8 @@ el('nav-off').onclick = () => { runNavAction('off'); show('nav-modal', false); }
       }
       if (name === 'parent') {
         openParentGate();
-        const p = PLANES.find(x => x.id === store.plane) || PLANES[0];
-        if (hangar.previewKind !== 'planes' || hangar.current?.id !== p.id) selectHangarPlane(p);
+        lastPreviewKey = '';
+        refreshMenuPreview(true);
       } else {
         // 离开家长 Tab 立即重新上锁，孩子切回来无法直接看到设置
         el('parent-gate')?.classList.remove('hidden');
@@ -2620,17 +2849,19 @@ el('nav-off').onclick = () => { runNavAction('off'); show('nav-modal', false); }
         }
         renderMenu();
         scrollMenuSelection();
-      } else if (name !== 'parent') {
+      } else {
         // 切到汽车 Tab 即代表以车辆开局，与「飞机」Tab 对称
         if (name === 'vehicles' && store.startMode !== 'vehicle') {
           store.startMode = 'vehicle';
           save(store);
           renderMenu();
         }
+        if (name === 'multiplayer') refreshMpUI();
         lastPreviewKey = '';
         refreshMenuPreview(true);
         scrollMenuSelection();
       }
+      updateLaunchStart();
     });
   }
 }
@@ -2676,6 +2907,10 @@ function ensureGround() {
         sfx.cue('land');
       } else if (type === 'board') {
         sfx.cue('board');
+      } else if (type === 'boost') {
+        sfx.cue('boost');
+        voice.say('超级加速', { priority: true });
+        showAlert('⚡ 车辆超级加速！', 1100);
       } else if (type === 'hit') {
         if (data.stage === 1) sfx.cue('smoke');
         else if (data.stage === 2) sfx.cue('fire');
@@ -2684,7 +2919,7 @@ function ensureGround() {
         const w = data.source === 'grenade' ? '手榴弹' : data.source === 'molotov' ? '燃烧瓶'
           : data.source === 'missile' ? '导弹' : data.source === 'vehicle-gun' ? '车载机枪' : '攻击';
         showAlert(`🎯 ${w}击毁 ${data.name}！`, 1500);
-        voice.subtitle(`${w}击毁 ${data.name}`);
+        voice.say(`${w}击毁 ${voiceTargetName(data.name)}`, { priority: true });
       }
     },
     onExit: () => {
@@ -2696,7 +2931,7 @@ function ensureGround() {
       lastTime = performance.now();
       camDir.setView(store.view);
       camDir.snap(flight);
-      voice.say('回到驾驶舱', { force: true });
+      voice.subtitle('回到驾驶舱');
     },
     onBoardPlane: (obj) => {
       const wp = new THREE.Vector3();
@@ -2712,13 +2947,14 @@ function ensureGround() {
       show('ground-hud', false);
       show('cockpit', true);
       startMission({ x: wp.x, z: wp.z, yaw: e.y }, planeId);
-      voice.say(`登上${planeConfigName(planeId)}，准备起飞`, { force: true });
+      voice.say(`登上${voiceTargetName(planeConfigName(planeId))}`, { priority: true });
     }
   });
   return ground;
 }
 
 function toggleGroundMode() {
+  if (mp?.active) { showAlert('联机时请先退出房间再进入地面探索', 1500); return; }
   if ((phase !== 'flying' && phase !== 'ground') || !flight) return;
   if (flight.ejected) {
     showAlert('这架飞机已无人，请登上停放飞机或返回机库', 1800);
@@ -2757,13 +2993,14 @@ function toggleGroundMode() {
   show('cockpit', false);
   show('ground-hud', true);
   sfx.silence();
-  voice.say('小机长下飞机啦，去看看停机坪吧', { force: true });
+  voice.subtitle('下飞机啦，去停机坪看看');
 }
 bindTap('ground-toggle', toggleGroundMode);
 bindHold('ground-exit', 1100, () => toggleGroundMode());
 
 /* ---------- 飞行中途跳伞：伞降操控 + 无人飞机自动降落 ---------- */
 function startParachute() {
+  if (mp?.active) return;
   if (phase !== 'flying' || !flight || crashed || chute) return;
   show('eject-modal', false);
   const agl = flight.pos.y - world.groundHeight(flight.pos.x, flight.pos.z);
@@ -2825,7 +3062,7 @@ function startParachute() {
   moveStickToChute();
   document.body.classList.add('in-chute');
   sfx.silence();
-  voice.say('跳伞啦！用摇杆控制方向，降落伞会带你安全落地', { force: true });
+  voice.say('跳伞', { priority: true });
   markEvent(flightLog, flightElapsed, '飞行中途跳伞');
 }
 
@@ -2847,7 +3084,7 @@ function onChuteLanded(pos, yaw) {
   clearMoveKeys();
   updateGroundHUD();
   showAlert('🪂 安全着陆！可以步行探索或登上停放飞机', 2200);
-  voice.say('安全着陆啦，去机场逛逛吧', { force: true });
+  voice.say('安全着陆', { priority: true });
   markEvent(flightLog, flightElapsed, '跳伞安全着陆');
 }
 
@@ -2892,6 +3129,12 @@ bindTap('vw-exit', () => {
   if (!ground?.active || ground.mode !== 'vehicle') return;
   const msg = ground.action();
   if (msg) { showAlert(msg, 1200); voice.subtitle(msg); }
+  updateGroundHUD();
+});
+bindTap('btn-vehicle-boost', () => {
+  if (!ground?.active) return;
+  const r = ground.activateBoost();
+  if (!r.ok && r.reason === 'cooldown') voice.subtitle('加速还在冷却');
   updateGroundHUD();
 });
 /* 人物动作：跳跃 / 打击 / 开枪 / 燃烧瓶 / 手榴弹 */
@@ -2962,6 +3205,7 @@ window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if (phase === 'flying' && k === 'f') { fireFlares(); return; }
   if (phase === 'ground' && ground?.active && ground.mode === 'vehicle') {
+    if (k === 'r') { ground.activateBoost(); return; }
     if (ground.vehicleCfg?.weapon && (k === 'e' || k === 'f' || k === ' ')) {
       e.preventDefault(); groundAction('vehicleWeapon');
       if (ground.vehicleCfg.weapon === 'gun') {
@@ -3076,31 +3320,44 @@ window.addEventListener('blur', stopVehicleFire);
 /* ---------- 首页驾驶操控模式：万向杆 / 手机陀螺仪 ---------- */
 function refreshControlModeUI() {
   const stick = el('ctrl-stick'), gbtn = el('ctrl-gyro'), status = el('ctrl-gyro-status');
-  const isGyro = store.controlMode === 'gyro' && gyro.active;
+  const locked = !!mp?.active;
+  gbtn?.classList.toggle('disabled', locked);
+  const isGyro = !locked && store.controlMode === 'gyro' && gyro.active;
   stick?.classList.toggle('active', !isGyro);
   stick?.setAttribute('aria-pressed', String(!isGyro));
   gbtn?.classList.toggle('active', isGyro);
   gbtn?.setAttribute('aria-pressed', String(isGyro));
   if (status) {
-    status.textContent = isGyro || gyro.status === 'denied' || gyro.status === 'unsupported'
-      ? gyro.message
-      : '选择「手机陀螺仪」会请求动作与方向权限；若设备不支持将自动保持万向杆。';
+    status.textContent = locked
+      ? '联机模式下陀螺仪已禁用，自动使用万向杆以保证稳定操控'
+      : isGyro || gyro.status === 'denied' || gyro.status === 'unsupported'
+        ? gyro.message
+        : '选择「手机陀螺仪」会请求动作与方向权限；若设备不支持将自动保持万向杆。';
   }
   const toggle = el('gyro-toggle');
   if (toggle) {
-    toggle.classList.toggle('hidden', !(phase === 'ground' && gyro.supported));
+    toggle.classList.toggle('hidden', locked || !((phase === 'ground' || phase === 'flying') && gyro.supported));
     toggle.textContent = isGyro ? '📱 陀螺仪 · 切回万向杆' : '🕹 万向杆 · 开陀螺仪';
     toggle.classList.toggle('off', !isGyro);
+  }
+  if (phase === 'menu' && activeMenuTab === 'controls' && hangar?.renderer) {
+    lastPreviewKey = '';
+    refreshMenuPreview(true);
   }
 }
 function setControlMode(mode) {
   if (mode === 'gyro') {
+    if (mp?.active) {
+      showAlert('联机时自动使用万向杆', 1400);
+      voice.subtitle('联机时自动使用万向杆');
+      return;
+    }
     // 必须在用户手势中同步调用 requestPermission()，故不在 Promise 之后再请求
     const p = gyro.enable();
     p.then((ok) => {
       store.controlMode = ok ? 'gyro' : 'stick';
       save(store);
-      if (ok && phase === 'ground') gyro.calibrate();
+      if (ok && (phase === 'ground' || phase === 'flying')) gyro.calibrate();
       refreshControlModeUI();
       showAlert(gyro.message, 2200);
       voice.subtitle(gyro.message);
@@ -3117,6 +3374,203 @@ bindTap('ctrl-stick', () => setControlMode('stick'));
 bindTap('ctrl-gyro', () => setControlMode('gyro'));
 bindTap('gyro-toggle', () => setControlMode(gyro.active ? 'stick' : 'gyro'));
 
+/* ---------- 双人联机：纯前端 P2P（Trystero）+ 主机权威同步 ---------- */
+function mpSetStatus(text, level = '') {
+  const s = el('mp-status');
+  if (!s) return;
+  s.textContent = text;
+  s.classList.toggle('ok', level === 'ok');
+  s.classList.toggle('warn', level === 'warn');
+}
+
+function mpDisableGyro() {
+  gyro.disable();
+  store.controlMode = 'stick';
+  save(store);
+  refreshControlModeUI();
+}
+
+function mpEnsureSession() {
+  if (mp) return mp;
+  mp = new MultiplayerSession({
+    net, scene, getWorld: () => world,
+    getFlight: () => flight,
+    getAircraft: () => aircraft,
+    getMissiles: () => missiles,
+    getEnemy: () => enemy,
+    hooks: {
+      onSetup: (mode) => {
+        mpSetStatus(`房间 ${net.roomCode} · ${mode === 'versus' ? '对抗' : '合作'}已开始`, 'ok');
+      },
+      onStart: async (cfg) => {
+        if (cfg?.store) {
+          if (cfg.store.map && cfg.store.map !== store.map) {
+            store.map = cfg.store.map;
+            buildWorld(store.map);
+            await worldReady();
+          }
+          for (const k of ['mode', 'mission', 'weather', 'hour', 'enemyEnabled', 'enemyLevel', 'plane']) {
+            if (cfg.store[k] !== undefined) store[k] = cfg.store[k];
+          }
+          save(store);
+          refreshMenuPreview();
+        }
+        mpMode = cfg?.mode || 'coop';
+        startMission();
+        showAlert('🌐 已加入双人飞行', 1600);
+        voice.say('联机已开始', { priority: true });
+      },
+      onEvent: (ev) => {
+        if (ev.type === 'hit') {
+          showAlert(`💥 ${ev.name} ${ev.stage === 3 ? '被击毁' : ev.stage === 2 ? '着火' : '冒烟'}`, 1200);
+          if (ev.stage === 3) voice.say(`击毁 ${voiceTargetName(ev.name)}`, { priority: true });
+        } else if (ev.type === 'down') {
+          showAlert(`🎯 ${ev.by === 'host' ? '房主' : '队友'} 击落对手！`, 1800);
+        } else if (ev.type === 'win') {
+          const won = (ev.winner === 'host' && net.role === 'host') || (ev.winner === 'guest' && net.role === 'guest');
+          showAlert(won ? '🏆 对抗胜利！' : '🏁 对抗结束，再来一局？', 3200);
+          voice.say(won ? '对抗胜利' : '对抗结束', { priority: true });
+        } else if (ev.type === 'boost') {
+          sfx.cue('boost');
+        } else if (ev.type === 'flare') {
+          sfx.cue('flare');
+        } else if (ev.type === 'burst' && Array.isArray(ev.pos)) {
+          missiles?.spawnBurst(new THREE.Vector3(ev.pos[0], ev.pos[1], ev.pos[2]), ev.scale || 2.2, ev.long ? 3.2 : 1);
+          sfx.explode(0.85);
+        }
+      },
+      onRemoteStage: () => {}
+    }
+  });
+
+  net.on('status', ({ text, level }) => mpSetStatus(text, level));
+  net.on('control', (data) => mp?.onControl(data));
+  net.on('input', (data) => mp?.onGuestInput(data));
+  net.on('snapshot', (data) => {
+    if (mp?.role === 'guest') mp.applySnapshot(data);
+  });
+  net.on('peer', () => {
+    refreshMpUI();
+    voice.say('队友已连接', { priority: true });
+    mpUpdateHud();
+  });
+  net.on('leave', () => {
+    refreshMpUI();
+    showAlert('队友断开，等待重连…', 1800);
+    mpUpdateHud();
+  });
+  return mp;
+}
+
+function refreshMpUI() {
+  const active = !!net.room;
+  const code = el('mp-code'), invite = el('mp-invite'), ic = el('mp-invite-code');
+  const start = el('mp-start'), leave = el('mp-leave'), create = el('mp-create'), join = el('mp-join');
+  if (code) code.value = net.roomCode || code.value;
+  if (invite) invite.classList.toggle('hidden', !active);
+  if (ic) ic.textContent = net.roomCode;
+  if (start) start.classList.toggle('hidden', !active || net.role !== 'host');
+  if (leave) leave.classList.toggle('hidden', !active);
+  if (create) create.disabled = active;
+  if (join) join.disabled = active;
+  for (const id of ['mp-coop', 'mp-versus']) {
+    const b = el(id);
+    if (!b) continue;
+    const on = (id === 'mp-versus') === (mpMode === 'versus');
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-pressed', String(on));
+  }
+  refreshControlModeUI();
+  mpUpdateHud();
+  if (phase === 'menu' && activeMenuTab === 'multiplayer' && hangar?.renderer) {
+    lastPreviewKey = '';
+    refreshMenuPreview(true);
+  }
+}
+
+function mpUpdateHud() {
+  const chip = el('mp-hud');
+  const active = !!mp?.active;
+  chip?.classList.toggle('hidden', !active);
+  if (!active) return;
+  const label = el('mp-hud-label'), score = el('mp-hud-score');
+  if (label) label.textContent = `🌐 ${net.roomCode} · ${net.connected ? `${net.latency ?? '—'}ms` : '等待队友'}`;
+  if (score && mpMode === 'versus') {
+    score.textContent = `我 ${net.role === 'host' ? mp.scores.host : mp.scores.guest} : ${net.role === 'host' ? mp.scores.guest : mp.scores.host} 队友`;
+  } else if (score) score.textContent = '🤝 合作';
+}
+
+async function mpOpenRoom(role) {
+  mpEnsureSession();
+  const code = role === 'host' ? makeRoomCode() : normalizeRoomCode(el('mp-code')?.value || '');
+  if (role === 'guest' && code.length !== 4 && code.length !== 8) {
+    mpSetStatus('请输入 4 位房间码', 'warn');
+    return;
+  }
+  mpDisableGyro();
+  try {
+    const relay = (el('mp-relay')?.value || '').trim();
+    try { if (relay) localStorage.setItem('xm-mp-relay', relay); } catch (_) {}
+    await net.open({ code, role, mode: mpMode, build: MP_BUILD, relay });
+    if (role === 'host') {
+      el('mp-code').value = code;
+      mpSetStatus(`房间 ${code} 已创建，把邀请链接发给队友`, 'ok');
+      mpEnsureSession().setupHost({ planeId: store.plane, mode: mpMode });
+    } else {
+      mpSetStatus(`正在加入房间 ${code}…`);
+      mpEnsureSession().setupGuest({ planeId: store.plane });
+      net.sendControl({ kind: 'join', planeId: store.plane });
+    }
+    refreshMpUI();
+  } catch (e) {
+    console.warn('[mp] open', e);
+    mpSetStatus('连接失败，请检查网络后重试', 'warn');
+  }
+}
+
+function mpStartGame() {
+  if (!net.room || net.role !== 'host') return;
+  if (!net.connected) {
+    mpSetStatus('等待队友加入后再开始', 'warn');
+    return;
+  }
+  net.sendControl({
+    kind: 'start', mode: mpMode, planeId: store.plane,
+    store: {
+      map: store.map, mode: store.mode, mission: store.mission,
+      weather: store.weather, hour: store.hour,
+      enemyEnabled: store.enemyEnabled, enemyLevel: store.enemyLevel, plane: store.plane
+    }
+  });
+  show('menu', false);
+  startMission();
+  voice.say('双人飞行开始', { priority: true });
+}
+
+function mpStop() {
+  net.close();
+  mp?.reset();
+  show('mp-hud', false);
+  mpSetStatus('已退出房间，可继续单人飞行');
+  refreshMpUI();
+}
+
+bindTap('mp-coop', () => { mpMode = 'coop'; refreshMpUI(); });
+bindTap('mp-versus', () => { mpMode = 'versus'; refreshMpUI(); });
+bindTap('mp-create', () => mpOpenRoom('host'));
+bindTap('mp-join', () => mpOpenRoom('guest'));
+bindTap('mp-start', () => mpStartGame());
+bindTap('mp-leave', () => mpStop());
+bindTap('mp-copy', async () => {
+  const url = inviteUrl(net.roomCode);
+  try {
+    await navigator.clipboard.writeText(url);
+    showAlert('邀请链接已复制，发给队友打开即可', 1800);
+  } catch (_) {
+    showAlert(url, 4000);
+  }
+});
+
 function updateGroundHUD() {
   if (!ground?.active) return;
   refreshControlModeUI();
@@ -3129,7 +3583,7 @@ function updateGroundHUD() {
   const wpad = el('vehicle-fire-pad');
   const wcfg = ground.mode === 'vehicle' ? ground.vehicleCfg : null;
   const hasWeapon = !!wcfg?.weapon;
-  wpad?.classList.toggle('hidden', !hasWeapon);
+  wpad?.classList.toggle('hidden', ground.mode !== 'vehicle');
   if (wbtn) {
     wbtn.classList.toggle('hidden', !hasWeapon);
     if (hasWeapon) {
@@ -3160,10 +3614,24 @@ function updateGroundHUD() {
     const cdBar = el('vw-cd');
     if (cdBar) cdBar.style.width = hasWeapon && cd > 0 ? `${Math.round(cd / cdMax * 100)}%` : '0%';
     const status = el('vw-status');
-    if (status && hasWeapon) {
+    if (status) {
       const lock = ground.lastAim?.target;
-      status.textContent = lock ? `🎯 已锁定 ${lock.name}` : `${wcfg.weaponName || '武器'}待命 · 射程 ${wcfg.range || 600}m`;
-      status.classList.toggle('locked', !!lock);
+      if (hasWeapon) {
+        status.textContent = lock ? `🎯 已锁定 ${lock.name}` : `${wcfg.weaponName || '武器'}待命 · 射程 ${wcfg.range || 600}m`;
+        status.classList.toggle('locked', !!lock);
+      } else {
+        status.textContent = st.boostTimer > 0 ? '⚡ 超级加速中' : '车辆待命';
+        status.classList.remove('locked');
+      }
+    }
+    const bbtn = el('btn-vehicle-boost'), bcd = el('vboost-cd');
+    if (bbtn) {
+      const boosting = st.boostTimer > 0;
+      const cooling = st.boostCooldown > 0;
+      bbtn.classList.toggle('cd', cooling && !boosting);
+      const lbl = bbtn.querySelector('.vw-label');
+      if (lbl) lbl.textContent = boosting ? '加速中' : cooling ? `冷却 ${Math.ceil(st.boostCooldown - ground.boostDuration)}s` : '超级加速';
+      if (bcd) bcd.style.width = cooling ? `${Math.round(st.boostCooldown / ground.boostCooldownMax * 100)}%` : '0%';
     }
   }
 }
@@ -3324,18 +3792,38 @@ function tick(now) {
   lastTime = now;
   document.body.classList.toggle('in-ground', phase === 'ground');
   document.body.classList.toggle('in-chute', phase === 'parachute');
-  // 陀螺仪驾驶：手指/键盘输入优先，无手动输入时由设备倾斜接管万向杆
-  if (gyro.active && performance.now() > manualMoveUntil && (phase === 'ground' || phase === 'parachute')) {
+  // 联机客机：不跑任何本地世界/物理逻辑，只上报输入并回放主机快照
+  if (mp?.active && mp.role === 'guest' && phase === 'flying' && flight) {
+    mp.updateGuestInput(dt);
+    missiles?.updateBursts(dt);
+    updateCamera(dt);
+    updateHudButtons();
+    mpUpdateHud();
+    updateAdaptiveResolution(dt);
+    renderer.render(scene, camera);
+    return;
+  }
+  // 陀螺仪驾驶：手指/键盘输入优先，无手动输入时由设备倾斜接管飞机与汽车的万向杆
+  if (gyro.active && performance.now() > manualMoveUntil) {
     const gi = gyro.getInput();
-    ground?.setMove(gi.dx, gi.dy);
-    chute?.setSteer(gi.dx, gi.dy);
+    if (phase === 'ground' || phase === 'parachute') {
+      ground?.setMove(gi.dx, gi.dy);
+      chute?.setSteer(gi.dx, gi.dy);
+    } else if (phase === 'flying' && flight && !crashed) {
+      const roll = gi.dx * 0.65;
+      const pitch = -gi.dy * 0.65; // 前倾推杆低头，后仰拉杆抬头
+      flight.rollInput = roll;
+      flight.pitchInput = pitch;
+      flight.manualInput = Math.abs(roll) + Math.abs(pitch) > 0.08;
+      if (cockpit?.knob) cockpit.knob.style.transform = `translate(${gi.dx * 28}px, ${gi.dy * 28}px)`;
+    }
   }
 
   if (phase === 'flying' && flight) {
     flightElapsed += dt;
     if (store.restMinutes > 0 && flightElapsed > store.restMinutes * 60) {
       pauseGame('rest');
-      voice.say('飞行时间较长，请休息眼睛', { force: true });
+      voice.say('飞行时间较长，请休息眼睛', { priority: true });
       show('rest-modal', true);
     }
     accumulator += dt;
@@ -3395,14 +3883,14 @@ function tick(now) {
       }
       updateMission(dt);
       sampleFlight(flightLog, flightElapsed, flight);
-      const mp = missionState?.phase;
-      if (mp && mp !== flightLog.lastPhase) {
-        flightLog.lastPhase = mp;
+      const missionPhase = missionState?.phase;
+      if (missionPhase && missionPhase !== flightLog.lastPhase) {
+        flightLog.lastPhase = missionPhase;
         const labels = {
           takeoff: '开始滑跑', climb: '离地爬升', cruise: '进入巡航',
           approach: '开始进近', landing: '最终进近', rollout: '接地滑跑'
         };
-        if (labels[mp]) markEvent(flightLog, flightElapsed, labels[mp]);
+        if (labels[missionPhase]) markEvent(flightLog, flightElapsed, labels[missionPhase]);
       }
       if (aircraft) {
         aircraft.root.position.copy(flight.pos);
@@ -3421,6 +3909,7 @@ function tick(now) {
       thunder: store.weather === 'storm'
     });
     world.update(dt, flight.pos, camera.position);
+    mp?.updateHost?.(dt, now);
     if (missiles) missiles.update(dt);
     if (enemy) {
       const ps = enemyPlayerState();
@@ -3519,6 +4008,8 @@ async function init() {
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1')) {
     navigator.serviceWorker.register('./sw.js', { scope: './' }).catch(() => {});
   }
+  sanitizeSelection(store);
+  renderGrowthPanel();
   updateMenuScale();
   const qKey = applyQualityTier(store.quality);
   adaptiveRes.max = QUALITY_PRESET.maxDpr;
@@ -3562,6 +4053,14 @@ async function init() {
   await nextFrame();
   show('loading', false);
   checkOrientation();
+  // 邀请链接 ?room=XXXX：自动切到联机 Tab 并预填房间码，不自动加入避免误连
+  try { const savedRelay = localStorage.getItem('xm-mp-relay'); if (savedRelay && el('mp-relay')) el('mp-relay').value = savedRelay; } catch (_) {}
+  const inviteCode = normalizeRoomCode(new URLSearchParams(location.search).get('room') || '');
+  if (inviteCode) {
+    document.querySelector('.menu-tab[data-tab="multiplayer"]')?.click();
+    el('mp-code').value = inviteCode;
+    mpSetStatus(`检测到房间 ${inviteCode}，点「加入房间」即可与队友联机`, 'ok');
+  }
   requestAnimationFrame(tick);
 }
 
@@ -3958,6 +4457,8 @@ window.__previewDebug = () => ({
   kind: hangar?.previewKind,
   current: hangar?.current?.id || null,
   badge: document.getElementById('preview-badge')?.textContent,
+  startBtnVisible: !document.getElementById('start-btn')?.classList.contains('hidden'),
+  launchHintVisible: !document.getElementById('launch-hint')?.classList.contains('hidden'),
   specs: [1, 2, 3, 4].map(i => document.getElementById(`spec-k${i}`)?.textContent + ':' + document.getElementById(['spec-span', 'spec-len', 'spec-cruise', 'spec-vr'][i - 1])?.textContent),
   objects: hangar?.planeHolder?.children?.[0]?.children?.length || 0,
   offsetY: hangar?.planeHolder?.children?.[0]?.position?.y ?? 0,
@@ -4332,3 +4833,42 @@ window.__crashReason = (reason = '被敌军导弹击落') => {
   triggerCrash(reason);
   return { kicker: el('crash-kicker')?.textContent, title: el('crash-title')?.textContent, desc: el('crash-modal')?.querySelector('p')?.textContent };
 };
+window.__trafficStageDebug = () => ({
+  phase, flightElapsed: +flightElapsed.toFixed(1), clock: +world?.traffic?.clock?.toFixed(2),
+  planes: (world?.traffic?.planes || []).slice(0, 6).map(p => ({
+    name: p.ref.name, stage: p.stage, hp: p.hp, alive: p.alive,
+    y: +p.y.toFixed(1), pitch: +(p.holder.rotation.x || 0).toFixed(3),
+    roll: +(p.holder.rotation.z || 0).toFixed(3),
+    descentRate: +(p.descentRate || 0).toFixed(1),
+    falling: p.falling ? +p.falling.t.toFixed(2) : null,
+    visible: p.holder.visible
+  })),
+  bursts: (missiles?.bursts || []).map(b => ({ age: +b.age.toFixed(2), duration: b.duration, parts: b.parts.length }))
+});
+window.__trafficStep = (dt = 0.05) => { world?.traffic?.update(dt, null); return window.__trafficStageDebug(); };
+window.__hitTraffic = (index = 0, damage = 1) => {
+  const p = world?.traffic?.planes?.[index];
+  if (!p) return null;
+  const res = applyTargetDamage(p.ref, damage, p.holder.position.clone(), 'gun');
+  return { ...res, y: +p.y.toFixed(1), falling: !!p.falling };
+};
+window.__growthDebug = () => ({
+  unlockAll: !!store.unlockAll, growthEnabled: !!store.growthEnabled,
+  points: store.points || 0, totalPoints: store.totalPoints || 0,
+  tier: tierForPoints(store.totalPoints || 0).level,
+  unlockedCount: unlockedKeys(store).size,
+  planeLocked: GROWTH_ITEMS.filter(i => i.kind === 'planes' && !isUnlocked(store, 'planes', i.id)).map(i => i.id),
+  mpLocked: !isUnlocked(store, 'features', 'mp'),
+  resetArmed: !el('parent-reset-confirm')?.classList.contains('hidden')
+});
+window.__mpDebug = () => ({
+  net: net.debug(),
+  mp: mp?.debug() || null,
+  snapAcc: mp?.snapAcc ?? null,
+  phase,
+  mode: mpMode,
+  hud: el('mp-hud')?.classList.contains('hidden') ? 'hidden' : 'visible',
+  gyroDisabled: el('ctrl-gyro')?.classList.contains('disabled'),
+  vehicleBoost: ground ? { timer: +ground.boostTimer.toFixed(2), cd: +ground.boostCooldown.toFixed(2), speed: +ground.speed.toFixed(1) } : null
+});
+window.__voiceDebug = () => ({ lastText: voice.lastText, minGap: voice.minGap, enabled: voice.enabled });

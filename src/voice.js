@@ -7,6 +7,7 @@ export class VoiceGuide {
     this.pitch = 0.96;
     this.lastText = '';
     this.lastTime = 0;
+    this.minGap = 1500;   // 两次发声最短间隔，避免连串提示打断与反复播报
     this.subtitleEl = document.getElementById('guide-text');
     this.subtitleHost = document.getElementById('hud-top-center');
     this.subtitleTimer = null;
@@ -38,7 +39,12 @@ export class VoiceGuide {
   say(text, { force = false, priority = false, subtitleOnly = false } = {}) {
     if (!text) return;
     const now = performance.now();
-    if (!force && text === this.lastText && now - this.lastTime < 4000) return;
+    // 相同文案 4 秒内不重复；不同文案也受最短间隔约束，只保留字幕
+    if (text === this.lastText && now - this.lastTime < 4000) return;
+    if (!priority && now - this.lastTime < this.minGap) {
+      this.subtitle(text);
+      return;
+    }
     this.lastText = text;
     this.lastTime = now;
     this.subtitle(text);

@@ -18,6 +18,7 @@ export class TrafficSystem {
     scene.add(this.root);
     this.clock = 0;
     this.planes = [];
+    this.onCrash = null; // 击落坠地回调：(pos, ref) => 长余焰爆炸
     this._buildRoutes();
     this.ready = this._loadModels();
   }
@@ -320,22 +321,62 @@ export class TrafficSystem {
     return { destroyed: false, stage: p.stage, hp: p.hp, maxHp: p.maxHp };
   }
 
-  /** 击落/撞毁一架 AI 航班，5 秒后自动补班 */
+  /** 击落/撞毁一架 AI 航班：先明显失控下坠再爆炸，坠幕后 5 秒自动补班 */
   destroy(target) {
     const p = this.planes.find(x => x.ref === target || x === target);
     if (!p || !p.alive) return false;
-    this.fx?.remove(p.ref.id);
     p.alive = false;
     p.ref.alive = false;
-    p.holder.visible = false;
-    p.respawnAt = this.clock + 5;
-    p.initialized = false;
+    p.hp = 0;
+    p.ref.hp = 0;
+    p.stage = 3;
+    p.ref.stage = 3;
+    // 客机被击落：保留机体与火焰，播放一段俯冲翻滚的下坠动画后再爆开
+    p.falling = {
+      t: 0,
+      duration: 2.6,
+      vy: -16,
+      yaw: p.yaw,
+      roll: p.roll || 0,
+      spin: (Math.random() < 0.5 ? -1 : 1) * (0.55 + Math.random() * 0.35)
+    };
+    this.fx?.setStage(p.ref, p.holder, 2, { y: 2.2, scale: 2.1 });
+    p.holder.visible = true;
     return true;
+  }
+
+  _updateFalling(p, dt, focus) {
+    const f = p.falling;
+    f.t += dt;
+    const s = this._sample(p.route, this.clock);
+    const ground = this.getHeight ? this.getHeight(s.x, s.z) : 0;
+    f.vy -= 36 * dt;
+    p.y += f.vy * dt;
+    const dive = Math.min(1, f.t / 1.4);
+    const pitch = -0.18 - dive * 0.92;
+    const roll = f.roll + f.spin * f.t * (0.6 + dive * 0.8);
+    const yaw = f.yaw + f.spin * f.t * 0.22;
+    p.holder.position.set(s.x, p.y, s.z);
+    p.holder.rotation.set(pitch, yaw, roll, 'YXZ');
+    p.holder.visible = !focus || Math.hypot(s.x - focus.x, s.z - focus.z) < 24000;
+    if (p.y <= ground + 8 || f.t >= f.duration) {
+      const pos = p.holder.position.clone();
+      this.fx?.remove(p.ref.id);
+      p.holder.visible = false;
+      p.falling = null;
+      p.respawnAt = this.clock + 5;
+      p.initialized = false;
+      this.onCrash?.(pos, p.ref);
+    }
   }
 
   update(dt, focus) {
     this.clock += dt;
     for (const p of this.planes) {
+      if (p.falling) {
+        this._updateFalling(p, dt, focus);
+        continue;
+      }
       if (!p.alive) {
         if (this.clock >= p.respawnAt) {
           p.alive = true;
@@ -344,21 +385,36 @@ export class TrafficSystem {
           p.stage = 0;
           p.ref.hp = p.hp;
           p.ref.stage = 0;
+          p.descentRate = 0;
+          p.pitch = 0;
+          p.roll = 0;
           p.initialized = false;
         } else continue;
       }
       const s = this._sample(p.route, this.clock);
       const ground = this.getHeight ? this.getHeight(s.x, s.z) : 0;
       const targetY = Math.max(p.route.alt, ground + 420);
-      p.y = p.initialized ? p.y + (targetY - p.y) * Math.min(1, dt * 0.9) : targetY;
+      if (p.stage >= 2) {
+        // 第二次命中（着火）：缓慢失控下降，机头微低、轻微摇摆，仍沿航线前进
+        p.descentRate = Math.min(30, (p.descentRate || 0) + 7 * dt);
+        p.y = p.initialized ? Math.max(ground + 20, p.y - p.descentRate * dt) : targetY;
+        if (p.y <= ground + 20.5) p.descentRate = 0;
+      } else {
+        p.y = p.initialized ? p.y + (targetY - p.y) * Math.min(1, dt * 0.9) : targetY;
+        p.descentRate = 0;
+      }
       const yaw = Math.atan2(-s.vx, -s.vz);
       let dyaw = yaw - p.yaw;
       while (dyaw > Math.PI) dyaw -= Math.PI * 2;
       while (dyaw < -Math.PI) dyaw += Math.PI * 2;
       const bank = THREE.MathUtils.clamp(-dyaw / Math.max(dt, 0.016) * 0.35, -0.30, 0.30);
       p.yaw = p.initialized ? p.yaw + dyaw * Math.min(1, dt * 6) : yaw;
+      const pitch = p.stage >= 2 ? -0.13 - Math.min(0.12, (p.descentRate || 0) * 0.004) : 0;
+      const roll = p.stage >= 2 ? Math.sin(this.clock * 1.4 + p.route.phase) * 0.10 : bank;
+      p.pitch = pitch;
+      p.roll = roll;
       p.holder.position.set(s.x, p.y, s.z);
-      p.holder.rotation.set(0, p.yaw, bank, 'YXZ');
+      p.holder.rotation.set(pitch, p.yaw, roll, 'YXZ');
       p.initialized = true;
       // 远处不渲染，省 drawCalls；航线逻辑仍继续推进
       const visible = !focus || Math.hypot(s.x - focus.x, s.z - focus.z) < 24000;

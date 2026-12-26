@@ -32,6 +32,10 @@ export class GroundMode {
     this.vehicleCfg = null;
     this.selfTarget = null;
     this.speed = 0;
+    this.boostTimer = 0;      // 车辆超级加速剩余时长
+    this.boostCooldown = 0;   // 车辆超级加速冷却
+    this.boostDuration = 3.2;
+    this.boostCooldownMax = 11;
     this.move = { dx: 0, dy: 0 };
     this.yaw = 0;      // 人物朝向（模型机头 -Z）
     this.camYaw = 0;   // 相机环绕角，与人物朝向解耦
@@ -84,6 +88,7 @@ export class GroundMode {
       fireMidMat: createFireMaterial({ hot: '#ffe39a', mid: '#ff7e1c', cool: '#b62a08', opacity: 0.82 }),
       fireOuterMat: createFireMaterial({ hot: '#ffae45', mid: '#e64a12', cool: '#7a1a06', opacity: 0.55 }),
       smokeMat: new THREE.MeshBasicMaterial({ color: '#d7dde3', transparent: true, opacity: 0.5, depthWrite: false }),
+      boostMat: new THREE.MeshBasicMaterial({ color: '#ffb240', transparent: true, opacity: 0.92, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
       tracerMat: new THREE.MeshBasicMaterial({ color: '#ffe08a', transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
       blastMat: new THREE.MeshBasicMaterial({ color: '#ffb347', transparent: true, opacity: 0.9, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }),
       ringMat: new THREE.MeshBasicMaterial({ color: '#ffd9a0', transparent: true, opacity: 0.85, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide, toneMapped: false }),
@@ -156,6 +161,8 @@ export class GroundMode {
     this.active = true;
     this.mode = 'walk';
     this.speed = 0;
+    this.boostTimer = 0;
+    this.boostCooldown = 0;
     this.move = { dx: 0, dy: 0 };
     this.driven = null;
     this.driveOrig = null;
@@ -256,6 +263,8 @@ export class GroundMode {
     if (this.driven) this.exitVehicle();
     this.active = false;
     this.character.visible = false;
+    this.boostTimer = 0;
+    this.boostCooldown = 0;
     this.move = { dx: 0, dy: 0 };
     this.prompt = '';
     this.canAct = false;
@@ -356,7 +365,22 @@ export class GroundMode {
   /* ================= 人物战斗动作：跳跃 / 打击 / 开枪 / 燃烧瓶 / 手榴弹 ================= */
 
   getHudState() {
-    return { hp: this.hp, maxHp: this.maxHp, airborne: this.airborne, cd: { ...this.cd } };
+    return {
+      hp: this.hp, maxHp: this.maxHp, airborne: this.airborne,
+      boostTimer: this.boostTimer, boostCooldown: this.boostCooldown,
+      cd: { ...this.cd }
+    };
+  }
+
+  /** 车辆超级加速：仅驾驶中可用，持续 3.2 秒，冷却 11 秒 */
+  activateBoost() {
+    if (!this.active || this.mode !== 'vehicle' || !this.driven) return { ok: false, reason: 'not-vehicle' };
+    if (this.boostTimer > 0) return { ok: false, reason: 'active' };
+    if (this.boostCooldown > 0) return { ok: false, reason: 'cooldown' };
+    this.boostTimer = this.boostDuration;
+    this.boostCooldown = this.boostDuration + this.boostCooldownMax;
+    this.onEvent?.('boost', { name: this.vehicleCfg?.name || '车辆' });
+    return { ok: true };
   }
 
   /** 供 HUD / 调试 / 键盘调用的统一动作入口；返回 { kind, msg?, sfx?, sfx2? } */
@@ -902,6 +926,14 @@ export class GroundMode {
     this.puffs.push({ mesh, age: 0, life: 0.55 });
   }
 
+  _spawnBoostFlame(pos) {
+    const mesh = new THREE.Mesh(this.fx.puffGeo, this.fx.boostMat);
+    mesh.position.copy(pos);
+    mesh.scale.setScalar(0.7 + Math.random() * 0.45);
+    this.scene.add(mesh);
+    this.puffs.push({ mesh, age: 0, life: 0.22, boost: true });
+  }
+
   /** 冷却、无敌时间、投掷物 / 火焰 / 爆炸 / 曳光的逐帧推进 */
   _updateCombat(dt, gh) {
     for (const k of Object.keys(this.cd)) if (this.cd[k] > 0) this.cd[k] = Math.max(0, this.cd[k] - dt);
@@ -1032,8 +1064,13 @@ export class GroundMode {
     for (let i = this.puffs.length - 1; i >= 0; i--) {
       const p = this.puffs[i];
       p.age += dt;
-      p.mesh.scale.setScalar(0.35 + p.age * 1.6);
-      p.mesh.position.y += dt * 0.5;
+      if (p.boost) {
+        p.mesh.scale.setScalar(Math.max(0.05, 0.95 - p.age * 3.2));
+        p.mesh.position.y += dt * 0.25;
+      } else {
+        p.mesh.scale.setScalar(0.35 + p.age * 1.6);
+        p.mesh.position.y += dt * 0.5;
+      }
       if (p.age >= p.life) { this.scene.remove(p.mesh); this.puffs.splice(i, 1); }
     }
 
@@ -1091,6 +1128,7 @@ export class GroundMode {
     this.driven = null;
     this.driveOrig = null;
     this.vehicleCfg = null;
+    this.boostTimer = 0;
     this.selfTarget = null;
     this.lastAim = null;
     this.mode = 'walk';
@@ -1146,11 +1184,14 @@ export class GroundMode {
     this._updateCombat(dt, gh);
 
     if (this.mode === 'vehicle' && this.driven) {
+      this.boostTimer = Math.max(0, this.boostTimer - dt);
+      this.boostCooldown = Math.max(0, this.boostCooldown - dt);
+      const boosting = this.boostTimer > 0;
       const cfg = this.vehicleCfg || {};
-      const maxSpeed = cfg.maxSpeed || 18;
-      const accel = cfg.accel || 11;
+      const maxSpeed = (cfg.maxSpeed || 18) * (boosting ? 2.1 : 1);
+      const accel = (cfg.accel || 11) * (boosting ? 2.6 : 1);
       const turnRate = cfg.turnRate || 1.35;
-      const throttle = this.move.dy;   // +1 前进，-1 刹车/倒车
+      const throttle = boosting ? Math.max(this.move.dy, 0.85) : this.move.dy; // 加速期间自动推进
       const steer = this.move.dx;      // +1 右转，-1 左转
       this.speed = clamp(
         this.speed + throttle * accel * dt - Math.sign(this.speed) * 1.8 * dt,
@@ -1166,6 +1207,11 @@ export class GroundMode {
       this._avoidObstacles(p, 2.6);
       p.y = gh(p.x, p.z) + 0.05;
       this.driven.rotation.y = this.yaw;
+      if (boosting && Math.random() < dt * 34) {
+        const bx = p.x + Math.sin(this.yaw) * 3.4 + (Math.random() - 0.5) * 1.2;
+        const bz = p.z + Math.cos(this.yaw) * 3.4 + (Math.random() - 0.5) * 1.2;
+        this._spawnBoostFlame(new THREE.Vector3(bx, p.y + 1.0, bz));
+      }
       // 防空车炮塔持续追踪射程内目标，开火前已对准方向
       this.lastAim = cfg.weapon ? this._aimVehicleTurret(cfg.range || 600) : null;
       // 相机缓慢跟到车身后方，转弯时不会把车甩出画面

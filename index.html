@@ -89,6 +89,10 @@
         <span id="hud-mode" class="mode-badge">L1 小小副驾</span>
         <span id="hud-plane" class="plane-name">A320 客机</span>
       </div>
+      <div id="mp-hud" class="mp-hud-chip hidden">
+        <span id="mp-hud-label">🌐 联机</span>
+        <span id="mp-hud-score" class="mp-score"></span>
+      </div>
     </div>
 
     <div id="hud-top-center" class="hud-top-center">
@@ -349,6 +353,12 @@
         <span class="vw-hint">E / 长按</span>
         <span id="vw-cd" class="vw-cd"></span>
       </button>
+      <button id="btn-vehicle-boost" class="ground-weapon vehicle-boost" aria-label="车辆超级加速">
+        <span class="vw-ico">⚡</span>
+        <span class="vw-label">超级加速</span>
+        <span class="vw-hint">R / 点按</span>
+        <span id="vboost-cd" class="vw-cd"></span>
+      </button>
       <button id="vw-exit" class="g-act vw-exit" aria-label="下车">🚶 下车</button>
     </div>
     <div id="ground-stick" class="ground-stick" aria-label="万向操纵杆">
@@ -383,9 +393,8 @@
               <span class="brand-mark" aria-hidden="true">
                 <svg viewBox="0 0 48 48" width="42" height="42"><path d="M24 3 43 12 43 32 24 45 5 32 5 12Z" fill="none" stroke="currentColor" stroke-width="2"/><path d="M10 27 24 17 38 27" fill="none" stroke="currentColor" stroke-width="2.3" stroke-linecap="round"/><path d="M15 32 24 25 33 32" fill="none" stroke="#ffb54d" stroke-width="2.1" stroke-linecap="round"/><circle cx="24" cy="13" r="2" fill="#ffb54d"/></svg>
               </span>
-              <div>
+              <div class="brand-text">
                 <div class="brand-word small">XIAOMAO <span>AIRPORT</span></div>
-                <h1>飞行训练</h1>
               </div>
             </div>
             <div class="build-tag"><i class="status-dot"></i> LOCAL BUILD · 本地测试</div>
@@ -393,15 +402,18 @@
           <div id="menu-tabs" class="menu-tabs" role="tablist">
             <button class="menu-tab active" data-tab="planes" role="tab"><span class="tab-ico">✈</span><span>飞机</span></button>
             <button class="menu-tab" data-tab="vehicles" role="tab"><span class="tab-ico">🚗</span><span>汽车</span></button>
+            <button class="menu-tab" data-tab="controls" role="tab"><span class="tab-ico">🕹</span><span>操纵</span></button>
             <button class="menu-tab" data-tab="missions" role="tab"><span class="tab-ico">🎯</span><span>任务</span></button>
             <button class="menu-tab" data-tab="enemy" role="tab"><span class="tab-ico">⚔</span><span>敌方</span></button>
             <button class="menu-tab" data-tab="maps" role="tab"><span class="tab-ico">🗺</span><span>地图</span></button>
             <button class="menu-tab" data-tab="weather" role="tab"><span class="tab-ico">🌤</span><span>天气</span></button>
             <button class="menu-tab" data-tab="view" role="tab"><span class="tab-ico">🎥</span><span>视角</span></button>
+            <button class="menu-tab" data-tab="multiplayer" role="tab"><span class="tab-ico">🌐</span><span>联机</span></button>
             <button class="menu-tab" data-tab="parent" role="tab"><span class="tab-ico">⚙</span><span>家长</span></button>
           </div>
           <div class="menu-stars-inline">
             <div class="rail-stat"><span class="rail-stat-label">FLIGHT HOURS</span><span class="rail-stat-val">★ <b id="menu-stars">0</b></span></div>
+            <div id="menu-growth-chip" class="rail-stat growth-chip hidden"><span class="rail-stat-label">GROWTH</span><span class="rail-stat-val">✨ <b id="menu-points">0</b></span></div>
             <button id="badge-btn" class="badge-btn">🏅 成就 <span id="badge-count">0/10</span></button>
           </div>
         </aside>
@@ -434,23 +446,26 @@
 
           <div class="menu-tab-pane" data-tab="vehicles">
             <div class="menu-section">
-              <h2>驾驶操控模式 <span>CONTROL MODE · 移动端可选陀螺仪</span></h2>
+              <h2>选择汽车 <span>GROUND VEHICLES · 直接坐在驾驶座开局</span></h2>
+              <div id="vehicle-list" class="card-row vehicle-grid"></div>
+              <p class="env-hint">选择汽车并开始后，会直接坐进驾驶座；用万向摇杆或手机陀螺仪前进转向，随时可下车走向停放飞机并登机起飞。操纵方式可在「🕹 操纵」Tab 切换。</p>
+            </div>
+          </div>
+
+          <div class="menu-tab-pane" data-tab="controls">
+            <div class="menu-section">
+              <h2>操纵方式 <span>CONTROL MODE · 飞机与汽车通用</span></h2>
               <div class="control-mode-grid">
                 <button id="ctrl-stick" class="pick-card ctrl-mode active" aria-pressed="true">
                   <span class="title">🕹 万向杆</span>
-                  <span class="sub">手指拖动左下方圆盘，支持多点触控</span>
+                  <span class="sub">飞机：拖动驾驶杆控制俯仰与滚转<br/>汽车：拖动左下圆盘前进转向</span>
                 </button>
                 <button id="ctrl-gyro" class="pick-card ctrl-mode" aria-pressed="false">
                   <span class="title">📱 手机陀螺仪</span>
-                  <span class="sub">倾斜手机前进 / 倒车 / 转向</span>
+                  <span class="sub">飞机：前倾推杆 / 后仰拉杆 / 左右滚转<br/>汽车：前倾前进 / 左右倾斜转向</span>
                 </button>
               </div>
-              <p id="ctrl-gyro-status" class="env-hint">选择「手机陀螺仪」会请求动作与方向权限；若设备不支持将自动保持万向杆。</p>
-            </div>
-            <div class="menu-section">
-              <h2>选择汽车 <span>GROUND VEHICLES · 直接坐在驾驶座开局</span></h2>
-              <div id="vehicle-list" class="card-row vehicle-grid"></div>
-              <p class="env-hint">选择汽车并开始后，会直接坐进驾驶座；用万向摇杆或手机陀螺仪前进转向，随时可下车走向停放飞机并登机起飞。</p>
+              <p id="ctrl-gyro-status" class="env-hint">选择「手机陀螺仪」会请求动作与方向权限；手触摇杆或键盘输入时自动优先手动。联机时陀螺仪自动禁用并切回万向杆。</p>
             </div>
           </div>
 
@@ -525,6 +540,42 @@
             </div>
           </div>
 
+          <div class="menu-tab-pane" data-tab="multiplayer">
+            <div class="menu-section">
+              <h2>双人联机 <span>PEER-TO-PEER · 同一链接 · 无需服务器</span></h2>
+              <div class="control-mode-grid">
+                <button id="mp-coop" class="pick-card mp-mode active" aria-pressed="true">
+                  <span class="title">🤝 合作模式</span>
+                  <span class="sub">双人编队，一起打击敌军与空中目标</span>
+                </button>
+                <button id="mp-versus" class="pick-card mp-mode" aria-pressed="false">
+                  <span class="title">⚔ 对抗模式</span>
+                  <span class="sub">互相锁定击落，先得 3 分获胜</span>
+                </button>
+              </div>
+              <div class="mp-box">
+                <div class="mp-room-row">
+                  <input id="mp-relay" class="mp-input relay-input" value="wss://xm-airport-relay.xmjt.workers.dev" placeholder="中继地址（留空使用公共中继）" autocomplete="off" />
+                </div>
+                <div class="mp-room-row">
+                  <input id="mp-code" class="mp-input" maxlength="8" placeholder="4 位房间码" autocomplete="off" />
+                  <button id="mp-create" class="mp-btn">创建房间</button>
+                  <button id="mp-join" class="mp-btn">加入房间</button>
+                </div>
+                <div id="mp-status" class="mp-status">输入房间码加入，或创建房间后把邀请链接发给队友</div>
+                <div id="mp-invite" class="mp-invite hidden">
+                  <span id="mp-invite-code" class="mp-code"></span>
+                  <button id="mp-copy" class="mp-btn">复制邀请链接</button>
+                </div>
+                <div class="mp-room-row">
+                  <button id="mp-start" class="mp-btn primary hidden">开始双人游戏</button>
+                  <button id="mp-leave" class="mp-btn ghost hidden">退出房间</button>
+                </div>
+              </div>
+              <p class="env-hint">两端打开同一个 GitHub 链接即可连接；联机时陀螺仪自动禁用并切回万向杆，单机玩法不受影响。</p>
+            </div>
+          </div>
+
           <div class="menu-tab-pane" data-tab="parent">
             <div class="menu-section">
               <h2>家长控制台 <span>PARENT CONSOLE · 答题进入</span></h2>
@@ -535,7 +586,7 @@
                   <input id="parent-answer" class="parent-input" type="number" inputmode="numeric" placeholder="输入答案" />
                   <button id="parent-ok" class="primary-btn">确认答案</button>
                 </div>
-                <p id="parent-gate-hint" class="env-hint">答对后可调整操作档位、休息提醒与音量；切走再回来需重新答题</p>
+                <p id="parent-gate-hint" class="env-hint">答对后可调整档位、全解锁、成长加分与重置进度；切走再回来需重新答题</p>
               </div>
               <div id="parent-controls" class="parent-controls hidden">
                 <label class="setting-row">操作档位
@@ -556,8 +607,44 @@
                 <label class="setting-row">语音音量
                   <input id="setting-volume" type="range" min="0" max="1" step="0.1" value="0.8" />
                 </label>
+                <label class="setting-row setting-switch">全解锁（跳过成长限制）
+                  <input id="setting-unlock-all" type="checkbox" />
+                  <span class="switch-track"></span>
+                </label>
+                <label class="setting-row setting-switch">成长加分奖励机制
+                  <input id="setting-growth" type="checkbox" />
+                  <span class="switch-track"></span>
+                </label>
+                <div id="growth-panel" class="growth-panel hidden">
+                  <div class="growth-head">
+                    <div><b id="growth-level">🌱 Lv.1 启航小飞侠</b><small id="growth-points">可用 0 分 · 累计 0 分</small></div>
+                    <div class="growth-bar"><i id="growth-bar-fill"></i></div>
+                    <small id="growth-next">再获得 20 分解锁下一阶段</small>
+                  </div>
+                  <div class="growth-award">
+                    <div class="growth-award-title">家长手动加分 <span>完成家务 / 好习惯奖励</span></div>
+                    <div class="growth-quick">
+                      <button class="mp-btn" data-growth-add="5" data-growth-reason="完成家务">+5 家务</button>
+                      <button class="mp-btn" data-growth-add="10" data-growth-reason="整理收纳">+10 整理</button>
+                      <button class="mp-btn" data-growth-add="20" data-growth-reason="额外奖励">+20 奖励</button>
+                    </div>
+                    <div class="growth-custom">
+                      <input id="growth-amount" class="mp-input" type="number" min="1" max="200" placeholder="分值" />
+                      <input id="growth-reason" class="mp-input" maxlength="24" placeholder="奖励原因（如：收拾玩具）" />
+                      <button id="growth-add-btn" class="mp-btn primary">加分</button>
+                    </div>
+                  </div>
+                  <div class="growth-shop-wrap">
+                    <div class="growth-award-title">积分兑换 <span>用可用积分提前解锁单个项目</span></div>
+                    <div id="growth-shop" class="growth-shop"></div>
+                  </div>
+                  <div id="growth-log" class="growth-log"></div>
+                </div>
                 <div class="parent-controls-actions">
-                  <button id="parent-reset" class="link-btn">重置进度与星星</button>
+                  <div class="parent-reset-wrap">
+                    <button id="parent-reset" class="link-btn">重置进度与星星</button>
+                    <button id="parent-reset-confirm" class="link-btn danger hidden">再次点击确认重置（不可撤销）</button>
+                  </div>
                   <button id="parent-save" class="primary-btn">保存设置</button>
                 </div>
               </div>
@@ -572,6 +659,7 @@
       <div class="menu-launch">
         <div id="launch-summary" class="launch-summary"></div>
         <button id="start-btn" class="primary-btn">开始飞行 <span>START FLIGHT</span></button>
+        <div id="launch-hint" class="launch-hint hidden">请先选择「✈ 飞机」或「🚗 汽车」Tab 再开始</div>
       </div>
       <p class="menu-foot">XiaoMao Airport · 仅本地个人测试 · 首页「家长」Tag 答题进入</p>
     </div>

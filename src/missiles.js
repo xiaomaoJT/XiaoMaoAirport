@@ -186,32 +186,34 @@ export class MissileSystem {
         if (this.gunDamageAt.size > 96) this.gunDamageAt.clear();
         const res = applyTargetDamage(hit, 1, hit.position, 'gun');
         this.lastHitResult = res;
-        this.spawnBurst(hit.position, res.destroyed
+        const airlinerKill = res.destroyed && hit.kind === 'traffic';
+        this.spawnBurst(hit.position, airlinerKill ? 0.85 : (res.destroyed
           ? Math.min(1.4, Math.max(0.7, (hit.radius || 8) / 22))
-          : 0.5);
+          : 0.5));
         this.onHit?.(hit, hit.position.clone(), res, 'gun');
       }
     }
     return true;
   }
 
-  /** 在指定位置生成一次轻量卡通爆炸（可多个并存） */
-  spawnBurst(pos, scale = 1) {
+  /** 在指定位置生成一次爆炸（可多个并存）；duration 用于击落大型客机时的长余焰/浓烟 */
+  spawnBurst(pos, scale = 1, duration = 1) {
     const group = new THREE.Group();
     group.position.copy(pos);
-    const s = THREE.MathUtils.clamp(scale, 0.7, 1.8);
+    const s = THREE.MathUtils.clamp(scale, 0.7, 2.4);
+    const d = Math.max(0.6, duration);
     const parts = [];
     const core = new THREE.Mesh(this.burstGeo, new THREE.MeshBasicMaterial({
       color: '#ffd05a', transparent: true, opacity: 0.95, depthWrite: false
     }));
     group.add(core);
-    parts.push({ mesh: core, vel: new THREE.Vector3(), from: 0.4 * s, to: 13 * s, life: 0.9 });
+    parts.push({ mesh: core, vel: new THREE.Vector3(), from: 0.4 * s, to: 13 * s, life: 0.9 * d, drag: 0.8, gravity: 16 });
     const halo = new THREE.Mesh(this.burstGeo, new THREE.MeshBasicMaterial({
       color: '#ff6b2b', transparent: true, opacity: 0.6, depthWrite: false
     }));
     group.add(halo);
-    parts.push({ mesh: halo, vel: new THREE.Vector3(), from: 0.6 * s, to: 18 * s, life: 1.2 });
-    for (let i = 0; i < 14; i++) {
+    parts.push({ mesh: halo, vel: new THREE.Vector3(), from: 0.6 * s, to: 18 * s, life: 1.2 * d, drag: 0.8, gravity: 16 });
+    for (let i = 0; i < (d > 1.5 ? 22 : 14); i++) {
       const a = Math.random() * Math.PI * 2;
       const e = (Math.random() - 0.2) * 1.3;
       const sp = (20 + Math.random() * 28) * s;
@@ -222,11 +224,32 @@ export class MissileSystem {
       parts.push({
         mesh: spark,
         vel: new THREE.Vector3(Math.cos(a) * Math.cos(e) * sp, Math.sin(e) * sp + 8, Math.sin(a) * Math.cos(e) * sp),
-        from: 1, to: 0.15, life: 0.9 + Math.random() * 0.7
+        from: 1, to: 0.15, life: (0.9 + Math.random() * 0.7) * d, drag: 0.8, gravity: 16
       });
     }
+    if (d > 1.5) {
+      // 击落大型客机：叠加缓慢膨胀的火球与黑烟，让爆炸余韵明显多持续一会
+      for (let i = 0; i < 10; i++) {
+        const a = Math.random() * Math.PI * 2;
+        const e = (Math.random() - 0.3) * 1.1;
+        const isSmoke = i >= 4;
+        const puff = new THREE.Mesh(this.burstGeo, new THREE.MeshBasicMaterial({
+          color: isSmoke ? (i % 2 ? '#3a3f45' : '#2a2e33') : '#ff8a28',
+          transparent: true, opacity: isSmoke ? 0.66 : 0.85, depthWrite: false
+        }));
+        group.add(puff);
+        parts.push({
+          mesh: puff,
+          vel: new THREE.Vector3(Math.cos(a) * (9 + Math.random() * 16) * s, (Math.sin(e) * 12 + 9) * s, Math.sin(a) * (9 + Math.random() * 16) * s),
+          from: 2.2 * s, to: (isSmoke ? 34 : 24) * s,
+          life: (isSmoke ? 3.4 : 2.4) * Math.min(d / 3, 1.35),
+          drag: 0.45, gravity: isSmoke ? -2 : 4,
+          baseOpacity: isSmoke ? 0.66 : 0.85
+        });
+      }
+    }
     this.root.add(group);
-    this.bursts.push({ group, parts, age: 0 });
+    this.bursts.push({ group, parts, age: 0, duration: d });
   }
 
   _pickTarget(m, maxDist = LOCK_RANGE, minCos = LOCK_COS) {
@@ -306,9 +329,10 @@ export class MissileSystem {
       if (m.target && m.target.alive && m.target.position.distanceTo(m.pos) < fuse) hit = m.target;
       if (hit) {
         const res = applyTargetDamage(hit, m.damage || 1, m.pos, 'missile');
-        this.spawnBurst(m.pos, res.destroyed
+        const airlinerKill = res.destroyed && hit.kind === 'traffic';
+        this.spawnBurst(m.pos, airlinerKill ? 1.0 : (res.destroyed
           ? Math.min(1.8, Math.max(0.9, (hit.radius || 12) / 22))
-          : (hit.kind === 'landmark' ? 1.25 : 0.75));
+          : (hit.kind === 'landmark' ? 1.25 : 0.75)));
         this.lastHitResult = res;
         this.onHit?.(hit, m.pos.clone(), res, 'missile');
       }
@@ -324,7 +348,11 @@ export class MissileSystem {
       }
     }
 
-    // 更新爆裂特效
+    this.updateBursts(dt);
+  }
+
+  /** 单独更新爆裂特效：联机客机端只回放爆炸，不推进本地物理/导弹 */
+  updateBursts(dt) {
     for (let i = this.bursts.length - 1; i >= 0; i--) {
       const b = this.bursts[i];
       b.age += dt;
@@ -337,9 +365,10 @@ export class MissileSystem {
         const e = 1 - Math.pow(1 - t, 3);
         p.mesh.scale.setScalar(p.from + (p.to - p.from) * e);
         p.mesh.position.addScaledVector(p.vel, dt);
-        p.vel.y -= 16 * dt;
-        p.vel.multiplyScalar(1 - dt * 0.8);
-        p.mesh.material.opacity = (p.mesh.material.color.getHex() === 0xff6b2b ? 0.6 : 1) * (1 - t * t);
+        p.vel.y -= (p.gravity ?? 16) * dt;
+        p.vel.multiplyScalar(Math.max(0, 1 - dt * (p.drag ?? 0.8)));
+        const base = p.baseOpacity ?? (p.mesh.material.color.getHex() === 0xff6b2b ? 0.6 : 1);
+        p.mesh.material.opacity = base * (1 - t * t);
       }
       if (!alive) {
         this.root.remove(b.group);
