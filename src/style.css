@@ -2221,7 +2221,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
    Safari 下撑出圆角背景（表现为「胶囊没有包住文字」） */
 .env-chip, .env-pill, .enemy-count-chip, .range-hint, .mode-badge,
 .alert-banner, .threat-bar, .stall-warn, .nav-status, .badge-toast.in-stack,
-.quick-land-btn, .phase-banner, .gyro-chip, .mp-hud-chip, .preview-badge {
+.damage-warning, .quick-land-btn, .phase-banner, .gyro-chip, .mp-hud-chip, .preview-badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2409,3 +2409,81 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
   .throttle-handle { height: 18px; margin-bottom: -9px; }
   .rev-btn { margin-top: 5px; padding: 4px 1px; font-size: 8px; gap: 1px; }
 }
+
+/* ============================================================
+   16. 本机战损告警：冒烟琥珀 / 起火红色呼吸，与敌机战损阶段统一
+   ============================================================ */
+.damage-warning {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: max-content; max-width: 100%;
+  padding: 5px 12px; border-radius: 8px;
+  font-size: 11px; font-weight: 700; line-height: 1.35; white-space: nowrap;
+  color: #ffd79a; background: rgba(120, 66, 18, 0.78);
+  border: 1px solid rgba(255, 181, 77, 0.65);
+  box-shadow: 0 0 14px rgba(255, 181, 77, 0.24);
+}
+.damage-warning.critical {
+  color: #ffdede; background: rgba(150, 28, 40, 0.84);
+  border-color: rgba(255, 97, 115, 0.78);
+  box-shadow: 0 0 18px rgba(255, 97, 115, 0.38);
+  animation: damage-pulse 1s ease-in-out infinite;
+}
+@keyframes damage-pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.68; } }
+@media (max-height: 500px) and (orientation: landscape) {
+  .damage-warning { font-size: 10px; padding: 3px 8px; }
+}
+
+/* ============================================================
+   17. 首页机型分类切换 + 语音音色选择
+   ============================================================ */
+.plane-cat-list {
+  display: flex; flex-wrap: wrap; gap: 6px;
+  margin: 0 0 10px; padding: 0;
+}
+.plane-cat-btn {
+  display: inline-flex; align-items: center; gap: 6px;
+  padding: 5px 10px; border-radius: 8px;
+  font: 600 11.5px/1.3 var(--sans);
+  color: rgba(226, 240, 255, 0.78);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(130, 190, 240, 0.2);
+  cursor: pointer; transition: background .15s, border-color .15s, color .15s;
+  white-space: nowrap;
+}
+.plane-cat-btn small {
+  font: 600 10px/1 var(--mono);
+  color: rgba(180, 215, 245, 0.65);
+  padding: 1px 4px; border-radius: 4px;
+  background: rgba(0, 0, 0, 0.22);
+}
+.plane-cat-btn:hover { background: rgba(56, 214, 255, 0.12); border-color: rgba(56, 214, 255, 0.45); }
+.plane-cat-btn.active {
+  color: #05212b; border-color: var(--cyan);
+  background: linear-gradient(135deg, #7fe9ff, #38d6ff);
+  box-shadow: 0 0 12px rgba(56, 214, 255, 0.28);
+}
+.plane-cat-btn.active small { color: #05333f; background: rgba(0, 0, 0, 0.1); }
+
+.voice-grid {
+  display: flex; flex-direction: column; gap: 8px;
+  padding-right: 6px; padding-bottom: 12px;
+}
+.voice-card { min-width: 0; width: 100%; flex: 0 0 auto; }
+.voice-card .title { display: flex; align-items: center; gap: 8px; }
+.voice-ico {
+  display: inline-flex; align-items: center; justify-content: center;
+  width: 22px; height: 22px; border-radius: 6px;
+  font-size: 14px; font-style: normal;
+  background: rgba(255, 255, 255, 0.08);
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .plane-cat-list { gap: 4px; margin-bottom: 6px; }
+  .plane-cat-btn { padding: 4px 8px; font-size: 10.5px; }
+}
+
+/* 陀螺仪授权与校准 */
+.gyro-auth-row {
+  display: flex; flex-wrap: wrap; gap: 8px;
+  margin: 10px 0 6px;
+}
+.gyro-auth-row .mp-btn { flex: 0 0 auto; }

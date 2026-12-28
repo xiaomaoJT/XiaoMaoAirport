@@ -1,5 +1,18 @@
 import * as THREE from 'three';
 
+/** 维修点中央的绿色十字标记（始终面向镜头，便于远距离辨认） */
+function crossTexture() {
+  const c = document.createElement('canvas');
+  c.width = c.height = 64;
+  const g = c.getContext('2d');
+  g.fillStyle = '#eafff4';
+  g.fillRect(26, 8, 12, 48);
+  g.fillRect(8, 26, 48, 12);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+
 /**
  * 补给点系统（弹药 / 燃油 / 维修 共用点位）：
  *  - 简单：不生成补给点，弹药无限
@@ -31,6 +44,22 @@ export class SupplySystem {
       blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
     });
     this.coreMat = new THREE.MeshBasicMaterial({ color: '#fff3b0', toneMapped: false });
+    // 少量机体维修点：绿色光环 + 十字标识，与密集琥珀色弹药环区分
+    this.repairRingMat = new THREE.MeshStandardMaterial({
+      color: '#4ef2a8', emissive: '#22c987', emissiveIntensity: 0.95,
+      roughness: 0.3, metalness: 0.35
+    });
+    this.repairInnerMat = new THREE.MeshBasicMaterial({ color: '#d6ffec', toneMapped: false });
+    this.repairBeamMat = new THREE.MeshBasicMaterial({
+      color: '#4ef2a8', transparent: true, opacity: 0.18,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
+    });
+    this.repairCoreMat = new THREE.MeshBasicMaterial({ color: '#9effd2', toneMapped: false });
+    this.crossTex = crossTexture();
+    this.crossMat = new THREE.SpriteMaterial({
+      map: this.crossTex, color: '#eafff4', transparent: true,
+      depthWrite: false, toneMapped: false
+    });
 
     this.points = [];       // 固定点（机场 + 空中网格）
     this.dynamic = [];      // 动态点（主机权威，随玩家航向刷新）
@@ -39,6 +68,7 @@ export class SupplySystem {
     this._seed = 20261226;
     this._cooldown = 0;
     this._dynTimer = 0;
+    this._repairSpawnCd = 0;
   }
 
   _rand() {
@@ -47,24 +77,31 @@ export class SupplySystem {
   }
 
   _makePoint(x, y, z, kind, radius = 260) {
+    const isRepair = kind === 'repair';
     const group = new THREE.Group();
     group.position.set(x, y, z);
-    const ring = new THREE.Mesh(this.ringGeo, this.ringMat);
+    const ring = new THREE.Mesh(this.ringGeo, isRepair ? this.repairRingMat : this.ringMat);
     ring.rotation.x = Math.PI / 2;
-    const inner = new THREE.Mesh(this.innerGeo, this.innerMat);
+    const inner = new THREE.Mesh(this.innerGeo, isRepair ? this.repairInnerMat : this.innerMat);
     inner.rotation.x = Math.PI / 2;
-    const beam = new THREE.Mesh(this.beamGeo, this.beamMat);
+    const beam = new THREE.Mesh(this.beamGeo, isRepair ? this.repairBeamMat : this.beamMat);
     beam.position.y = 110;
-    const core = new THREE.Mesh(this.coreGeo, this.coreMat);
+    const core = new THREE.Mesh(this.coreGeo, isRepair ? this.repairCoreMat : this.coreMat);
     core.position.y = 18;
     group.add(ring, inner, beam, core);
-    if (kind === 'ground') {
+    let cross = null;
+    if (isRepair) {
+      cross = new THREE.Sprite(this.crossMat);
+      cross.position.y = 18;
+      cross.scale.setScalar(26);
+      group.add(cross);
+    }
+    if (kind === 'ground' || (isRepair && radius >= 300)) {
       group.scale.setScalar(1.15);
-      ring.material = this.ringMat;
     }
     this.root.add(group);
     return {
-      pos: new THREE.Vector3(x, y, z), kind, radius, group, ring, core,
+      pos: new THREE.Vector3(x, y, z), kind, radius, group, ring, core, cross,
       cooldown: 0, consumed: false, dynamic: false
     };
   }
@@ -83,13 +120,15 @@ export class SupplySystem {
     if (mode === 'easy') return;
     const groundOnly = mode === 'hard';
 
-    // 机场地面补给点：跑道端外侧，低空/降落即可触发
-    for (const ap of this.map?.airports || []) {
+    // 机场地面补给点：部分作为机体维修点（与弹药点错开），低空/降落即可触发
+    (this.map?.airports || []).forEach((ap, idx) => {
       const y = this.getHeight(ap.x, ap.z) + 30;
-      const p = this._makePoint(ap.x, y, ap.z, 'ground', 300);
-      p.label = `${ap.code || ap.name} 补给点`;
+      const isRepair = idx % 2 === 0;
+      const p = this._makePoint(ap.x, y, ap.z, isRepair ? 'repair' : 'ground', 300);
+      p.label = `${ap.code || ap.name} ${isRepair ? '维修点' : '补给点'}`;
+      p.fullRepair = true;
       this.points.push(p);
-    }
+    });
     if (groundOnly) return;
 
     // 高密度空中补给环：覆盖主要空域，按确定性网格分布，保证到处都容易遇到
@@ -106,10 +145,20 @@ export class SupplySystem {
         this.points.push(p);
       }
     }
+
+    // 少量固定空中维修环（4 个象限各 1 个，明显少于弹药环），受损后可定向前往
+    for (const x of [-7500, 7500]) {
+      for (const z of [-7500, 7500]) {
+        const y = this.getHeight(x, z) + 300;
+        const p = this._makePoint(x, y, z, 'repair', 290);
+        p.label = '空中维修环';
+        this.points.push(p);
+      }
+    }
   }
 
-  /** 按玩家当前方位维持 4 个前方动态补给点（普通模式） */
-  _refreshDynamic(flight) {
+  /** 按玩家当前方位维持 4 个前方动态补给点（普通模式），受损时额外刷 1 个前方维修环 */
+  _refreshDynamic(flight, opts = {}) {
     if (this.mode !== 'normal' || !flight?.pos) return;
     const pos = flight.pos;
     const yaw = flight.yaw || 0;
@@ -119,7 +168,8 @@ export class SupplySystem {
       if (!alive.includes(p)) { this._removePoint(p); }
     }
     this.dynamic = alive;
-    while (this.dynamic.length < 4) {
+    let ammoCount = this.dynamic.filter(p => p.kind !== 'repair').length;
+    while (ammoCount < 4) {
       const dist = 2600 + Math.random() * 3400;
       const spread = (Math.random() - 0.5) * 1.7;
       const dx = fwd.x * Math.cos(spread) - fwd.z * Math.sin(spread);
@@ -131,6 +181,24 @@ export class SupplySystem {
       p.label = '前方补给环';
       p.dynamic = true;
       this.dynamic.push(p);
+      ammoCount++;
+    }
+    // 受损时在前方投放 1 个绿色维修环，避免孩子因找不到维修点而迫降失败
+    const liveRepair = this.dynamic.some(p => p.kind === 'repair' && !p.consumed);
+    const damaged = (opts.playerHp ?? 1) < (opts.playerMaxHp ?? 1);
+    if (damaged && !liveRepair && this._repairSpawnCd <= 0) {
+      const dist = 2000 + Math.random() * 1600;
+      const spread = (Math.random() - 0.5) * 0.9;
+      const dx = fwd.x * Math.cos(spread) - fwd.z * Math.sin(spread);
+      const dz = fwd.x * Math.sin(spread) + fwd.z * Math.cos(spread);
+      const x = THREE.MathUtils.clamp(pos.x + dx * dist, -29000, 29000);
+      const z = THREE.MathUtils.clamp(pos.z + dz * dist, -29000, 29000);
+      const y = this.getHeight(x, z) + 200 + Math.random() * 260;
+      const p = this._makePoint(x, y, z, 'repair', 300);
+      p.label = '前方维修环';
+      p.dynamic = true;
+      this.dynamic.push(p);
+      this._repairSpawnCd = 25;
     }
   }
 
@@ -142,7 +210,9 @@ export class SupplySystem {
     this.dynamic = [];
     for (const item of want) {
       if (!Array.isArray(item) || item.length < 3) continue;
-      const p = this._makePoint(item[0], item[1], item[2], 'air', 300);
+      const kind = item[3] === 'repair' ? 'repair' : 'air';
+      const p = this._makePoint(item[0], item[1], item[2], kind, 300);
+      p.label = kind === 'repair' ? '前方维修环' : '前方补给环';
       p.dynamic = true;
       this.dynamic.push(p);
     }
@@ -150,7 +220,7 @@ export class SupplySystem {
 
   getDynamicPoints() {
     return this.dynamic.filter(p => !p.consumed).map(p => [
-      Math.round(p.pos.x), Math.round(p.pos.y), Math.round(p.pos.z)
+      Math.round(p.pos.x), Math.round(p.pos.y), Math.round(p.pos.z), p.kind
     ]);
   }
 
@@ -175,15 +245,19 @@ export class SupplySystem {
     }
 
     if (opts.authority === false) return; // Guest 只渲染，不结算
+    if (this._repairSpawnCd > 0) this._repairSpawnCd = Math.max(0, this._repairSpawnCd - dt);
     this._dynTimer += dt;
     if (this.mode === 'normal' && this._dynTimer >= 0.4) {
       this._dynTimer = 0;
-      this._refreshDynamic(flight);
+      this._refreshDynamic(flight, opts);
     }
 
-    const targets = [{ pos: flight.pos, onGround: flight.onGround, speed: flight.speed, missiles, who: 'host' }];
+    const targets = [{
+      pos: flight.pos, onGround: flight.onGround, speed: flight.speed, missiles, who: 'host',
+      hp: opts.playerHp ?? 1, maxHp: opts.playerMaxHp ?? 1
+    }];
     for (const t of opts.extraTargets || []) {
-      if (t?.pos && t?.missiles) targets.push({ ...t, who: t.who || 'guest' });
+      if (t?.pos && t?.missiles) targets.push({ hp: 0, maxHp: 1, ...t, who: t.who || 'guest' });
     }
     const points = [...this.dynamic, ...this.points];
     for (const tgt of targets) {
@@ -191,6 +265,8 @@ export class SupplySystem {
       const alt = tgt.pos.y - groundY;
       for (const p of points) {
         if (p.consumed || p.cooldown > 0) continue;
+        // 满血时保留维修环，留给真正受损的时候
+        if (p.kind === 'repair' && !p.fullRepair && (tgt.hp ?? 0) >= (tgt.maxHp ?? 1)) continue;
         if (p.kind === 'ground') {
           const canGround = this.mode === 'hard'
             ? (tgt.onGround || (alt < 35 && (tgt.speed || 0) < 100))
@@ -199,11 +275,15 @@ export class SupplySystem {
         }
         if (p.pos.distanceTo(tgt.pos) > p.radius + 40) continue;
         const refilled = tgt.missiles?.refillAmmo?.() || false;
+        const isRepair = p.kind === 'repair' || !!p.fullRepair;
         p.consumed = true;
-        p.cooldown = 18;
+        p.cooldown = isRepair ? 26 : 18;
         p.group.visible = false;
         this._cooldown = 0.8;
-        this.onSupply?.({ pos: p.pos.clone(), label: p.label, refilled, kind: p.kind, who: tgt.who });
+        this.onSupply?.({
+          pos: p.pos.clone(), label: p.label, refilled, kind: p.kind, who: tgt.who,
+          repair: isRepair, fullRepair: !!p.fullRepair, amount: 1
+        });
         break;
       }
     }
@@ -214,7 +294,9 @@ export class SupplySystem {
     this.points = [];
     this.dynamic = [];
     for (const g of [this.ringGeo, this.innerGeo, this.beamGeo, this.coreGeo]) g.dispose();
-    for (const m of [this.ringMat, this.innerMat, this.beamMat, this.coreMat]) m.dispose();
+    for (const m of [this.ringMat, this.innerMat, this.beamMat, this.coreMat,
+      this.repairRingMat, this.repairInnerMat, this.repairBeamMat, this.repairCoreMat, this.crossMat]) m.dispose();
+    this.crossTex?.dispose();
     this.scene.remove(this.root);
   }
 }

@@ -1048,13 +1048,26 @@ export class EnemySystem {
     this.playerHp = Math.max(0, this.playerHp - dmg);
     this.hooks.onPlayerHit?.({
       kind: 'plane', damage: dmg, source, pos,
-      hp: this.playerHp, maxHp: this.playerMaxHp
+      hp: this.playerHp, maxHp: this.playerMaxHp,
+      stage: stageFromHp(this.playerHp, this.playerMaxHp)
     });
     if (this.playerHp <= 0) {
       this.playerDown = true;
       this.losses += 1;
       this.hooks.onPlayerKilled?.(source);
     }
+  }
+
+  /** 经过维修点 / 紧急迫降成功后恢复本机血量 */
+  repairPlayerPlane(amount = 1) {
+    if (this.playerDown || this.playerHp >= this.playerMaxHp) {
+      return { hp: this.playerHp, maxHp: this.playerMaxHp, repaired: 0 };
+    }
+    const before = this.playerHp;
+    this.playerHp = Math.min(this.playerMaxHp, this.playerHp + Math.max(1, amount));
+    const repaired = this.playerHp - before;
+    this.hooks.onPlayerRepaired?.(this.playerHp, this.playerMaxHp, repaired);
+    return { hp: this.playerHp, maxHp: this.playerMaxHp, repaired };
   }
 
   /** 坠毁/被击落后停止一切对玩家的攻击（不重复计损失） */

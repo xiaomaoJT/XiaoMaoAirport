@@ -508,8 +508,124 @@ export const PLANES = [
     noseYaw: 0,
     detail: 'mid',
     hasWheels: false
+  },
+  {
+    id: 'mint-stealth6g',
+    name: '六代隐身战机',
+    sub: '未来概念隐身战斗机 · 矢量推力 · 可发射导弹',
+    tag: 'CC0 · 六代概念',
+    model: './models/stealth-fighter-6g.glb',
+    role: 'fighter',
+    category: 'fighter',
+    missiles: 12,
+    wingspan: 14.0,
+    length: 19.5,
+    mass: 20500,
+    wingArea: 82.0,
+    cd0: 0.0145,
+    oswald: 0.89,
+    clAlpha: 5.2,
+    vRotate: 58,
+    vStall: 45,
+    vCruise: 440,
+    vApproach: 62,
+    maxThrust: 360000,
+    noseYaw: Math.PI,
+    detail: 'mid',
+    hasWheels: false
+  },
+  {
+    id: 'mint-flying-wing',
+    name: '隐身飞翼轰炸机',
+    sub: '无尾飞翼 · 远程隐身打击平台',
+    tag: 'CC0 · 隐身飞翼',
+    model: './models/stealth-flying-wing.glb',
+    role: 'fighter',
+    category: 'fighter',
+    missiles: 10,
+    wingspan: 46.0,
+    length: 21.0,
+    mass: 46000,
+    wingArea: 240.0,
+    cd0: 0.0135,
+    oswald: 0.87,
+    clAlpha: 4.8,
+    vRotate: 72,
+    vStall: 56,
+    vCruise: 320,
+    vApproach: 76,
+    maxThrust: 320000,
+    noseYaw: Math.PI,
+    detail: 'mid',
+    hasWheels: false
+  },
+  {
+    id: 'mint-uav-reaper',
+    name: '察打一体无人机',
+    sub: '长航时无人作战平台 · 机翼挂弹',
+    tag: 'CC0 · 无人机',
+    model: './models/uav-surveillance.glb',
+    role: 'fighter',
+    category: 'uav',
+    missiles: 6,
+    wingspan: 20.0,
+    length: 11.5,
+    mass: 4800,
+    wingArea: 32.0,
+    cd0: 0.023,
+    oswald: 0.86,
+    clAlpha: 5.3,
+    vRotate: 48,
+    vStall: 36,
+    vCruise: 180,
+    vApproach: 50,
+    maxThrust: 62000,
+    noseYaw: Math.PI,
+    detail: 'mid',
+    hasWheels: false
+  },
+  {
+    id: 'mint-recon-uav',
+    name: '高空侦察机',
+    sub: '高升限长航时 · 无人侦察平台',
+    tag: 'CC0 · 侦察机',
+    model: './models/recon-drone-jet.glb',
+    category: 'uav',
+    wingspan: 24.0,
+    length: 14.0,
+    mass: 7200,
+    wingArea: 40.0,
+    cd0: 0.019,
+    oswald: 0.88,
+    clAlpha: 5.4,
+    vRotate: 54,
+    vStall: 42,
+    vCruise: 240,
+    vApproach: 58,
+    maxThrust: 96000,
+    noseYaw: Math.PI,
+    detail: 'mid',
+    hasWheels: false
   }
 ];
+
+/** 首页机型分类（切换筛选，不影响解锁与 3D 预览） */
+export const PLANE_CATEGORIES = [
+  { id: 'all', name: '全部', icon: '✈' },
+  { id: 'airliner', name: '客机', icon: '🛫' },
+  { id: 'fighter', name: '战斗机', icon: '🛩' },
+  { id: 'uav', name: '无人机', icon: '🛰' },
+  { id: 'utility', name: '工程 / 公务', icon: '🚒' }
+];
+
+/** 按机型用途归类：新机型显式带 category，其余按 role / 名称归类 */
+export function planeCategory(p) {
+  if (p?.category) return p.category;
+  if (p?.role === 'fighter') return 'fighter';
+  if (p?.role === 'transport' || /公务/.test(p?.name || '')) return 'utility';
+  if (/无人机|侦察/.test(p?.name || '')) return 'uav';
+  return 'airliner';
+}
 
 /** 可驾驶的地服车辆（首页「车辆」Tab 直接选择，从驾驶座开局） */
 export const VEHICLES = [

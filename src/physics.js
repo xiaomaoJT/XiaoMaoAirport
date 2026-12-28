@@ -318,7 +318,8 @@ export function stepFlight(state, mode, dt, guide = null) {
     state.fuel = Math.max(0, state.fuel - rate * dt);
   }
   state.overspeed = state.speed > (state.vmo || 400) * (boostOn ? 1.7 : 1);
-  const thrust = state.throttle * a.maxThrust * (boostOn ? 2.35 : 1) * (state.fuel > 0 ? 1 : 0.30);
+  const thrust = state.throttle * a.maxThrust * (boostOn ? 2.35 : 1) * (state.fuel > 0 ? 1 : 0.30)
+    * (state.damageThrustMul ?? 1);
   // 襟翼、起落架与扰流板带来的额外阻力
   const spoiler = !!state.spoiler && !state.onGround;
   const flapDrag = state.flaps * 0.045 * a.maxThrust + (spoiler ? 0.085 * a.maxThrust : 0);
@@ -394,7 +395,7 @@ export function stepFlight(state, mode, dt, guide = null) {
     const lift = q * cl * (spoiler ? 0.62 : 1);
     // 超速时附加阻力，给出真实的速度上限反馈
     const overDrag = state.overspeed ? q * Math.min(0.08, (state.speed - state.vmo) * 0.0015) : 0;
-    const drag = (q * cd + overDrag) * (boostOn ? 0.82 : 1);
+    const drag = (q * cd + overDrag) * (boostOn ? 0.82 : 1) * (1 + (state.damageDragAdd ?? 0));
 
     // 失速判定：升力不足
     const stallSpeed = c.vStall * (1 - 0.32 * state.flaps);

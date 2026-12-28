@@ -31,6 +31,10 @@
 | `public/models/FA18.glb` | F/A-18 大黄蜂 | 同上 | Zuujis | **CC0 1.0** | 原 `models/fa18/fa18.glb`，同上 |
 | `public/models/Typhoon.glb` | 台风战斗机 | 同上 | Zuujis | **CC0 1.0** | 原 `models/typhoon/typhoon.glb`，同上 |
 | `public/models/An225.glb` | **An-225 梦想号**（六发双垂尾） | https://github.com/Flightradar24/fr24-3d-models/blob/master/models/an225.gltf | Flightradar24 / FlightGear 社区 | **GPL v2** | 原 glTF 1.0 转 glTF 2.0 + Meshopt / WebP（512px）压缩，约 128 KB；署名与许可说明见下文 |
+| `public/models/stealth-fighter-6g.glb` | 六代隐身战机（概念） | https://mint.gg/free-3d-models/stealth-fighter-jet | Mint | CC0 1.0 | Meshopt + WebP（512px）压缩，136 KB；机头朝向已校准 |
+| `public/models/stealth-flying-wing.glb` | 隐身飞翼轰炸机 | https://mint.gg/free-3d-models/stealth-bomber-flying-wing | Mint | CC0 1.0 | 同上压缩，162 KB |
+| `public/models/uav-surveillance.glb` | 察打一体无人机 | https://mint.gg/free-3d-models/military-surveillance-drone | Mint | CC0 1.0 | 同上压缩，200 KB |
+| `public/models/recon-drone-jet.glb` | 高空侦察机 | https://mint.gg/free-3d-models/high-altitude-reconnaissance-jet | Mint | CC0 1.0 | 同上压缩，156 KB |
 
 **An-225 模型署名与许可**：`models/an225.gltf` 来自 Flightradar24 3D models 仓库（https://github.com/Flightradar24/fr24-3d-models），依据该仓库 README 以 **GNU GPL v2** 授权；本项目对其做了 glTF 1.0 → 2.0 格式转换与 Meshopt/WebP 压缩（未改动几何与涂装）。GPL v2 全文：https://www.gnu.org/licenses/old-licenses/gpl-2.0.html 。该模型作为独立美术资产随项目分发，保留原许可与署名。
 
@@ -138,6 +142,10 @@ Mint 模型均为 CC0 1.0 Universal（public domain dedication），可商用、
 | `public/textures/gravel_{Diffuse,nor_gl,Rough}.webp` | 碎石道面（JPG 转 WebP） |
 
 原始 JPG 与未接入的备选 GLB 已移至 `assets-archive/`，不进入打包产物。
+
+## 二之二、语音播报音频（Kokoro 神经语音）
+
+`public/voice/` 下的 544 条中文 MP3（136 条飞行播报 + 408 条首页切换播报）由本地离线运行 **Kokoro-82M v1.0** 生成（模型权重 https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0 ，Apache-2.0；中文音素化使用 `misaki[zh]`），共 4 个音色：`zf_xiaoxiao`（晓晓，默认）、`zf_xiaoyi`（晓伊）、`zm_yunyang`（云扬）、`zm_yunxi`（云希），合计约 7.3 MB，按需加载。模型与音素化库不随项目分发，仅预生成结果音频；文案与文件映射见 `src/voice-clips.js`。未在音频表内的动态文案回退到浏览器系统中文语音。
 
 ## 三、程序化生成（无外部授权）
 

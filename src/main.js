@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLANES, MODES, MISSIONS, ENEMY_LEVELS, AMMO_MODES, canFlatLand, aircraftLoadout, ammoLoadout } from './config.js';
+import { PLANES, PLANE_CATEGORIES, planeCategory, MODES, MISSIONS, ENEMY_LEVELS, AMMO_MODES, canFlatLand, aircraftLoadout, ammoLoadout } from './config.js';
 import { SupplySystem } from './supply.js';
 import { RefuelSystem } from './refuel.js';
 import { EnemySystem } from './enemy.js';
@@ -23,6 +23,7 @@ import { ParachuteMode } from './parachute.js';
 import { GyroController } from './gyro.js';
 import { QUALITY_PRESET, QUALITY_TIERS, applyQualityTier, IS_PHONE } from './device.js';
 import { applyTargetDamage } from './damage.js';
+import { PlayerDamageSystem, PLAYER_STAGE_LABELS } from './player-damage.js';
 import { createFlightLog, sampleFlight, markEvent, logSummary, exportLogCSV, exportReportPNG, downloadText } from './flightlog.js';
 import { NetSession, makeRoomCode, inviteUrl, normalizeRoomCode } from './net.js';
 import { MultiplayerSession } from './multiplayer.js';
@@ -84,6 +85,8 @@ const store = Object.assign({
   stars: 0,
   mode: 'L1',
   plane: PLANES[0].id,
+  planeCat: 'all',        // 首页机型分类筛选
+  voiceId: 'kokoro-xiaoxiao', // 语音播报音色（默认 Kokoro 亲切女声）
   mission: MISSIONS[0].id,
   restMinutes: 15,
   volume: 0.8,
@@ -114,8 +117,17 @@ if (!Array.isArray(store.achievements)) store.achievements = [];
 if (!Array.isArray(store.unlocked)) store.unlocked = [];
 if (!Array.isArray(store.pointLog)) store.pointLog = [];
 if (!AMMO_MODES[store.ammoMode]) store.ammoMode = 'easy';
+if (!PLANE_CATEGORIES.some(c => c.id === store.planeCat)) store.planeCat = 'all';
 voice.volume = store.volume;
+voice.setVoice(store.voiceId);
+if (voice.enabled) speechSynthesis.addEventListener?.('voiceschanged', () => { if (typeof phase !== 'undefined' && phase === 'menu') renderVoiceOptions(); });
 sfx.setVolume(store.volume);
+
+/** 首页切换播报：强制即时发声，与飞行中复用同一套 Kokoro 音色 */
+function menuSay(text) {
+  if (!text || phase !== 'menu') return;
+  voice.say(text, { force: true, priority: true });
+}
 
 let flight = null;
 let aircraft = null;
@@ -134,7 +146,8 @@ let replay = null;        // 飞行回放状态
 let lastSummary = null;   // 最近一次结算摘要（成绩卡导出用）
 const explosion = new Explosion(scene);
 let missiles = null;      // 战斗机导弹系统
-let supply = null;        // 弹药 / 燃油补给点系统
+let supply = null;        // 弹药 / 燃油 / 维修补给点系统
+let playerDamage = null;  // 本机多阶段战损（冒烟 → 着火迫降 → 爆炸）
 let lastSupplySig = '';   // 联机动态点同步去重，避免每帧重建对象
 let refuel = null;        // 空中加油机系统
 let nav = null;           // 自动导航 / 掉头 / 降落
@@ -349,6 +362,7 @@ async function selectHangarPlane(p) {
   const seq = ++hangarLoadSeq;
   store.plane = p.id;
   save(store);
+  menuSay(`已选择${p.name}`);
   renderMenu();
   scrollMenuSelection();
   updateSpecs(p);
@@ -382,6 +396,7 @@ function lockedAlert(kind, id) {
     ? `🔒「${item.name}」需累计 ${item.min} 分（或家长用 ${item.cost} 分提前兑换）`
     : '🔒 请家长在「家长」Tab 解锁', 2600);
   sfx.cue('ui');
+  menuSay('这架飞机尚未解锁');
 }
 
 /** 首页开局模式始终跟随当前 Tab：在飞机页绝不残留「上车出发」 */
@@ -397,8 +412,31 @@ function renderMenu() {
   syncStartModeWithTab();
   const pl = el('plane-list');
   const keepScroll = pl.scrollTop;
+  const cl = el('plane-cat-list');
+  if (cl) {
+    cl.innerHTML = '';
+    for (const c of PLANE_CATEGORIES) {
+      const count = c.id === 'all' ? PLANES.length : PLANES.filter(p => planeCategory(p) === c.id).length;
+      const b = document.createElement('button');
+      b.className = 'plane-cat-btn' + (store.planeCat === c.id ? ' active' : '');
+      b.dataset.cat = c.id;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', store.planeCat === c.id ? 'true' : 'false');
+      b.innerHTML = `<span>${c.icon} ${c.name}</span><small>${count}</small>`;
+      b.onclick = () => {
+        if (store.planeCat === c.id) return;
+        sfx.cue('ui');
+        store.planeCat = c.id;
+        save(store);
+        menuSay(`已切换到${c.name}分类`);
+        renderMenu();
+      };
+      cl.appendChild(b);
+    }
+  }
   pl.innerHTML = '';
-  for (const p of PLANES) {
+  const shown = store.planeCat === 'all' ? PLANES : PLANES.filter(p => planeCategory(p) === store.planeCat);
+  for (const p of shown) {
     const b = document.createElement('button');
     b.className = 'pick-card plane-card' + (store.plane === p.id ? ' active' : '');
     b.dataset.plane = p.id;
@@ -420,6 +458,7 @@ function renderMenu() {
       if (!open) return lockedAlert('missions', m.id);
       store.mission = m.id;
       save(store);
+      menuSay(`已选择${m.name}`);
       renderMenu();
       scrollMenuSelection();
     };
@@ -439,6 +478,7 @@ function renderMenu() {
       if (!open) return lockedAlert('modes', key);
       store.mode = key;
       save(store);
+      menuSay(`已选择${m.name}`);
       renderMenu();
       scrollMenuSelection();
     };
@@ -457,6 +497,7 @@ function renderMenu() {
         sfx.cue('ui');
         store.ammoMode = key;
         save(store);
+        menuSay(`弹药模式，${m.short}`);
         renderMenu();
         refreshMenuPreview(true);
         scrollMenuSelection();
@@ -482,7 +523,7 @@ function renderMenu() {
           renderMenu();
           refreshMenuPreview();
           scrollMenuSelection();
-          voice.say(`已选择${v.name}，开始后直接上车`, { subtitleOnly: true });
+          menuSay(`已选择${v.name}`);
       };
       vl.appendChild(b);
     }
@@ -507,6 +548,7 @@ function renderMenu() {
   renderWeatherList();
   renderTimeList();
   renderViewList();
+  renderVoiceOptions();
   renderQualityList();
   renderLiveryRow();
   renderEnemyOptions();
@@ -576,7 +618,7 @@ function renderEnemyOptions() {
       save(store);
       renderMenu();
       refreshMenuPreview(true);
-      voice.say(store.enemyEnabled ? '敌军演习开启，僚机会跟着你' : '敌军演习关闭，自由飞行', { subtitleOnly: true });
+      menuSay(store.enemyEnabled ? '敌军演习开启，僚机会跟着你' : '敌军演习关闭，自由飞行');
     };
   }
   const box = el('enemy-level-list');
@@ -597,6 +639,7 @@ function renderEnemyOptions() {
       b.onclick = () => {
         store.enemyLevel = id;
         save(store);
+        menuSay(`已选择${lv.name}`);
         renderMenu();
         refreshMenuPreview(true);
       };
@@ -627,7 +670,7 @@ function renderLiveryRow() {
       hangar.setLivery(lv.id);
       if (aircraft) applyLivery(aircraft, lv.id);
       renderLiveryRow();
-      voice.say(`涂装：${lv.name}`, { subtitleOnly: true });
+      menuSay(`已选择${lv.name}涂装`);
     };
     box.appendChild(b);
   }
@@ -776,6 +819,31 @@ function renderViewList() {
   }
 }
 
+/* ---------- 首页「语音」Tab：播报音色选择与试听 ---------- */
+function renderVoiceOptions() {
+  const box = el('voice-list');
+  if (!box) return;
+  box.innerHTML = '';
+  for (const opt of voice.listOptions()) {
+    const b = document.createElement('button');
+    b.className = 'pick-card voice-card' + (voice.voiceId === opt.id ? ' active' : '');
+    b.dataset.voice = opt.id;
+    b.innerHTML =
+      `<span class="title"><i class="voice-ico" style="color:${opt.color || '#8fd3ff'}">${opt.icon}</i>${opt.name}</span>` +
+      `<span class="sub">${opt.sub}</span>` +
+      `<span class="tag">${voice.voiceId === opt.id ? '✓ 当前使用 · 点击试听' : '点击试听并选用'}</span>`;
+    b.onclick = () => {
+      sfx.cue('ui');
+      store.voiceId = opt.id;
+      save(store);
+      voice.preview(opt.id, true);
+      voice.subtitle(`已切换到${opt.name}音色`);
+      renderVoiceOptions();
+    };
+    box.appendChild(b);
+  }
+}
+
 /* ---------- 手动画质档位 ---------- */
 function renderQualityList() {
   const box = el('quality-list');
@@ -811,6 +879,7 @@ function selectQuality(id) {
   hangar.resize();
   renderQualityList();
   showAlert(`画质已切换为「${id === 'auto' ? '自动' : QUALITY_TIERS[key].label}」`);
+  menuSay(`画质已设为${id === 'auto' ? '自动' : QUALITY_TIERS[key].label}`);
 }
 
 /* ---------- 世界重建（切换地图） ---------- */
@@ -845,7 +914,7 @@ async function selectMap(id) {
     await worldReady();
     refreshMenuPreview(true);
   })());
-  voice.say('地图已就绪', { subtitleOnly: true });
+  menuSay(`已切换地图，${MAPS.find(m => m.id === id)?.name || '新地图'}`);
   rebuilding = false;
 }
 
@@ -860,7 +929,7 @@ function selectWeather(id) {
   refreshMenuPreview();
   const w = WEATHER_PRESETS[id];
   sfx.cue(id === 'storm' ? 'thunder' : 'ui');
-  voice.say(`天气：${w.name}`, { subtitleOnly: true });
+  menuSay(`天气：${w.name}`);
 }
 
 /* ---------- 切换时刻 ---------- */
@@ -872,6 +941,7 @@ function selectHour(h) {
   updateLaunchSummary();
   world?.setTimeOfDay(h);
   refreshMenuPreview();
+  menuSay('已切换时间');
 }
 
 /* ---------- 切换视角 ---------- */
@@ -885,7 +955,7 @@ function selectView(id) {
   camDir.setView(id);
   const v = CAMERA_VIEWS.find(x => x.id === id);
   showAlert(`${v.name}视角`, 1100);
-  voice.chime('ok');
+  menuSay(`已切换视角，${v.name}`);
 }
 
 function updateSpecs(p) {
@@ -1089,6 +1159,15 @@ function startMission(spawn = null, planeId = null) {
     supply.getHeight = (x, z) => world.groundHeight(x, z);
   }
   supply.configure(store.ammoMode);
+  if (!playerDamage) {
+    playerDamage = new PlayerDamageSystem(world.damageFX, {
+      onStage: handlePlayerDamageStage,
+      onBurnout: (reason) => { if (phase === 'flying' && !crashed) triggerCrash(reason); }
+    });
+  } else {
+    playerDamage.fx = world.damageFX;
+  }
+  playerDamage.reset();
   if (!refuel) {
     refuel = new RefuelSystem(scene, world.map, (x, z) => world.groundHeight(x, z), {
       onRefuel: (info) => handleRefuelDone(info)
@@ -1502,6 +1581,18 @@ function onLanded(result) {
   if (!ms || ms.phase === 'rollout') return;
   sfx.cue('land'); // 机轮接地沉闷摩擦声
 
+  // 起火迫降且安全接地：地面勤务扑灭火情并修复机体，避免落地后仍冒烟/倒计时爆炸
+  if (playerDamage && playerDamage.stage >= 1 && enemy) {
+    const wasFire = playerDamage.stage === 2;
+    enemy.repairPlayerPlane(enemy.playerMaxHp);
+    playerDamage.sync(enemy.playerHp, enemy.playerMaxHp, aircraft?.root, aircraft?.config, { force: true });
+    if (wasFire) {
+      showAlert('🛬 紧急迫降成功！地面勤务已扑灭火情并修复机体', 2400);
+      voice.say('紧急迫降成功，机体已修复', { priority: true });
+      markEvent(flightLog, flightElapsed, '起火紧急迫降成功');
+    }
+  }
+
   // 跨城转场：只有降落在目的地机场才算完成任务
   if (ms.mission.kind === 'cross' && ms.destination) {
     const d = ms.destination;
@@ -1629,6 +1720,7 @@ function backToMenu() {
   explosion.clear();
   missiles?.clear();
   disposeEnemy();
+  playerDamage?.reset();
   updateEnemyHUD();
   el('damage-flash')?.classList.remove('show');
   chute?.dispose();
@@ -2291,20 +2383,74 @@ el('btn-flare')?.addEventListener('pointerdown', (e) => {
   fireFlares();
 });
 
-/** 经过补给点：补满弹药（地面点同时加油/维修并给短时护盾） */
+/** 本机战损阶段变化：冒烟 / 起火迫降 / 修复完成 */
+function handlePlayerDamageStage(stage, info = {}) {
+  if (stage === 1) {
+    showAlert('💨 机体冒烟！穿过绿色维修环或降落检修', 1800);
+    voice.say('机体冒烟，注意维修', { priority: true });
+    sfx.cue('impact');
+  } else if (stage === 2) {
+    showAlert('🔥 机体起火！立即就近迫降或穿过绿色维修环', 2400);
+    voice.say('机体起火，立即迫降', { priority: true });
+    sfx.cue('alarm');
+  } else if (stage === 0 && info.hp > 0) {
+    showAlert('🛠 机体战损已修复 · 状态恢复完好', 1600);
+    voice.say('机体已修复', { priority: false });
+  }
+  updatePlayerDamageHUD();
+}
+
+/** 每帧刷新起火倒计时提示 */
+function updatePlayerDamageHUD() {
+  const warn = el('damage-warning');
+  if (!warn) return;
+  const st = playerDamage?.getState();
+  const visible = phase === 'flying' && !crashed && st && st.stage >= 1;
+  warn.classList.toggle('hidden', !visible);
+  if (!visible) return;
+  warn.classList.toggle('critical', st.stage >= 2);
+  warn.textContent = st.stage === 1
+    ? '⚠ 机体冒烟 · 穿过绿色维修环或降落检修'
+    : `🔥 机体起火 · 立即迫降 / 维修环（${Math.ceil(st.fireTimer)}s）`;
+}
+
+/** 维修结算：恢复本机血量并同步战损特效与护盾 */
+function applySupplyRepair(info = {}) {
+  if (!enemy) return false;
+  const amount = info.fullRepair ? enemy.playerMaxHp : (info.amount || 1);
+  const r = enemy.repairPlayerPlane(amount);
+  if (r.repaired > 0) {
+    playerDamage?.sync(enemy.playerHp, enemy.playerMaxHp, aircraft?.root, aircraft?.config, { force: true });
+    if (flight) flight.refuelShieldTimer = Math.max(flight.refuelShieldTimer || 0, 2.5);
+  }
+  updateEnemyHUD();
+  return r.repaired > 0;
+}
+
+/** 经过补给点：补满弹药，绿色维修环修复机体战损（地面点同时加油/全修并给短时护盾） */
 function handleSupplyCollected(info = {}) {
   sfx.cue('decoy');
   if (info.pos) missiles?.spawnBurst(info.pos, 1.0);
   const isGroundPoint = info.kind === 'ground';
+  const isHost = !info.who || info.who === 'host';
   // 主机端只给本机结算；客机的地面补给由主机回放事件给客机端自行结算
-  if (isGroundPoint && (!info.who || info.who === 'host')) {
+  if (isGroundPoint && isHost) {
     if (flight) { flight.fuel = 1; flight.refuelShieldTimer = 3.5; }
-    if (enemy) enemy.playerHp = enemy.playerMaxHp;
   }
-  showAlert(ground ? '⛽ 机场补给完成：燃油与弹药已补满，护盾保护中！' : '📦 补给完成：弹药已补满！', 1600);
-  voice.say(ground ? '地面补给完成' : '弹药补满', { priority: false });
+  if (info.repair && isHost) applySupplyRepair(info);
+  if (info.repair) {
+    showAlert(info.fullRepair ? '🛠 机场维修完成：机体战损已全部修复！' : '🛠 维修完成：机体战损恢复 1 点！', 1800);
+    voice.say('机体已修复', { priority: true });
+  } else {
+    showAlert(isGroundPoint ? '⛽ 机场补给完成：燃油与弹药已补满，护盾保护中！' : '📦 补给完成：弹药已补满！', 1600);
+    voice.say(isGroundPoint ? '地面补给完成' : '弹药补满', { priority: false });
+  }
   if (mp?.active && mp.role === 'host') {
-    mp.events.push({ type: 'supply', who: info.who || 'host', kind: info.kind || 'air', pos: info.pos ? info.pos.toArray() : null });
+    mp.events.push({
+      type: 'supply', who: info.who || 'host', kind: info.kind || 'air',
+      pos: info.pos ? info.pos.toArray() : null,
+      repair: !!info.repair, fullRepair: !!info.fullRepair, amount: info.amount || 1
+    });
   }
   updateBoostMissileHUD();
 }
@@ -2486,12 +2632,15 @@ function setupEnemy(startPt) {
       onPlayerHit: (info) => {
         sfx.cue('impact');
         flashDamage();
+        playerDamage?.sync(info.hp, info.maxHp, aircraft?.root, aircraft?.config, { source: info.source });
         const src = info.source === 'enemy-missile' ? '导弹' : info.source === 'enemy-gun' ? '机炮' : '敌军';
-        showAlert(`💢 机体被${src}击中！剩余 ${info.hp}/${info.maxHp}`, 1300);
+        const stageTxt = info.stage === 2 ? ' · 起火迫降！' : info.stage === 1 ? ' · 机体冒烟' : '';
+        showAlert(`💢 机体被${src}击中！剩余 ${info.hp}/${info.maxHp}${stageTxt}`, 1500);
         voice.subtitle(`机体受损，还剩 ${info.hp} 点`);
         markEvent(flightLog, flightElapsed, `被${src}击中`);
       },
       onPlayerKilled: (source) => {
+        playerDamage?.markDestroyed();
         triggerCrash(source === 'enemy-missile' ? '被敌军导弹击落' : '被敌机击落');
       },
       onWingmanDown: (w, st) => {
@@ -2757,7 +2906,7 @@ function updateEnemyHUD() {
 
   // ---- 战况面板（按特征串比对，变化才写 DOM） ----
   const hpPct = Math.max(0, Math.min(100, Math.round(st.playerHp / st.playerMaxHp * 100)));
-  const sig = [st.levelId, st.kills, st.losses, st.playerHp, st.playerMaxHp, st.fightersAlive, st.fightersTotal, st.soldiersAlive, st.soldiersTotal,
+  const sig = [st.levelId, st.kills, st.losses, st.playerHp, st.playerMaxHp, playerDamage?.stage || 0, st.fightersAlive, st.fightersTotal, st.soldiersAlive, st.soldiersTotal,
     st.barrelsAlive, st.barrelsTotal, st.vehiclesAlive, st.vehiclesTotal, st.wingmenAlive, st.wingmenTotal].join('|');
   if (sig !== enemyHudSig) {
     enemyHudSig = sig;
@@ -2765,7 +2914,8 @@ function updateEnemyHUD() {
     el('ep-ratio').textContent = `${st.kills} : ${st.losses}`;
     el('ep-hp-fill').style.width = `${hpPct}%`;
     el('ep-hp-fill').classList.toggle('low', hpPct <= 34);
-    el('ep-hp-val').textContent = `${st.playerHp}/${st.playerMaxHp}`;
+    const dmgIcon = playerDamage?.stage === 2 ? ' 🔥' : playerDamage?.stage === 1 ? ' 💨' : '';
+    el('ep-hp-val').textContent = `${st.playerHp}/${st.playerMaxHp}${dmgIcon}`;
     el('ep-planes').textContent = `${st.fightersAlive}/${st.fightersTotal}`;
     el('ep-wings').textContent = `${st.wingmenAlive}/${st.wingmenTotal}`;
     el('ep-soldiers').textContent = `${st.soldiersAlive}/${st.soldiersTotal}`;
@@ -2997,6 +3147,12 @@ el('nav-off').onclick = () => { runNavAction('off'); show('nav-modal', false); }
         return;
       }
       sfx.cue('ui');
+      const TAB_LABELS = {
+        planes: '机型', vehicles: '汽车', controls: '操纵', missions: '任务',
+        maps: '地图', view: '视角', voice: '语音', ammo: '弹药',
+        enemy: '敌军', multiplayer: '联机', parent: '家长'
+      };
+      menuSay(`已打开${TAB_LABELS[name] || '设置'}页面`);
       activeMenuTab = name;
       document.body.dataset.menuTab = name;
       for (const t of tabs) t.classList.toggle('active', t === tab);
@@ -3189,6 +3345,8 @@ function startParachute() {
   clearMoveKeys();
   nav?.cancel(flight);
   cockpit?.clearHeldInputs();
+  // 跳伞后不再跟随玩家显示本机战损特效，交给无人飞机自动降落
+  playerDamage?.reset();
   // 无人飞机立即接通就近自动降落（跑道或平地降落点）
   const spot = world.findFlatLandingSpot(flight.pos, flight.yaw, {
     flatCapable: canFlatLand(flight.config)
@@ -3529,10 +3687,10 @@ function refreshControlModeUI() {
   if (status) {
     status.textContent = locked
       ? '联机模式下陀螺仪已禁用，自动使用万向杆以保证稳定操控'
-      : isGyro || gyro.status === 'denied' || gyro.status === 'unsupported'
-        ? gyro.message
-        : '选择「手机陀螺仪」会请求动作与方向权限；若设备不支持将自动保持万向杆。';
+      : gyro.message || '授权方法：用 https 链接打开 → 点「手机陀螺仪」或「重新授权陀螺仪」；iPhone 需允许「运动与方向」权限。';
   }
+  const authBtn = el('gyro-permission-btn');
+  if (authBtn) authBtn.disabled = locked;
   const toggle = el('gyro-toggle');
   if (toggle) {
     toggle.classList.toggle('hidden', locked || !((phase === 'ground' || phase === 'flying') && gyro.supported));
@@ -3559,7 +3717,8 @@ function setControlMode(mode) {
       if (ok && (phase === 'ground' || phase === 'flying')) gyro.calibrate();
       refreshControlModeUI();
       showAlert(gyro.message, 2200);
-      voice.subtitle(gyro.message);
+      if (ok) menuSay('已选择手机陀螺仪');
+      else voice.subtitle(gyro.message);
     });
   } else {
     gyro.disable();
@@ -3567,11 +3726,18 @@ function setControlMode(mode) {
     save(store);
     refreshControlModeUI();
     showAlert('🕹 已切换为万向杆操控', 1400);
+    menuSay('已选择万向杆');
   }
 }
 bindTap('ctrl-stick', () => setControlMode('stick'));
 bindTap('ctrl-gyro', () => setControlMode('gyro'));
 bindTap('gyro-toggle', () => setControlMode(gyro.active ? 'stick' : 'gyro'));
+bindTap('gyro-permission-btn', () => setControlMode('gyro'));
+bindTap('gyro-calibrate-btn', () => {
+  gyro.calibrate();
+  showAlert('🎯 已以当前握持姿态校准水平', 1400);
+  voice.chime('ok');
+});
 
 /* ---------- 双人联机：纯前端 P2P（Trystero）+ 主机权威同步 ---------- */
 function mpSetStatus(text, level = '') {
@@ -3669,8 +3835,11 @@ function mpEnsureSession() {
           if (Array.isArray(ev.pos)) missiles?.spawnBurst(new THREE.Vector3(ev.pos[0], ev.pos[1], ev.pos[2]), 1.0);
           const g = ev.kind === 'ground';
           if (g && flight) { flight.fuel = 1; flight.refuelShieldTimer = 3.5; }
-          showAlert(g ? '⛽ 机场补给完成：燃油与弹药已补满，护盾保护中！' : '📦 补给完成：弹药已补满！', 1600);
-          voice.say(g ? '地面补给完成' : '弹药补满');
+          if (ev.repair) applySupplyRepair(ev);
+          showAlert(ev.repair
+            ? (ev.fullRepair ? '🛠 机场维修完成：机体战损已全部修复！' : '🛠 维修完成：机体战损恢复 1 点！')
+            : (g ? '⛽ 机场补给完成：燃油与弹药已补满，护盾保护中！' : '📦 补给完成：弹药已补满！'), 1600);
+          voice.say(ev.repair ? '机体已修复' : (g ? '地面补给完成' : '弹药补满'));
         } else if (ev.type === 'refuel') {
           sfx.cue('decoy');
           if (ev.who === 'guest' && mp?.role === 'host') {
@@ -3809,8 +3978,8 @@ function mpStop() {
   refreshMpUI();
 }
 
-bindTap('mp-coop', () => { mpMode = 'coop'; refreshMpUI(); });
-bindTap('mp-versus', () => { mpMode = 'versus'; refreshMpUI(); });
+bindTap('mp-coop', () => { mpMode = 'coop'; refreshMpUI(); menuSay('已选择合作模式'); });
+bindTap('mp-versus', () => { mpMode = 'versus'; refreshMpUI(); menuSay('已选择对抗模式'); });
 bindTap('mp-create', () => mpOpenRoom('host'));
 bindTap('mp-join', () => mpOpenRoom('guest'));
 bindTap('mp-start', () => mpStartGame());
@@ -4248,7 +4417,9 @@ function tick(now) {
         }]
         : [];
       supply.update(dt, flight, missiles, {
-        authority: !(mp?.active && mp.role === 'guest'), extraTargets: extra
+        authority: !(mp?.active && mp.role === 'guest'), extraTargets: extra,
+        playerHp: enemy ? enemy.playerHp : 1,
+        playerMaxHp: enemy ? enemy.playerMaxHp : 1
       });
     }
     if (refuel) {
@@ -4274,6 +4445,12 @@ function tick(now) {
     if (enemy) {
       const ps = enemyPlayerState();
       if (ps) { enemy.update(dt, ps); updateEnemyHUD(); }
+    }
+    if (playerDamage) {
+      playerDamage.update(dt, flight,
+        enemy ? { hp: enemy.playerHp, maxHp: enemy.playerMaxHp } : null,
+        aircraft?.root, aircraft?.config);
+      updatePlayerDamageHUD();
     }
     updateRangeHint();
     // 小地图：每 3 帧刷新一次即可（地图不随帧率抖动）
@@ -5343,9 +5520,35 @@ window.__voiceDebug = () => ({
 });
 window.__supplyDebug = () => ({
   mode: supply?.mode, points: supply?.points?.length || 0, dynamic: supply?.dynamic?.length || 0,
+  repairPoints: supply?.points?.filter(p => p.kind === 'repair').length || 0,
+  dynamicRepair: supply?.dynamic?.filter(p => p.kind === 'repair').length || 0,
+  repairList: supply?.points?.filter(p => p.kind === 'repair').slice(0, 8).map(p => p.pos.toArray().map(Math.round)) || [],
   ammoMode: store.ammoMode, ammo: missiles?.getAmmoSnapshot?.() || null,
   lifeHitRadius: world?.life?.entities?.[0]?.ref?.hitRadius || null
 });
+window.__mpDebug = () => net.debug();
+window.__voiceDebug = () => ({
+  voiceId: voice.voiceId, lastText: voice.lastText,
+  options: voice.listOptions().map(o => o.id),
+  audioSrc: voice._audio?.src || null, muted: voice.muted, volume: voice.volume
+});
+window.__gyroDebug = () => gyro.debugInfo();
+window.__playerDamageDebug = () => ({
+  ...(playerDamage?.getState() || { stage: 0, hp: 0, maxHp: 0, fireTimer: 0, fxStage: 0 }),
+  enemyHp: enemy?.playerHp ?? null,
+  thrustMul: flight?.damageThrustMul ?? 1, dragAdd: flight?.damageDragAdd ?? 0,
+  fx: world?.damageFX?.debug().filter(x => x.id === 'player-self') || []
+});
+window.__hitPlayer = (dmg = 1, source = 'enemy-missile') => {
+  if (enemy) enemy.startGraceUntil = -1; // 调试钩子：跳过起飞 12 秒免伤与维修护盾，便于直接验证战损阶段
+  if (flight) flight.refuelShieldTimer = 0;
+  enemy?._damagePlayerPlane(dmg, source, flight?.pos?.clone());
+  return window.__playerDamageDebug();
+};
+window.__repairPlayer = (amount = 1) => {
+  applySupplyRepair({ amount });
+  return window.__playerDamageDebug();
+};
 window.__refuelDebug = () => ({
   tankers: refuel?.tankers?.length || 0, docking: !!refuel?.docking,
   dockTimer: +(refuel?.dockTimer || 0).toFixed(2), fuel: +(flight?.fuel ?? 1).toFixed(3),
