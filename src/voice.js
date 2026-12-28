@@ -1,29 +1,36 @@
 import { VOICE_CLIPS } from './voice-clips.js';
 
 /**
- * 语音播报音色库：
- *  - Kokoro 神经语音：中文离线预生成 MP3，音色自然亲切，不依赖系统 TTS
- *  - 系统音色：按性别/自然度偏好自动挑选，也支持直接指定设备内置中文音色
- * 所有播报同时带字幕，无音频或静音时仅显示字幕。
+ * 语音播报音色库（全量 Kokoro 神经语音，零系统 TTS）：
+ *  - 6 个中文神经音色均由 Kokoro-82M v1.0 离线预生成 MP3，按需加载
+ *  - 预生成表未覆盖的动态文案自动拆分为「Prefix + 名称」片段顺序播放，
+ *    仍由同一 Kokoro 音色发声；最后兜底也是 Kokoro 通用短句，绝不回退到浏览器系统音色
+ *  - 座舱中英文双语告警使用更高响度，并短暂压低引擎环境音
+ *  - 所有播报同时带字幕，无音频或静音时仅显示字幕
  */
 export const VOICE_PRESETS = [
   { id: 'kokoro-xiaoxiao', name: '晓晓', sub: 'Kokoro 神经语音 · 亲切女声（默认）', icon: '👩‍✈️', engine: 'kokoro', color: '#4ef2a8' },
   { id: 'kokoro-xiaoyi', name: '晓伊', sub: 'Kokoro 神经语音 · 活泼女声', icon: '✨', engine: 'kokoro', color: '#ffd166' },
   { id: 'kokoro-yunyang', name: '云扬', sub: 'Kokoro 神经语音 · 沉稳男声', icon: '👨‍✈️', engine: 'kokoro', color: '#74c0fc' },
   { id: 'kokoro-yunxi', name: '云希', sub: 'Kokoro 神经语音 · 清朗男声', icon: '🎙', engine: 'kokoro', color: '#ffa94d' },
-  { id: 'sys-natural', name: '系统自然女声', sub: '设备内置 · 自动优选自然音色', icon: '🔊', engine: 'sys', prefer: 'female', rate: 1.08, pitch: 1.04 },
-  { id: 'sys-calm', name: '系统沉稳男声', sub: '设备内置 · 低沉机长播报', icon: '🎚', engine: 'sys', prefer: 'male', rate: 1.04, pitch: 0.88 }
+  { id: 'kokoro-xiaoni', name: '晓妮', sub: 'Kokoro 神经语音 · 温柔女声', icon: '🌸', engine: 'kokoro', color: '#ffa8d6' },
+  { id: 'kokoro-yunjian', name: '云健', sub: 'Kokoro 神经语音 · 浑厚男声', icon: '🎧', engine: 'kokoro', color: '#a5d8ff' }
 ];
 
 export const VOICE_SAMPLE = '准备起飞，祝你飞行愉快';
+const GENERIC_FALLBACK = '收到，请保持注意';
+const COMPOSE_PREFIXES = [
+  '击落', '导弹击毁', '手榴弹击毁', '燃烧瓶击毁', '车载机枪击毁', '攻击击毁',
+  '撞上', '登上', '获得徽章', '前往'
+];
 
 export class VoiceGuide {
   constructor() {
-    this.enabled = 'speechSynthesis' in window;
+    this.enabled = true;
     this.muted = false;
     this.volume = 0.8;
-    this.rate = 1.18;
-    this.pitch = 0.96;
+    this.rate = 1.08;
+    this.pitch = 1.0;
     this.voiceId = 'kokoro-xiaoxiao';
     this.preset = VOICE_PRESETS[0];
     this.lastText = '';
@@ -34,20 +41,10 @@ export class VoiceGuide {
     this.subtitleTimer = null;
     this.audioCtx = null;
     this._audio = null;
-    if (this.enabled && speechSynthesis.onvoiceschanged !== undefined) {
-      speechSynthesis.onvoiceschanged = () => this._refreshVoices();
-    }
+    this._seq = 0;        // 顺序播放令牌，stop() 时递增使旧回调失效
   }
 
-  /** 系统已安装的中文音色（供两个「系统」预设自动挑选） */
-  systemVoices() {
-    if (!this.enabled) return [];
-    try {
-      return speechSynthesis.getVoices().filter(v => /^zh/i.test(v.lang || ''));
-    } catch (_) { return []; }
-  }
-
-  /** 音色选项：固定保留前 6 个（4 个 Kokoro 神经音色 + 2 个系统优选） */
+  /** 音色选项：固定保留前 6 个，全部为 Kokoro 神经语音 */
   listOptions() {
     return VOICE_PRESETS.slice(0, 6);
   }
@@ -56,26 +53,14 @@ export class VoiceGuide {
     const opt = this.listOptions().find(o => o.id === id);
     this.voiceId = opt ? opt.id : VOICE_PRESETS[0].id;
     this.preset = opt || VOICE_PRESETS[0];
-    this.rate = this.preset.rate ?? 1.08;
-    this.pitch = this.preset.pitch ?? 1.0;
     this.stop();
     return this.voiceId;
-  }
-
-  _refreshVoices() {
-    const opt = this.listOptions().find(o => o.id === this.voiceId);
-    if (opt) this.preset = opt;
   }
 
   unlock() {
     try {
       if (!this.audioCtx) this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       if (this.audioCtx.state === 'suspended') this.audioCtx.resume();
-      if (this.enabled) {
-        const u = new SpeechSynthesisUtterance('');
-        u.lang = 'zh-CN';
-        speechSynthesis.speak(u);
-      }
     } catch (_) { /* 忽略不支持的环境 */ }
   }
 
@@ -102,17 +87,12 @@ export class VoiceGuide {
     this.lastTime = now;
     this.subtitle(text);
     if (subtitleOnly || this.muted || this.volume <= 0) return;
-    const clip = this.preset?.engine === 'kokoro' ? VOICE_CLIPS[this.voiceId]?.[text] : null;
-    if (clip) {
-      this._playClip(clip, text);
-    } else {
-      this._speakSystem(text);
-    }
+    this._playText(text, { boost: false });
   }
 
   /**
-   * 驾驶舱中英文双语播报：Kokoro 音色直接播放预生成的「中文 + 英文」双语片段，
-   * 系统音色回退为连续朗读中英文；ATC 字幕只显示精简中文，避免顶栏拥挤。
+   * 驾驶舱中英文双语播报：Kokoro 音色播放预生成的「中文 + 英文」双语片段，
+   * 使用更高音量并让音效引擎短暂压低环境音，确保机体警报清晰可辨。
    */
   sayBilingual(cn, en, { force = false, priority = false } = {}) {
     if (!cn) return;
@@ -122,12 +102,7 @@ export class VoiceGuide {
     this.lastTime = now;
     this.subtitle(cn);
     if (this.muted || this.volume <= 0) return;
-    const clip = this.preset?.engine === 'kokoro' ? VOICE_CLIPS[this.voiceId]?.[cn] : null;
-    if (clip) {
-      this._playClip(clip, cn);
-    } else {
-      this._speakSystem(en ? `${cn}。${en}` : cn);
-    }
+    this._playText(cn, { boost: true });
   }
 
   /** 试听指定音色（不改变当前生效音色，除非传入 commit=true） */
@@ -136,59 +111,59 @@ export class VoiceGuide {
     if (!opt) return;
     const prev = this.voiceId;
     this.setVoice(id);
-    const clip = opt.engine === 'kokoro' ? VOICE_CLIPS[id]?.[VOICE_SAMPLE] : null;
-    if (clip) this._playClip(clip, VOICE_SAMPLE);
-    else this._speakSystem(VOICE_SAMPLE);
+    this._playText(VOICE_SAMPLE, { boost: false });
     if (!commit) {
       // 试听结束后恢复原音色，避免按钮误切换
       setTimeout(() => { if (this.voiceId === id) this.setVoice(prev); }, 3200);
     }
   }
 
-  _playClip(url, text) {
-    try {
-      this.stop();
-      const a = new Audio(url);
-      a.volume = Math.min(1, this.volume);
+  /** 将任意文案解析为当前 Kokoro 音色的一个或多个音频片段（无系统 TTS 回退） */
+  _resolveClips(text, map) {
+    const t = String(text || '').trim();
+    if (!t) return [];
+    if (map[t]) return [map[t]];
+    const parts = t.split(/[，,]/).map(s => s.trim()).filter(Boolean);
+    if (parts.length > 1) {
+      const out = [];
+      for (const p of parts) {
+        const sub = this._resolveClips(p, map);
+        if (!sub.length) return [];
+        out.push(...sub);
+      }
+      return out;
+    }
+    for (const prefix of COMPOSE_PREFIXES) {
+      if (t.startsWith(prefix) && t.length > prefix.length) {
+        const rest = t.slice(prefix.length).trim();
+        if (map[prefix] && map[rest]) return [map[prefix], map[rest]];
+      }
+    }
+    return [];
+  }
+
+  _playText(text, { boost = false } = {}) {
+    const map = VOICE_CLIPS[this.voiceId] || VOICE_CLIPS[VOICE_PRESETS[0].id];
+    let clips = this._resolveClips(text, map);
+    if (!clips.length && map[GENERIC_FALLBACK]) clips = [map[GENERIC_FALLBACK]];
+    if (!clips.length) return;
+    this._playClips(clips, boost);
+  }
+
+  _playClips(urls, boost = false) {
+    this.stop();
+    const seq = ++this._seq;
+    // 座舱警报提高响度（最高 1.0），普通播报沿用用户音量
+    const vol = boost ? Math.min(1, this.volume * 1.5 + 0.15) : Math.min(1, this.volume);
+    const next = (i) => {
+      if (seq !== this._seq || i >= urls.length) return;
+      const a = new Audio(urls[i]);
+      a.volume = vol;
       this._audio = a;
-      a.play().catch(() => this._speakSystem(text));
-    } catch (_) {
-      this._speakSystem(text);
-    }
-  }
-
-  _speakSystem(text) {
-    if (!this.enabled) return;
-    try {
-      speechSynthesis.cancel();
-      const u = new SpeechSynthesisUtterance(text);
-      u.lang = 'zh-CN';
-      u.rate = this.rate;
-      u.pitch = this.pitch;
-      u.volume = Math.min(1, this.volume);
-      const voices = this.systemVoices();
-      const preferred = this.preset?.voiceURI
-        ? voices.find(v => (v.voiceURI || v.name) === this.preset.voiceURI)
-        : this._pickZhVoice(voices);
-      if (preferred) u.voice = preferred;
-      speechSynthesis.speak(u);
-    } catch (_) { /* 仅显示字幕 */ }
-  }
-
-  _pickZhVoice(voices) {
-    const cn = voices.filter(v => /zh[-_]?CN/i.test(v.lang || ''));
-    const pool = cn.length ? cn : voices;
-    if (!pool.length) return null;
-    const female = /Xiaoxiao|晓晓|Xiaoyi|晓伊|Meijia|美佳|Google 普通话|Ting[- ]?Ting|婷婷|Huihui|Yaoyao|Online \(Natural\)/i;
-    const male = /Yunyang|云扬|Yunxi|云希|Yunjian|云健|Sinji|Daniel|Kangkang|Online \(Natural\)/i;
-    const prefer = this.preset?.prefer;
-    if (prefer === 'male') {
-      return pool.find(v => /Yunyang|云扬|Yunxi|云希|Sinji|Daniel|Kangkang/i.test(v.name))
-        || pool.find(v => male.test(v.name)) || pool.find(v => /male|男/i.test(v.name)) || pool[0];
-    }
-    // 优先自然/在线神经音色，避免老式 Tingting 的机械感
-    return pool.find(v => /Online \(Natural\)|Xiaoxiao|晓晓|Meijia|美佳|Google 普通话/i.test(v.name))
-      || pool.find(v => female.test(v.name)) || pool[0];
+      a.onended = () => { if (seq === this._seq) next(i + 1); };
+      a.play().catch(() => { if (seq === this._seq) next(i + 1); });
+    };
+    next(0);
   }
 
   chime(kind = 'ok') {
@@ -213,10 +188,16 @@ export class VoiceGuide {
   }
 
   stop() {
+    this._seq++;
     if (this._audio) {
       try { this._audio.pause(); } catch (_) {}
       this._audio = null;
     }
-    if (this.enabled) speechSynthesis.cancel();
+  }
+
+  /** 调试探针：返回某文案将播放的 Kokoro 片段 */
+  debugResolve(text) {
+    const map = VOICE_CLIPS[this.voiceId] || VOICE_CLIPS[VOICE_PRESETS[0].id];
+    return this._resolveClips(text, map);
   }
 }

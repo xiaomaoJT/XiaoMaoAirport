@@ -106,7 +106,7 @@ src/enemy.js          敌军演习、僚机与本机血量权威
 src/player-damage.js  本机多阶段战损与迫降倒计时
 src/supply.js         弹药与维修补给点系统
 src/alerts.js         中英文座舱告警调度
-src/voice.js          语音播放引擎（Kokoro 音频 + 系统回退）
+src/voice.js          语音播放引擎（全量 Kokoro 音频 + 动态文案片段合成）
 src/voice-clips.js    预生成语音文案映射表
 src/audio.js          Web Audio 音效与告警音
 src/net.js            Nostr 中继与 WebRTC/中继降级传输

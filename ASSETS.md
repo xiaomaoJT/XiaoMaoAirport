@@ -145,7 +145,7 @@ Mint 模型均为 CC0 1.0 Universal（public domain dedication），可商用、
 
 ## 二之二、语音播报音频（Kokoro 神经语音）
 
-`public/voice/` 下的 600 条语音 MP3（136 条飞行播报 + 408 条首页切换播报 + 56 条中英文双语座舱告警）由本地离线运行 **Kokoro-82M v1.0** 生成（模型权重 https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0 ，Apache-2.0；中文音素化使用 `misaki[zh]`，英文告警采用 Kokoro IPA 音素与 `am_michael` 座舱音色），共 4 个中文音色：`zf_xiaoxiao`（晓晓，默认）、`zf_xiaoyi`（晓伊）、`zm_yunyang`（云扬）、`zm_yunxi`（云希），合计约 9 MB，按需加载。模型与音素化库不随项目分发，仅预生成结果音频；文案与文件映射见 `src/voice-clips.js`。未在音频表内的动态文案回退到浏览器系统语音。
+`public/voice/` 下的 1446 条语音 MP3（241 条文案 × 6 个中文音色，含 136 条飞行播报、408 条首页切换播报、56 条中英文双语座舱告警及动态文案片段）由本地离线运行 **Kokoro-82M v1.0** 生成（模型权重 https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0 ，Apache-2.0；中文音素化使用 `misaki[zh]`，英文告警采用 Kokoro IPA 音素与 `am_michael` 座舱音色），共 6 个中文音色：`zf_xiaoxiao`（晓晓，默认）、`zf_xiaoyi`（晓伊）、`zm_yunyang`（云扬）、`zm_yunxi`（云希）、`zf_xiaoni`（晓妮）、`zm_yunjian`（云健），合计约 17 MB，按需加载。模型与音素化库不随项目分发，仅预生成结果音频；文案与文件映射见 `src/voice-clips.js`。全部播报（含动态目标、徽章、坠毁原因等）均使用 Kokoro 音频或 Kokoro 片段合成，不回退到浏览器系统语音。
 
 ## 三、程序化生成（无外部授权）
 

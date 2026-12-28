@@ -14,6 +14,7 @@
   --line: rgba(56, 214, 255, 0.24);
   --shadow: 0 12px 36px rgba(0, 8, 20, 0.55);
   --mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+  --sans: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
   --safe-t: env(safe-area-inset-top, 0px);
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
@@ -1061,12 +1062,17 @@ body.in-ground #ground-toggle { display: none; }
 
 /* ---------- 飞行成绩卡 / 日志 / 回放 ---------- */
 .result-summary {
-  display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
-  margin: 12px 0 4px; font-family: var(--mono); font-size: 11px; color: var(--muted);
+  display: flex; flex-wrap: wrap; justify-content: center; gap: 10px;
+  margin: 16px 0 6px; font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--text);
 }
 .result-summary span {
-  padding: 4px 9px; border-radius: 4px;
-  background: rgba(56,214,255,0.08); border: 1px solid rgba(56,214,255,0.2);
+  padding: 8px 14px; border-radius: 8px;
+  background: rgba(56,214,255,0.11); border: 1px solid rgba(56,214,255,0.32);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.06);
+}
+.result-summary .summary-grade {
+  color: #ffe2a8; background: rgba(255, 181, 77, 0.16);
+  border-color: rgba(255, 181, 77, 0.5);
 }
 .result-extras {
   display: flex; flex-wrap: wrap; justify-content: center; gap: 8px;
@@ -2550,9 +2556,9 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
   border: 1px solid rgba(56, 214, 255, 0.25);
 }
 .result-grade {
-  width: 54px; height: 54px; flex: 0 0 auto;
+  width: 64px; height: 64px; flex: 0 0 auto;
   display: inline-flex; align-items: center; justify-content: center;
-  border-radius: 12px; font: 800 32px/1 var(--mono);
+  border-radius: 14px; font: 800 38px/1 var(--mono);
   color: #06202b; background: linear-gradient(135deg, #8ff0ff, #38d6ff);
   box-shadow: 0 0 20px rgba(56, 214, 255, 0.3);
 }
@@ -2562,18 +2568,18 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 .result-grade.grade-C { color: #231608; background: linear-gradient(135deg, #ffd7a8, #e8a45c); }
 .result-grade.grade-D { color: #fff0f2; background: linear-gradient(135deg, #ff8797, #d94a5c); }
 .result-grade-meta { text-align: left; }
-.result-grade-title { font: 700 15px/1.35 var(--sans); color: var(--text); }
-.result-grade-score { font: 600 11px/1.4 var(--mono); color: var(--muted); margin-top: 2px; }
+.result-grade-title { font: 700 18px/1.35 var(--sans); color: var(--text); }
+.result-grade-score { font: 600 12.5px/1.4 var(--mono); color: var(--muted); margin-top: 3px; }
 .result-stats {
-  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px;
-  margin: 12px 0 4px; width: 100%;
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
+  margin: 14px 0 4px; width: 100%;
 }
 .result-stat {
-  padding: 7px 8px; border-radius: 7px; text-align: center;
-  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(130, 190, 240, 0.16);
+  padding: 9px 10px; border-radius: 8px; text-align: center;
+  background: rgba(255, 255, 255, 0.05); border: 1px solid rgba(130, 190, 240, 0.2);
 }
-.result-stat b { display: block; font: 700 16px/1.3 var(--mono); color: var(--cyan); }
-.result-stat span { display: block; font: 600 10px/1.35 var(--sans); color: var(--muted); margin-top: 2px; }
+.result-stat b { display: block; font: 700 20px/1.3 var(--mono); color: var(--cyan); }
+.result-stat span { display: block; font: 600 12px/1.35 var(--sans); color: var(--muted); margin-top: 3px; }
 @media (max-width: 560px) {
   .result-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
@@ -2581,7 +2587,8 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 /* 手动降落引导：离地高度 / 下沉率 / 就近跑道与配置，边缘显示不占中间视野 */
 .landing-guide {
   width: 100%; pointer-events: none;
-  padding: 6px 10px; border-radius: 8px; text-align: left;
+  padding: 5px 10px; border-radius: 8px; text-align: left;
+  font: 600 10px/1.4 var(--sans);
   background: rgba(6, 22, 36, 0.82);
   border: 1px solid rgba(56, 214, 255, 0.42);
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
@@ -2610,15 +2617,15 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
   .result-card h2, .modal-card h2 { font-size: 17px; margin: 2px 0 6px; }
   .result-stars { font-size: 22px; margin-bottom: 4px; }
   .result-detail { font-size: 11px; margin-bottom: 8px; }
-  .result-grade-row { margin-bottom: 8px; padding: 5px 10px; }
-  .result-grade { width: 36px; height: 36px; font-size: 22px; border-radius: 8px; }
-  .result-grade-title { font-size: 12px; }
-  .result-grade-score { font-size: 9.5px; }
-  .result-summary { margin: 6px 0 2px; gap: 5px; font-size: 10px; }
-  .result-summary span { padding: 2px 6px; }
-  .result-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 6px 0 2px; }
-  .result-stat { padding: 4px 4px; }
-  .result-stat b { font-size: 12px; }
-  .result-stat span { font-size: 9px; }
+  .result-grade-row { margin-bottom: 8px; padding: 6px 12px; }
+  .result-grade { width: 44px; height: 44px; font-size: 26px; border-radius: 10px; }
+  .result-grade-title { font-size: 14px; }
+  .result-grade-score { font-size: 11px; }
+  .result-summary { margin: 8px 0 2px; gap: 6px; font-size: 12px; }
+  .result-summary span { padding: 5px 10px; border-radius: 6px; }
+  .result-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 5px; margin: 8px 0 2px; }
+  .result-stat { padding: 5px 6px; }
+  .result-stat b { font-size: 15px; }
+  .result-stat span { font-size: 10.5px; }
   .result-extras { margin-top: 6px; padding-top: 6px; }
 }

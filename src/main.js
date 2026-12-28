@@ -127,7 +127,6 @@ if (!AMMO_MODES[store.ammoMode]) store.ammoMode = 'easy';
 if (!PLANE_CATEGORIES.some(c => c.id === store.planeCat)) store.planeCat = 'all';
 voice.volume = store.volume;
 voice.setVoice(store.voiceId);
-if (voice.enabled) speechSynthesis.addEventListener?.('voiceschanged', () => { if (typeof phase !== 'undefined' && phase === 'menu') renderVoiceOptions(); });
 sfx.setVolume(store.volume);
 
 /** 首页切换播报：强制即时发声，与飞行中复用同一套 Kokoro 音色 */
@@ -1467,6 +1466,7 @@ function voiceTargetName(name = '') {
   return String(name)
     .replace(/^XM\d+\s*/, '')
     .replace(/\s+#\d+$/, '')
+    .replace(/\s+\d+$/, '')
     .trim() || '目标';
 }
 
@@ -1735,7 +1735,7 @@ function triggerCrash(reason = '') {
     `<span>时长 ${Math.floor(crashSummary.duration / 60)}分${Math.round(crashSummary.duration % 60)}秒</span>` +
     `<span>最高 ${crashSummary.maxAlt} m</span>` +
     `<span>航程 ${crashSummary.distanceKm} km</span>` +
-    `<span>评级 ${crashSummary.grade}</span>`;
+    `<span class="summary-grade">评级 ${crashSummary.grade}</span>`;
   const cstEl = el('crash-stats');
   if (cstEl) cstEl.innerHTML = '';
   show('crash-flash', true);
@@ -5702,6 +5702,11 @@ window.__supplyDebug = () => ({
   repairPoints: supply?.points?.filter(p => p.kind === 'repair').length || 0,
   dynamicRepair: supply?.dynamic?.filter(p => p.kind === 'repair').length || 0,
   repairList: supply?.points?.filter(p => p.kind === 'repair').slice(0, 12).map(p => p.pos.toArray().map(Math.round)) || [],
+  repairClearances: supply?.points?.filter(p => p.kind === 'repair').map(p => ({
+    pos: p.pos.toArray().map(Math.round),
+    clearance: Math.round(supply._runwayClearance(p.pos.x, p.pos.z)),
+    radius: p.radius
+  })) || [],
   visibleRepairs: supply ? [...supply.points, ...supply.dynamic].filter(p => (p.kind === 'repair' || p.fullRepair) && p.group.visible).length : 0,
   ammoMode: store.ammoMode, ammo: missiles?.getAmmoSnapshot?.() || null,
   lifeHitRadius: world?.life?.entities?.[0]?.ref?.hitRadius || null
@@ -5710,7 +5715,13 @@ window.__mpDebug = () => net.debug();
 window.__voiceDebug = () => ({
   voiceId: voice.voiceId, lastText: voice.lastText,
   options: voice.listOptions().map(o => o.id),
-  audioSrc: voice._audio?.src || null, muted: voice.muted, volume: voice.volume
+  engines: voice.listOptions().map(o => o.engine),
+  audioSrc: voice._audio?.src || null, muted: voice.muted, volume: voice.volume,
+  resolve: (text) => voice.debugResolve(text),
+  playResolve: (text) => {
+    const clips = voice.debugResolve(text);
+    return clips.length ? clips : voice.debugResolve('收到，请保持注意');
+  }
 });
 window.__gyroDebug = () => gyro.debugInfo();
 window.__finishDebug = () => {
@@ -5733,6 +5744,7 @@ window.__alertDebug = () => ({
   hud: document.getElementById('cockpit-alert')?.textContent || '',
   repairGuide: document.getElementById('repair-guide')?.textContent || ''
 });
+window.__alertTrigger = (id) => cockpitAlerts?.trigger(id, { force: true });
 window.__playerDamageDebug = () => ({
   ...(playerDamage?.getState() || { stage: 0, hp: 0, maxHp: 0, fireTimer: 0, fxStage: 0 }),
   enemyHp: enemy?.playerHp ?? null,

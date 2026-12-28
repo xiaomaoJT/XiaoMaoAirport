@@ -34,11 +34,11 @@ export class SupplySystem {
     this.innerGeo = new THREE.TorusGeometry(72, 2.2, 8, 32);
     this.beamGeo = new THREE.CylinderGeometry(6, 6, 220, 8, 1, true);
     this.coreGeo = new THREE.OctahedronGeometry(14, 0);
-    // 维修点专用几何：更大的绿色光环 + 竖直光门 + 高光柱，远距离也能一眼认出
-    this.repairRingGeo = new THREE.TorusGeometry(132, 9, 10, 36);
-    this.repairInnerGeo = new THREE.TorusGeometry(104, 3, 8, 36);
-    this.repairBeamGeo = new THREE.CylinderGeometry(16, 16, 520, 12, 1, true);
-    this.repairCoreGeo = new THREE.OctahedronGeometry(24, 0);
+    // 维修点专用几何：适中的绿色光环 + 竖直光门 + 光柱，醒目但不遮挡视线
+    this.repairRingGeo = new THREE.TorusGeometry(88, 6, 10, 32);
+    this.repairInnerGeo = new THREE.TorusGeometry(70, 2, 8, 32);
+    this.repairBeamGeo = new THREE.CylinderGeometry(10, 10, 320, 10, 1, true);
+    this.repairCoreGeo = new THREE.OctahedronGeometry(16, 0);
     this.ringMat = new THREE.MeshStandardMaterial({
       color: '#ffd15a', emissive: '#ff9f2e', emissiveIntensity: 0.9,
       roughness: 0.3, metalness: 0.35
@@ -56,7 +56,7 @@ export class SupplySystem {
     });
     this.repairInnerMat = new THREE.MeshBasicMaterial({ color: '#eafff5', toneMapped: false });
     this.repairBeamMat = new THREE.MeshBasicMaterial({
-      color: '#4ef2a8', transparent: true, opacity: 0.26,
+      color: '#4ef2a8', transparent: true, opacity: 0.22,
       blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
     });
     this.repairCoreMat = new THREE.MeshBasicMaterial({ color: '#b8ffdc', toneMapped: false });
@@ -81,6 +81,64 @@ export class SupplySystem {
     return this._seed / 4294967296;
   }
 
+  /** 点 (x,z) 到所有跑道矩形表面的最短水平距离（负值/0 表示落在跑道内） */
+  _runwayClearance(x, z) {
+    let min = Infinity;
+    for (const ap of this.map?.airports || []) {
+      const rws = ap.runways?.length
+        ? ap.runways
+        : [{ offsetX: 0, offsetZ: 0, length: ap.runwayLength, width: ap.runwayWidth }];
+      for (const rw of rws) {
+        const h = (ap.heading || 0) + (rw.heading || 0);
+        const c = Math.cos(h), s = Math.sin(h);
+        const cx = ap.x + (rw.offsetX || 0) * c + (rw.offsetZ || 0) * s;
+        const cz = ap.z - (rw.offsetX || 0) * s + (rw.offsetZ || 0) * c;
+        const dx = x - cx, dz = z - cz;
+        const lx = dx * c - dz * s;
+        const lz = dx * s + dz * c;
+        const halfW = (rw.width || ap.runwayWidth || 60) / 2;
+        const halfL = (rw.length || ap.runwayLength || 3000) / 2;
+        const d = Math.hypot(Math.max(0, Math.abs(lx) - halfW), Math.max(0, Math.abs(lz) - halfL));
+        if (d < min) min = d;
+      }
+    }
+    return min;
+  }
+
+  /** 把维修点从跑道附近推开到安全侧向距离，绝不落在跑道或进近延长线上 */
+  _offRunway(x, z, minClear = 240) {
+    if (this._runwayClearance(x, z) >= minClear) return [x, z];
+    for (const step of [160, 320, 480, 640, 840]) {
+      for (const [dx, dz] of [[step, 0], [-step, 0], [0, step], [0, -step],
+        [step * 0.7, step * 0.7], [-step * 0.7, step * 0.7], [step * 0.7, -step * 0.7], [-step * 0.7, -step * 0.7]]) {
+        const nx = THREE.MathUtils.clamp(x + dx, -29000, 29000);
+        const nz = THREE.MathUtils.clamp(z + dz, -29000, 29000);
+        if (this._runwayClearance(nx, nz) >= minClear) return [nx, nz];
+      }
+    }
+    return [x, z];
+  }
+
+  /** 机场维修点放在跑道侧方的机坪区域，避开主跑道与平行跑道 */
+  _airportRepairSpot(ap) {
+    const rw = ap.runways?.[0] || { heading: 0, offsetX: 0, offsetZ: 0, length: ap.runwayLength, width: ap.runwayWidth };
+    const h = (ap.heading || 0) + (rw.heading || 0);
+    const c = Math.cos(h), s = Math.sin(h);
+    const cx = ap.x + (rw.offsetX || 0) * c + (rw.offsetZ || 0) * s;
+    const cz = ap.z - (rw.offsetX || 0) * s + (rw.offsetZ || 0) * c;
+    const perp = (rw.width || ap.runwayWidth || 60) / 2 + 300;
+    const along = (rw.length || ap.runwayLength || 3000) * 0.24;
+    for (const side of [1, -1]) {
+      for (const a of [along, -along, 0]) {
+        const lx = side * perp, lz = a;
+        const x = cx + lx * c + lz * s;
+        const z = cz - lx * s + lz * c;
+        if (this._runwayClearance(x, z) >= 240) return [x, z];
+      }
+    }
+    return this._offRunway(cx + perp * c, cz - perp * s, 240);
+  }
+
   _makePoint(x, y, z, kind, radius = 260) {
     const isRepair = kind === 'repair';
     const group = new THREE.Group();
@@ -90,22 +148,21 @@ export class SupplySystem {
     const inner = new THREE.Mesh(isRepair ? this.repairInnerGeo : this.innerGeo, isRepair ? this.repairInnerMat : this.innerMat);
     inner.rotation.x = Math.PI / 2;
     const beam = new THREE.Mesh(isRepair ? this.repairBeamGeo : this.beamGeo, isRepair ? this.repairBeamMat : this.beamMat);
-    beam.position.y = isRepair ? 260 : 110;
+    beam.position.y = isRepair ? 160 : 110;
     const core = new THREE.Mesh(isRepair ? this.repairCoreGeo : this.coreGeo, isRepair ? this.repairCoreMat : this.coreMat);
-    core.position.y = isRepair ? 24 : 18;
+    core.position.y = isRepair ? 16 : 18;
     group.add(ring, inner, beam, core);
     let cross = null, ringV = null;
     if (isRepair) {
-      // 竖直光环做成「可穿越的门」，从侧面远距离也能辨认；配合大十字与高光柱
+      // 竖直光环做成「可穿越的门」，从侧面远距离也能辨认；配合十字与适中光柱
       ringV = new THREE.Mesh(this.repairRingGeo, this.repairRingMat);
       ringV.rotation.y = Math.PI / 2;
-      ringV.scale.setScalar(0.82);
+      ringV.scale.setScalar(0.78);
       group.add(ringV);
       cross = new THREE.Sprite(this.crossMat);
-      cross.position.y = 38;
-      cross.scale.setScalar(72);
+      cross.position.y = 26;
+      cross.scale.setScalar(48);
       group.add(cross);
-      group.scale.setScalar(1.2);
     } else if (kind === 'ground') {
       group.scale.setScalar(1.15);
     }
@@ -130,11 +187,12 @@ export class SupplySystem {
     this._repairSpawnCd = 0;
     const groundOnly = mode === 'hard';
 
-    // 机场维修点：所有地图机场均设绿色维修点（弹药无限的简单模式也保留，
-    // 否则玩家受损后完全看不到恢复点）。低空掠过或降落即可全修并补满弹药
+    // 机场维修点：放在跑道侧方机坪，绝不压在跑道上；所有地图机场均设绿色维修点
+    // （弹药无限的简单模式也保留，否则玩家受损后完全看不到恢复点）
     (this.map?.airports || []).forEach((ap) => {
-      const y = this.getHeight(ap.x, ap.z) + 30;
-      const p = this._makePoint(ap.x, y, ap.z, 'repair', 340);
+      const [rx, rz] = this._airportRepairSpot(ap);
+      const y = this.getHeight(rx, rz) + 26;
+      const p = this._makePoint(rx, y, rz, 'repair', 240);
       p.label = `${ap.code || ap.name} 机场维修点`;
       p.fullRepair = true;
       this.points.push(p);
@@ -147,8 +205,9 @@ export class SupplySystem {
         if (x === 0 && z === 0) continue;
         const nearAirport = (this.map?.airports || []).some(ap => Math.hypot(ap.x - x, ap.z - z) < 2200);
         if (nearAirport) continue;
-        const y = this.getHeight(x, z) + 300;
-        const p = this._makePoint(x, y, z, 'repair', 330);
+        const [rx, rz] = this._offRunway(x, z, 240);
+        const y = this.getHeight(rx, rz) + 300;
+        const p = this._makePoint(rx, y, rz, 'repair', 230);
         p.label = '空中维修环';
         this.points.push(p);
       }
@@ -221,10 +280,11 @@ export class SupplySystem {
     const spread = (Math.random() - 0.5) * 0.7;
     const dx = fwd.x * Math.cos(spread) - fwd.z * Math.sin(spread);
     const dz = fwd.x * Math.sin(spread) + fwd.z * Math.cos(spread);
-    const x = THREE.MathUtils.clamp(pos.x + dx * dist, -29000, 29000);
-    const z = THREE.MathUtils.clamp(pos.z + dz * dist, -29000, 29000);
+    const rawX = THREE.MathUtils.clamp(pos.x + dx * dist, -29000, 29000);
+    const rawZ = THREE.MathUtils.clamp(pos.z + dz * dist, -29000, 29000);
+    const [x, z] = this._offRunway(rawX, rawZ, 240);
     const y = Math.max(this.getHeight(x, z) + 140, pos.y + (Math.random() - 0.5) * 160);
-    const p = this._makePoint(x, y, z, 'repair', 360);
+    const p = this._makePoint(x, y, z, 'repair', 250);
     p.label = '前方维修环';
     p.dynamic = true;
     this.dynamic.push(p);
@@ -269,21 +329,21 @@ export class SupplySystem {
     if (this._cooldown > 0) this._cooldown = Math.max(0, this._cooldown - dt);
     if (this.mode === 'easy' || !flight?.pos) return;
 
-    // 动画与距离剔除（维修环数量少且更醒目，可见距离放宽到 12km，避免玩家看不到）
-    for (const p of [...this.points, ...this.dynamic]) {
-      if (p.cooldown > 0) {
-        p.cooldown = Math.max(0, p.cooldown - dt);
-        if (p.cooldown === 0) p.consumed = false;
-      }
-      const isRepair = p.kind === 'repair' || !!p.fullRepair;
-      const near = p.pos.distanceTo(flight.pos) < (isRepair ? 12000 : 7500);
+      // 动画与距离剔除（维修环尺寸收敛后仍保持 10.5km 可见距离，避免玩家看不到）
+      for (const p of [...this.points, ...this.dynamic]) {
+        if (p.cooldown > 0) {
+          p.cooldown = Math.max(0, p.cooldown - dt);
+          if (p.cooldown === 0) p.consumed = false;
+        }
+        const isRepair = p.kind === 'repair' || !!p.fullRepair;
+        const near = p.pos.distanceTo(flight.pos) < (isRepair ? 10500 : 7500);
       p.group.visible = near && p.cooldown <= 0;
       if (!near || p.cooldown > 0) continue;
       p.ring.rotation.z += dt * (isRepair ? 1.35 : 0.9);
       if (p.ringV) p.ringV.rotation.x += dt * 0.75;
       if (isRepair) p.ring.scale.setScalar(1 + Math.sin(this.time * 3.4 + p.pos.x * 0.005) * 0.07);
       p.core.rotation.y += dt * 1.6;
-      p.core.position.y = (isRepair ? 24 : 18) + Math.sin(this.time * 2.6 + p.pos.x * 0.01) * 5;
+      p.core.position.y = (isRepair ? 16 : 18) + Math.sin(this.time * 2.6 + p.pos.x * 0.01) * 4;
     }
 
     if (opts.authority === false) return; // Guest 只渲染，不结算

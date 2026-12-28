@@ -185,6 +185,16 @@ export class SoundEngine {
     }
   }
 
+  /** 座舱语音告警播报期间短暂压低发动机/环境音，让中英文警报清晰可辨 */
+  duck(seconds = 2.4) {
+    if (!this.ctx || !this.master || this.muted) return;
+    const t = this.ctx.currentTime;
+    const base = this.volume * 0.72;
+    this.master.gain.cancelScheduledValues(t);
+    this.master.gain.setTargetAtTime(base * 0.42, t, 0.06);
+    this.master.gain.setTargetAtTime(base, t + Math.max(0.6, seconds), 0.35);
+  }
+
   start() {
     this.active = true;
     this.ensure();
@@ -408,28 +418,28 @@ export class SoundEngine {
     if (kind === 'masterWarn') {
       // 主警戒：经典「叮—咚」双音提示
       for (let k = 0; k < 2; k++) {
-        tone('triangle', k ? 620 : 880, k ? 620 : 880, 0.085, 0.16, k * 0.18);
+        tone('triangle', k ? 620 : 880, k ? 620 : 880, 0.16, 0.18, k * 0.18);
       }
       return;
     }
     if (kind === 'firebell') {
       // 机舱火警铃：连续高频金属铃
       for (let k = 0; k < 5; k++) {
-        tone('triangle', 1240, 1180, 0.075, 0.12, k * 0.16);
-        tone('sine', 2480, 2360, 0.028, 0.10, k * 0.16);
+        tone('triangle', 1240, 1180, 0.145, 0.13, k * 0.16);
+        tone('sine', 2480, 2360, 0.055, 0.11, k * 0.16);
       }
       return;
     }
     if (kind === 'stall') {
       // 失速抖振杆告警喇叭：两段断续低频蜂鸣
-      tone('sawtooth', 720, 690, 0.045, 0.20);
-      tone('sawtooth', 720, 690, 0.045, 0.20, 0.30);
+      tone('sawtooth', 720, 690, 0.095, 0.22);
+      tone('sawtooth', 720, 690, 0.095, 0.22, 0.30);
       return;
     }
     if (kind === 'pullup') {
       // 近地拉起：两声上扬「呜—呜」
       for (let k = 0; k < 2; k++) {
-        tone('sawtooth', 420, 880, 0.055, 0.22, k * 0.30);
+        tone('sawtooth', 420, 880, 0.11, 0.24, k * 0.30);
       }
       return;
     }

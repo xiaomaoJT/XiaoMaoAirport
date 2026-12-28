@@ -143,6 +143,8 @@ export class CockpitAlertSystem {
       const globalGap = cfg.severity === 'critical' ? 2600 : 4600;
       if (force || now - this.lastSpokenAt >= globalGap) {
         this.lastSpokenAt = now;
+        // 压低引擎等环境音，提高中英文机体警报清晰度
+        this.sfx?.duck?.(cfg.severity === 'critical' ? 2.8 : 2.1);
         this.voice.sayBilingual(cfg.cn, cfg.en, { priority: cfg.severity === 'critical' });
       }
     }
