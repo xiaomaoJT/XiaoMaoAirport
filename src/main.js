@@ -274,6 +274,17 @@ function bindTap(id, fn) {
 }
 
 /**
+ * 需要 iOS 用户手势的权限按钮绑定：用 click / touchend 通路。
+ * iOS Safari 的 DeviceOrientationEvent.requestPermission() 只接受 click/touchend 手势，
+ * 若在 pointerdown（≈touchstart）中调用会直接被拒绝，导致明明是 HTTPS 仍提示授权失败。
+ */
+function bindGestureClick(id, fn) {
+  const b = el(id);
+  if (!b) return;
+  b.addEventListener('click', (e) => { voice.unlock(); fn(e); });
+}
+
+/**
  * 长按确认绑定：用于「返回飞行」等高影响操作，防止单指误触直接把玩家从地面拉回飞机。
  * 按住满 holdMs 才执行；中途松手 / 移出 / 取消都会立即中止并复位进度条。
  */
@@ -3864,7 +3875,7 @@ function refreshControlModeUI() {
   if (status) {
     status.textContent = locked
       ? '联机模式下陀螺仪已禁用，自动使用万向杆以保证稳定操控'
-      : gyro.message || '授权方法：用 https 链接打开 → 点「手机陀螺仪」或「重新授权陀螺仪」；iPhone 需允许「运动与方向」权限。';
+      : gyro.hint();
   }
   const authBtn = el('gyro-permission-btn');
   if (authBtn) authBtn.disabled = locked;
@@ -3907,9 +3918,9 @@ function setControlMode(mode) {
   }
 }
 bindTap('ctrl-stick', () => setControlMode('stick'));
-bindTap('ctrl-gyro', () => setControlMode('gyro'));
-bindTap('gyro-toggle', () => setControlMode(gyro.active ? 'stick' : 'gyro'));
-bindTap('gyro-permission-btn', () => setControlMode('gyro'));
+bindGestureClick('ctrl-gyro', () => setControlMode('gyro'));
+bindGestureClick('gyro-toggle', () => setControlMode(gyro.active ? 'stick' : 'gyro'));
+bindGestureClick('gyro-permission-btn', () => setControlMode('gyro'));
 bindTap('gyro-calibrate-btn', () => {
   gyro.calibrate();
   showAlert('🎯 已以当前握持姿态校准水平', 1400);
