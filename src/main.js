@@ -945,6 +945,7 @@ function selectQuality(id) {
   syncViewport(true);
   renderer.shadowMap.enabled = key !== 'low';
   if (world?.sun) world.sun.castShadow = key !== 'low';
+  if (mp?.active) applyMpRenderBudget(true);
   hangar.resize();
   renderQualityList();
   showAlert(`画质已切换为「${id === 'auto' ? '自动' : QUALITY_TIERS[key].label}」`);
@@ -1455,6 +1456,7 @@ function startMission(spawn = null, planeId = null) {
       if (mp.role === 'host') mp.setupHost({ planeId: mp.guestPlaneId || store.plane, mode: mpMode });
       else mp.setupGuest({ planeId: store.plane });
       mp.running = true;
+      applyMpRenderBudget(true);
       mpUpdateHud();
     }
   }).catch((err) => {
@@ -4083,16 +4085,29 @@ function refreshMpUI() {
   }
 }
 
+// 联机画面只保留两个玩家头顶标签，不再显示右上角联机芯片，也避免每帧 DOM 写入
 function mpUpdateHud() {
-  const chip = el('mp-hud');
-  const active = !!mp?.active;
-  chip?.classList.toggle('hidden', !active);
-  if (!active) return;
-  const label = el('mp-hud-label'), score = el('mp-hud-score');
-  if (label) label.textContent = `🌐 ${net.roomCode} · ${net.connected ? `${net.latency ?? '—'}ms` : '等待队友'}`;
-  if (score && mpMode === 'versus') {
-    score.textContent = `我 ${net.role === 'host' ? mp.scores.host : mp.scores.guest} : ${net.role === 'host' ? mp.scores.guest : mp.scores.host} 队友`;
-  } else if (score) score.textContent = '🤝 合作';
+  el('mp-hud')?.classList.add('hidden');
+}
+
+/** 联机时收紧手机渲染预算：关阴影、限像素比与民航视距，换取稳定帧率（退出房间后还原） */
+function applyMpRenderBudget(on) {
+  if (IS_PHONE) {
+    if (on) {
+      renderer.shadowMap.enabled = false;
+      adaptiveRes.max = Math.min(adaptiveRes.max, 0.85);
+      adaptiveRes.current = Math.min(adaptiveRes.current, adaptiveRes.max);
+      adaptiveRes.baseTrafficVis = Math.min(adaptiveRes.baseTrafficVis || 8000, 5500);
+      QUALITY_PRESET.trafficVis = Math.min(QUALITY_PRESET.trafficVis || 8000, 5500);
+    } else {
+      const key = applyQualityTier(store.quality);
+      adaptiveRes.max = QUALITY_PRESET.maxDpr;
+      adaptiveRes.baseTrafficVis = QUALITY_PRESET.trafficVis;
+      adaptiveRes.current = Math.min(window.devicePixelRatio || 1, adaptiveRes.max);
+      renderer.shadowMap.enabled = key !== 'low';
+    }
+  }
+  syncViewport(true);
 }
 
 async function mpOpenRoom(role) {
@@ -4148,6 +4163,7 @@ async function mpStartGame() {
 function mpStop() {
   net.close();
   mp?.reset();
+  applyMpRenderBudget(false);
   show('mp-hud', false);
   mpSetStatus('已退出房间，可继续单人飞行');
   refreshMpUI();
@@ -4494,6 +4510,7 @@ function updateAdaptiveResolution(dt) {
 
 /* ---------- 主循环 ---------- */
 let minimapTick = 0;
+let mpGuestHudFrame = 0;
 
 function tick(now) {
   requestAnimationFrame(tick);
@@ -4518,10 +4535,12 @@ function tick(now) {
     cockpit?.update();
     updateCamera(dt);
     mp?.updateTags?.(camera);
-    updateHudButtons();
-    updateBoostMissileHUD();
-    if (store.enemyEnabled) updateEnemyHUD();
-    mpUpdateHud();
+    // 客机端不跑本地模拟，HUD 每 3 帧刷新一次即可，省下大量 DOM 与敌军统计开销
+    if (++mpGuestHudFrame % 3 === 0) {
+      updateHudButtons();
+      updateBoostMissileHUD();
+      if (store.enemyEnabled) updateEnemyHUD();
+    }
     updateAdaptiveResolution(dt);
     renderer.render(scene, camera);
     return;

@@ -89,7 +89,7 @@ export class MpTagLayer {
     this._candidates.push({ obj, text, accent, height, bg, dist, priority });
   }
 
-  /** 每帧刷新：玩家战机优先，其余按距离取最近若干个，避免满屏标签 */
+  /** 每帧刷新：仅摆放最多两个玩家标签，避免遍历与排序大量 NPC 单位 */
   update(camera, entries) {
     camera.updateMatrixWorld();
     this._camPos = camera.position;
@@ -100,8 +100,8 @@ export class MpTagLayer {
       this.add(e.obj, e.text, e.accent, e.height, e.bg, e.priority || 0);
     }
 
-    this._candidates.sort((a, b) => (b.priority - a.priority) || (a.dist - b.dist));
-    const max = Math.min(16, this._candidates.length);
+    // 联机只保留两个玩家标签，无需排序与 16 路精灵绘制
+    const max = Math.min(2, this._candidates.length);
     const aspect = CH / CW;
     for (let i = 0; i < max; i++) {
       const c = this._candidates[i];
@@ -114,7 +114,7 @@ export class MpTagLayer {
       }
       const p = this._v.setFromMatrixPosition(c.obj.matrixWorld);
       it.sprite.position.set(p.x, p.y + c.height, p.z);
-      const scale = Math.max(16, Math.min(110, c.dist * 0.055));
+      const scale = Math.max(8, Math.min(60, c.dist * 0.04));
       it.sprite.scale.set(scale, scale * aspect, 1);
       it.sprite.visible = true;
     }

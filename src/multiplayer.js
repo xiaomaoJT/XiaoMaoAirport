@@ -13,9 +13,16 @@ const lerpAngle = (a, b, t) => {
   while (d < -Math.PI) d += Math.PI * 2;
   return a + d * t;
 };
-const SNAPSHOT_HZ = 20;
-const INPUT_HZ = 30;
-const INTERP_DELAY = 0.08; // 80ms 抖动缓冲：约 1.6 个快照间隔，消除 20Hz 阶跃卡顿
+const SNAPSHOT_HZ = 20;          // WebRTC 直连：玩家与弹道高频快照
+const RELAY_SNAPSHOT_HZ = 10;    // 中继降级：整包减半，避免 Nostr Worker 拥塞丢包
+const INPUT_HZ = 20;
+const RELAY_INPUT_HZ = 15;
+const SLOW_EVERY = 3;            // 民航/敌军/环境每 3 个高频快照同步一次（直连 ~6.7Hz）
+const INTERP_DELAY = 0.08;       // 初始 80ms 缓冲，后续按实际到达间隔与抖动自适应
+const CULL_RADIUS = {
+  traffic: 11000, fighters: 14000, wingmen: 14000, missiles: 9000,
+  small: 5500, life: 6000
+};
 const WIN_SCORE = 3;
 const RESPAWN_SEC = 2.5;
 
@@ -56,7 +63,12 @@ export class MultiplayerSession {
     this.guestState = null;    // 客机侧：本机输入容器（由现有摇杆/键盘驱动）
     this.guestPlaneId = PLANES[0].id;
     this._lastStage = new Map();
-    this.snapQueue = [];       // 客机侧：最近快照队列，按渲染时刻插值
+    this.snapQueue = [];       // 客机侧：高频快照（玩家/弹道）
+    this.slowQueue = [];       // 客机侧：低频快照（民航/敌军/环境）
+    this.interpDelay = INTERP_DELAY;
+    this._lastArrival = 0;
+    this._avgGap = 0;
+    this._jitter = 0;
     this.fxRoot = new THREE.Group();
     this.fxRoot.name = 'mp-guest-fx';
     this.scene.add(this.fxRoot);
@@ -100,6 +112,11 @@ export class MultiplayerSession {
     this.latest = null;
     this.hostPos = null;
     this.snapQueue.length = 0;
+    this.slowQueue.length = 0;
+    this.interpDelay = INTERP_DELAY;
+    this._lastArrival = 0;
+    this._avgGap = 0;
+    this._jitter = 0;
     this._lastStage.clear();
     this.clearFx();
     this.tags.clear();
@@ -342,11 +359,14 @@ export class MultiplayerSession {
         }
       }
     }
+    const hz = this.net.transport === 'relay' ? RELAY_SNAPSHOT_HZ : SNAPSHOT_HZ;
     this.snapAcc += dt;
-    if (this.snapAcc >= 1 / SNAPSHOT_HZ && this.net.connected) {
+    if (this.snapAcc >= 1 / hz && this.net.connected) {
       this.snapAcc = 0;
       this.net.sendSnapshot(this._buildSnapshot());
       this.events.length = 0;
+    } else if (this.events.length > 64) {
+      this.events.splice(0, this.events.length - 64);
     }
     this.pingAcc += dt;
     if (this.pingAcc >= 3) { this.pingAcc = 0; this.net.ping(); }
@@ -356,7 +376,8 @@ export class MultiplayerSession {
   updateGuestInput(dt) {
     if (!this.active || this.role !== 'guest' || !this.running) return;
     this.inpAcc += dt;
-    if (this.inpAcc < 1 / INPUT_HZ) return;
+    const hz = this.net.transport === 'relay' ? RELAY_INPUT_HZ : INPUT_HZ;
+    if (this.inpAcc < 1 / hz) return;
     this.inpAcc = 0;
     const f = this.getFlight();
     if (!f) return;
@@ -391,22 +412,33 @@ export class MultiplayerSession {
     return true;
   }
 
-  /** 主机打包权威快照：玩家 + 动态实体（量化以压带宽） */
+  /** 主机打包权威快照：玩家与弹道高频，NPC/环境低频并按距离裁剪，显著压低带宽与 JSON 开销 */
   _buildSnapshot() {
     const host = this.getFlight();
     const g = this.guestFlight;
+    const tick = this.tick++;
+    const relay = this.net.transport === 'relay';
+    const slowTick = tick % (relay ? 2 : SLOW_EVERY) === 0;
+    const hp = host?.pos, gp = g?.pos;
+    const near = (p, r) => {
+      if (!p || r <= 0) return true;
+      const r2 = r * r;
+      if (hp && (p.x - hp.x) ** 2 + (p.z - hp.z) ** 2 <= r2) return true;
+      return !!(gp && (p.x - gp.x) ** 2 + (p.z - gp.z) ** 2 <= r2);
+    };
     const P = (s, who, id) => s ? [
       who, id, Q(s.pos.x), Q(s.pos.y), Q(s.pos.z), Q(s.pitch, 100), Q(s.yaw, 100), Q(s.roll, 100),
       Q(s.speed), Q(s.throttle, 100), Q(s.hp || 3), s.onGround ? 1 : 0, s.crashed ? 1 : 0
     ] : null;
-    const pack = (arr, get) => {
-      const out = [];
-      if (!arr) return out;
+    // 保留数组下标对齐（远距离实体填 null），客机端按索引映射到本地对象
+    const pack = (arr, radius, get) => {
+      if (!arr) return null;
+      const out = new Array(arr.length);
       for (let i = 0; i < arr.length; i++) {
         const e = arr[i];
-        const r = get(e);
-        if (r) out.push(r);
-        else out.push(null);
+        const o = e?.holder || e?.group || e?.mesh || e;
+        const p = o?.position || o?.pos || e?.pos;
+        out[i] = near(p, radius) ? (get(e) || null) : null;
       }
       return out;
     };
@@ -420,65 +452,96 @@ export class MultiplayerSession {
     const enemy = this.getEnemy?.();
     const missiles = this.getMissiles?.();
     const snap = {
-      t: this.tick++,
+      t: tick,
       m: this.mode,
       s: this.scores,
       w: this.winner,
       p: [P(host, 'host', host?.config?.id || ''), P(g, 'guest', this.guestPlaneId)],
-      tr: pack(this.world.traffic?.planes, p => posRot(p.holder, [
-        p.stage || 0, Q(p.holder.rotation.x, 100), Q(p.holder.rotation.z, 100)
-      ])),
-      ef: pack(enemy?.fighters, f => posRot(f.holder, [f.stage || 0, f.hp || 0])),
-      es: pack(enemy?.soldiers, e => posRot(e.holder, [e.stage || 0])),
-      ev: pack(enemy?.vehicles, v => posRot(v.holder, [v.stage || 0])),
-      eb: pack(enemy?.barrels, b => posRot(b.holder, [b.stage || 0])),
-      ew: pack(enemy?.wingmen, w => posRot(w.holder, [w.stage || 0])),
-      em: pack(enemy?.enemyMissiles, m => posRot(m.group || m.mesh)),
-      mm: pack(missiles?.missiles, m => posRot(m.group || m.mesh)),
-      bd: pack(missiles?.bombs, b => posRot(b.group)),
-      mb: pack(missiles?.bursts, b => posRot(b.group, [Q(b.age, 100)])),
-      gm: pack(this.guestMissiles?.missiles, m => posRot(m.group || m.mesh)),
-      gd: pack(this.guestMissiles?.bombs, b => posRot(b.group)),
-      gb: pack(this.guestMissiles?.bursts, b => posRot(b.group, [Q(b.age, 100)])),
-      gt: pack(this.guestMissiles?.tracers, t => posRot(t.mesh)),
-      wl: this.tick % 5 === 0 ? pack(this.world.life?.entities, e => posRot(e.holder, [e.stage || 0])) : null,
-      sa: missiles?.getAmmoSnapshot?.() || null,
-      ga: this.guestMissiles?.getAmmoSnapshot?.() || null,
-      am: this.getAmmoMode?.() || 'easy',
-      dy: this.tick % 5 === 0 ? (this.getSupplyPoints?.() || []) : null,
-      tk: this.tick % 5 === 0 ? (this.getTankers?.() || []) : null,
+      // 高频：玩家武器弹道、爆炸、曳光
+      mm: pack(missiles?.missiles, 0, m => posRot(m.group || m.mesh)),
+      bd: pack(missiles?.bombs, 0, b => posRot(b.group)),
+      mb: pack(missiles?.bursts, 0, b => posRot(b.group, [Q(b.age, 100)])),
+      gm: pack(this.guestMissiles?.missiles, 0, m => posRot(m.group || m.mesh)),
+      gd: pack(this.guestMissiles?.bombs, 0, b => posRot(b.group)),
+      gb: pack(this.guestMissiles?.bursts, 0, b => posRot(b.group, [Q(b.age, 100)])),
+      gt: pack(this.guestMissiles?.tracers, 0, t => posRot(t.mesh)),
       sh: (host?.refuelShieldTimer || 0) > 0 ? 1 : 0,
       fu: Math.round((host?.fuel ?? 1) * 100),
       evts: this.events.splice(0, this.events.length)
     };
+    if (slowTick) {
+      snap.tr = pack(this.world.traffic?.planes, CULL_RADIUS.traffic, p => posRot(p.holder, [
+        p.stage || 0, Q(p.holder.rotation.x, 100), Q(p.holder.rotation.z, 100)
+      ]));
+      snap.ef = pack(enemy?.fighters, CULL_RADIUS.fighters, f => posRot(f.holder, [f.stage || 0, f.hp || 0]));
+      snap.es = pack(enemy?.soldiers, CULL_RADIUS.small, e => posRot(e.holder, [e.stage || 0]));
+      snap.ev = pack(enemy?.vehicles, CULL_RADIUS.small, v => posRot(v.holder, [v.stage || 0]));
+      snap.eb = pack(enemy?.barrels, CULL_RADIUS.small, b => posRot(b.holder, [b.stage || 0]));
+      snap.ew = pack(enemy?.wingmen, CULL_RADIUS.wingmen, w => posRot(w.holder, [w.stage || 0]));
+      snap.em = pack(enemy?.enemyMissiles, CULL_RADIUS.missiles, m => posRot(m.group || m.mesh));
+      snap.wl = pack(this.world.life?.entities, CULL_RADIUS.life, e => posRot(e.holder, [e.stage || 0]));
+      snap.sa = missiles?.getAmmoSnapshot?.() || null;
+      snap.ga = this.guestMissiles?.getAmmoSnapshot?.() || null;
+      snap.am = this.getAmmoMode?.() || 'easy';
+      snap.dy = this.getSupplyPoints?.() || [];
+      snap.tk = this.getTankers?.() || [];
+    }
     return snap;
+  }
+
+  /** 是否包含低频实体字段（用于拆出慢速插值队列） */
+  _isSlowSnapshot(s) {
+    return !!(s.tr || s.ef || s.es || s.ev || s.eb || s.ew || s.em || s.wl || s.dy || s.tk || s.sa || s.ga || s.am);
   }
 
   /** 客机：接收快照入队（离散事件立即分发，位置交给每帧插值） */
   applySnapshot(snap) {
     if (!this.active || this.role !== 'guest' || !snap) return;
     this.latest = snap;
-    this.snapQueue.push({ snap, at: performance.now() });
-    if (this.snapQueue.length > 4) this.snapQueue.shift();
+    const at = performance.now();
+    // 按真实到达间隔与抖动自适应插值缓冲：直连约 90ms，中继抖动大时自动拉长，消除卡顿
+    if (this._lastArrival) {
+      const gap = at - this._lastArrival;
+      if (gap > 5 && gap < 2000) {
+        this._avgGap = this._avgGap ? this._avgGap * 0.8 + gap * 0.2 : gap;
+        this._jitter = this._jitter * 0.85 + Math.abs(gap - this._avgGap) * 0.15;
+      }
+    }
+    this._lastArrival = at;
+    this.interpDelay = Math.min(0.22, Math.max(INTERP_DELAY, this._avgGap * 1.45 + this._jitter * 0.8));
+    const item = { snap, at };
+    this.snapQueue.push(item);
+    if (this.snapQueue.length > 8) this.snapQueue.shift();
+    if (this._isSlowSnapshot(snap)) {
+      this.slowQueue.push(item);
+      if (this.slowQueue.length > 4) this.slowQueue.shift();
+    }
     for (const ev of snap.evts || []) this.hooks.onEvent?.(ev);
   }
 
-  /** 客机每帧：在前后两份权威快照之间插值，消除 20Hz 快照带来的阶跃卡顿 */
-  interpolate(dt, now = performance.now()) {
-    if (!this.active || this.role !== 'guest') return;
-    const q = this.snapQueue;
-    if (!q.length) return;
-    const renderT = now - INTERP_DELAY * 1000;
-    let prev = q[0], curr = q[q.length - 1];
-    for (let i = 0; i < q.length - 1; i++) {
-      if (q[i].at <= renderT && q[i + 1].at >= renderT) { prev = q[i]; curr = q[i + 1]; break; }
+  /** 从队列中取出覆盖 renderT 的前后两份快照与插值系数 */
+  _interpPair(queue, renderT) {
+    let prev = queue[0], curr = queue[queue.length - 1];
+    for (let i = 0; i < queue.length - 1; i++) {
+      if (queue[i].at <= renderT && queue[i + 1].at >= renderT) { prev = queue[i]; curr = queue[i + 1]; break; }
     }
     const a = prev === curr ? 1 : Math.min(1, Math.max(0, (renderT - prev.at) / Math.max(1, curr.at - prev.at)));
-    this._renderInterpolated(prev.snap, curr.snap, a, now);
+    return { prev: prev.snap, curr: curr.snap, a };
+  }
+
+  /** 客机每帧：玩家/弹道与 NPC/环境各自在前后两份权威快照之间插值 */
+  interpolate(dt, now = performance.now()) {
+    if (!this.active || this.role !== 'guest') return;
+    if (!this.snapQueue.length) return;
+    const fast = this._interpPair(this.snapQueue, now - this.interpDelay * 1000);
+    const slowQ = this.slowQueue.length >= 2 ? this.slowQueue : this.snapQueue;
+    const slowDelay = Math.min(0.42, this.interpDelay + (this.net.transport === 'relay' ? 0.20 : 0.15));
+    const slow = this._interpPair(slowQ, now - slowDelay * 1000);
+    this._renderInterpolated(fast.prev, fast.curr, fast.a, slow.prev, slow.curr, slow.a, now);
   }
 
   /** 按插值系数把两份快照渲染到本地对象，不推进任何本地模拟 */
-  _renderInterpolated(prev, curr, a, now) {
+  _renderInterpolated(prev, curr, a, sPrev, sCurr, sa, now) {
     const f = this.getFlight();
     const ac = this.getAircraft();
     if (!f) return;
@@ -519,18 +582,20 @@ export class MultiplayerSession {
       }
     }
 
-    const apply = (cArr, pArr, get, getter, onExtra) => {
+    const apply = (cArr, pArr, get, getter, alpha, onExtra) => {
       if (!cArr) return;
-      for (let i = 0; i < cArr.length && i < get().length; i++) {
+      const list = get();
+      const n = Math.min(cArr.length, list.length);
+      for (let i = 0; i < n; i++) {
         const d = cArr[i];
-        const o = get()[i];
+        const o = list[i];
         if (!d || !o) continue;
         const pd = pArr?.[i];
         const target = getter(o);
         if (!target) continue;
-        const mix = (idx, s = 10) => pd ? lerp(UQ(pd[idx], s), UQ(d[idx], s), a) : UQ(d[idx], s);
+        const mix = (idx, s = 10) => pd ? lerp(UQ(pd[idx], s), UQ(d[idx], s), alpha) : UQ(d[idx], s);
         target.position.set(mix(0), mix(1), mix(2));
-        if (o.rotation && d[3] !== undefined) o.rotation.y = lerpAngle(UQ(pd?.[3] ?? d[3], 100), UQ(d[3], 100), a);
+        if (o.rotation && d[3] !== undefined) o.rotation.y = lerpAngle(UQ(pd?.[3] ?? d[3], 100), UQ(d[3], 100), alpha);
         if (o.visible !== undefined) o.visible = !!d[4];
         if (o.alive !== undefined) o.alive = !!d[4];
         if (d[5] !== undefined && o.stage !== undefined) {
@@ -541,7 +606,7 @@ export class MultiplayerSession {
         onExtra?.(o, d, mix);
       }
     };
-    apply(curr.tr, prev.tr, () => this.world.traffic?.planes || [], e => e.holder, (o, d, mix) => {
+    apply(sCurr?.tr, sPrev?.tr, () => this.world.traffic?.planes || [], e => e.holder, sa, (o, d, mix) => {
       if (!o.rotation) return;
       if (d[6] !== undefined) o.rotation.x = mix(6, 100);
       if (d[7] !== undefined) o.rotation.z = mix(7, 100);
@@ -549,32 +614,32 @@ export class MultiplayerSession {
     const enemy = this.getEnemy?.();
     const missiles = this.getMissiles?.();
     // 弹药与动态补给点由主机权威同步，保证双端弹药数、补给位置一致
-    if (curr.am) this.syncAmmoMode?.(curr.am);
-    if (Array.isArray(curr.ga) && missiles && missiles.unlimited !== (curr.ga[0] < 0)) {
-      missiles.unlimited = curr.ga[0] < 0;
+    if (sCurr?.am) this.syncAmmoMode?.(sCurr.am);
+    if (Array.isArray(sCurr?.ga) && missiles && missiles.unlimited !== (sCurr.ga[0] < 0)) {
+      missiles.unlimited = sCurr.ga[0] < 0;
       missiles.maxAmmo = missiles.maxBombAmmo = missiles.maxGunAmmo = Infinity;
     }
-    if (Array.isArray(curr.ga) && missiles && !missiles.unlimited) {
-      missiles.ammo = curr.ga[0];
-      missiles.bombAmmo = curr.ga[1];
-      missiles.gunAmmo = curr.ga[2];
+    if (Array.isArray(sCurr?.ga) && missiles && !missiles.unlimited) {
+      missiles.ammo = sCurr.ga[0];
+      missiles.bombAmmo = sCurr.ga[1];
+      missiles.gunAmmo = sCurr.ga[2];
     }
-    if (curr.dy) this.syncSupplyPoints?.(curr.dy);
-    if (curr.tk) this.syncTankers?.(curr.tk);
+    if (sCurr?.dy) this.syncSupplyPoints?.(sCurr.dy);
+    if (sCurr?.tk) this.syncTankers?.(sCurr.tk);
     if (f) {
       if (curr.fu !== undefined) f.fuel = curr.fu / 100;
       if (curr.sh) f.refuelShieldTimer = Math.max(f.refuelShieldTimer || 0, 0.25);
     }
-    apply(curr.ef, prev.ef, () => enemy?.fighters || [], e => e.holder);
-    apply(curr.es, prev.es, () => enemy?.soldiers || [], e => e.holder);
-    apply(curr.ev, prev.ev, () => enemy?.vehicles || [], e => e.holder);
-    apply(curr.eb, prev.eb, () => enemy?.barrels || [], e => e.holder);
-    apply(curr.ew, prev.ew, () => enemy?.wingmen || [], e => e.holder);
-    apply(curr.em, prev.em, () => enemy?.enemyMissiles || [], e => e.group || e.mesh);
-    apply(curr.mm, prev.mm, () => missiles?.missiles || [], e => e.group || e.mesh);
-    apply(curr.bd, prev.bd, () => missiles?.bombs || [], e => e.group);
-    apply(curr.mb, prev.mb, () => missiles?.bursts || [], e => e.group);
-    if (curr.wl) apply(curr.wl, prev.wl, () => this.world.life?.entities || [], e => e.holder);
+    apply(sCurr?.ef, sPrev?.ef, () => enemy?.fighters || [], e => e.holder, sa);
+    apply(sCurr?.es, sPrev?.es, () => enemy?.soldiers || [], e => e.holder, sa);
+    apply(sCurr?.ev, sPrev?.ev, () => enemy?.vehicles || [], e => e.holder, sa);
+    apply(sCurr?.eb, sPrev?.eb, () => enemy?.barrels || [], e => e.holder, sa);
+    apply(sCurr?.ew, sPrev?.ew, () => enemy?.wingmen || [], e => e.holder, sa);
+    apply(sCurr?.em, sPrev?.em, () => enemy?.enemyMissiles || [], e => e.group || e.mesh, sa);
+    apply(curr.mm, prev.mm, () => missiles?.missiles || [], e => e.group || e.mesh, a);
+    apply(curr.bd, prev.bd, () => missiles?.bombs || [], e => e.group, a);
+    apply(curr.mb, prev.mb, () => missiles?.bursts || [], e => e.group, a);
+    if (sCurr?.wl) apply(sCurr.wl, sPrev?.wl, () => this.world.life?.entities || [], e => e.holder, sa);
 
     // 客机自己发射的导弹 / 爆炸 / 曳光由独立快照字段驱动
     this._syncFx(curr.gm, this.fxMissiles, () => new THREE.Mesh(
@@ -658,13 +723,24 @@ export class MultiplayerSession {
     this.remotePlaneId = null;
   }
 
-  /** 联机悬浮识别标签：对方战机、人物、车辆、敌我单位统一加 tag，便于双人辨认 */
+  /** 联机悬浮识别标签：只在本机与队友/房主两架战机头顶显示，其余单位不创建标签 */
   updateTags(camera) {
     if (!this.active || !camera) return;
-    const entries = [];
     const versus = this.mode === 'versus';
     const pAccent = versus ? '#ff6b6b' : '#6ef0a8';
     const pBg = versus ? 'rgba(48, 12, 18, 0.84)' : 'rgba(8, 34, 26, 0.82)';
+    const entries = [];
+
+    const self = this.getAircraft?.();
+    const selfName = this.role === 'host'
+      ? (this.getFlight?.()?.config?.name || '房主战机')
+      : (PLANES.find(p => p.id === this.guestPlaneId)?.name || '战机');
+    if (self?.root) {
+      entries.push({
+        obj: self.root, text: `我 · ${selfName}`,
+        accent: '#38d6ff', bg: 'rgba(8, 26, 44, 0.82)', height: 30, priority: 10
+      });
+    }
     if (this.role === 'host' && this.guestAircraft) {
       entries.push({
         obj: this.guestAircraft.root,
@@ -679,39 +755,6 @@ export class MultiplayerSession {
         accent: pAccent, bg: pBg, height: 30, priority: 10
       });
     }
-    for (const p of this.world.traffic?.planes || []) {
-      if (p.alive === false || !p.holder?.visible) continue;
-      const txt = String(p.ref?.name || '').replace(/^XM\d+\s*/, '');
-      entries.push({
-        obj: p.holder, text: `✈ ${txt || '民航'}`,
-        accent: '#6ee8ff', bg: 'rgba(6, 20, 34, 0.72)', height: 38
-      });
-    }
-    const enemy = this.getEnemy?.();
-    if (enemy) {
-      for (const f of enemy.fighters || []) if (f.alive !== false) {
-        entries.push({ obj: f.holder, text: '⚔ 敌机', accent: '#ff6b6b', bg: 'rgba(48, 12, 18, 0.72)', height: 30 });
-      }
-      for (const w of enemy.wingmen || []) if (w.alive !== false) {
-        entries.push({ obj: w.holder, text: '🛡 僚机', accent: '#6ef0a8', bg: 'rgba(8, 34, 26, 0.72)', height: 30 });
-      }
-      for (const s of enemy.soldiers || []) if (s.alive !== false) {
-        entries.push({ obj: s.holder, text: '👤 敌兵', accent: '#ff8b6f', bg: 'rgba(48, 12, 18, 0.72)', height: 10 });
-      }
-      for (const v of enemy.vehicles || []) if (v.alive !== false) {
-        entries.push({ obj: v.holder, text: '🚙 敌军车辆', accent: '#ff8b6f', bg: 'rgba(48, 12, 18, 0.72)', height: 14 });
-      }
-    }
-    for (const e of this.world.life?.entities || []) {
-      if (e.alive === false || !e.holder?.visible) continue;
-      const label = e.kind === 'person' ? '👤 人物'
-        : e.kind === 'train' ? '🚂 列车'
-          : e.kind === 'ship' ? '🚢 轮船' : '🚗 车辆';
-      entries.push({
-        obj: e.holder, text: label, accent: '#9fd8ff',
-        bg: 'rgba(6, 20, 34, 0.68)', height: e.kind === 'person' ? 9 : 14
-      });
-    }
     this.tags.update(camera, entries);
   }
 
@@ -723,7 +766,10 @@ export class MultiplayerSession {
         pos: this.guestFlight.pos.toArray().map(v => +v.toFixed(1)),
         speed: +this.guestFlight.speed.toFixed(1), hp: this.guestFlight.hp
       } : null,
-      guestInput: { ...this.guestInput }
+      guestInput: { ...this.guestInput },
+      interpDelay: +this.interpDelay.toFixed(3),
+      fastQ: this.snapQueue.length, slowQ: this.slowQueue.length,
+      transport: this.net.transport
     };
   }
 }
