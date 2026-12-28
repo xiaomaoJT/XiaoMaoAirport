@@ -17,13 +17,14 @@ import { SoundEngine } from './audio.js';
 import { Hangar } from './hangar.js';
 import { Explosion } from './explosion.js';
 import { MissileSystem, LOCK_RANGE, LOCK_COS, GUN_RANGE, GUN_COS } from './missiles.js';
-import { NavController, listRunways, getRunwayInfo } from './nav.js';
+import { NavController, listRunways, getRunwayInfo, nearestRunway } from './nav.js';
 import { GroundMode } from './ground.js';
 import { ParachuteMode } from './parachute.js';
 import { GyroController } from './gyro.js';
 import { QUALITY_PRESET, QUALITY_TIERS, applyQualityTier, IS_PHONE } from './device.js';
 import { applyTargetDamage } from './damage.js';
 import { PlayerDamageSystem, PLAYER_STAGE_LABELS } from './player-damage.js';
+import { CockpitAlertSystem } from './alerts.js';
 import { createFlightLog, sampleFlight, markEvent, logSummary, exportLogCSV, exportReportPNG, downloadText } from './flightlog.js';
 import { NetSession, makeRoomCode, inviteUrl, normalizeRoomCode } from './net.js';
 import { MultiplayerSession } from './multiplayer.js';
@@ -76,6 +77,12 @@ scene.add(refuelShield);
 const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.6, 120000);
 const voice = new VoiceGuide();
 const sfx = new SoundEngine(() => voice.audioCtx);
+const cockpitAlerts = new CockpitAlertSystem({
+  voice, sfx,
+  hudEl: document.getElementById('cockpit-alert'),
+  getAirports: () => world?.map?.airports || [],
+  getLandingSpot: () => landingSpot
+});
 const hangar = new Hangar(document.getElementById('hangar-canvas'));
 const camDir = new CameraDirector(camera);
 let minimap = null;
@@ -144,6 +151,67 @@ let pauseReason = null;   // 'manual' | 'rest'
 let flightLog = null;     // 本次飞行轨迹与事件日志
 let replay = null;        // 飞行回放状态
 let lastSummary = null;   // 最近一次结算摘要（成绩卡导出用）
+let flightStats = null;   // 本次飞行统计（击落/航标/维修/受击等，用于结算评级）
+
+/** 重置单次飞行统计 */
+function resetFlightStats() {
+  flightStats = {
+    kills: 0, hits: 0, rings: 0, landmarks: 0, repairs: 0,
+    damageTaken: 0, flares: 0, hardLandings: 0, landings: 0, emergencyLandings: 0
+  };
+}
+
+/** 计算飞行评级（S/A/B/C/D）与综合评分 */
+function gradeFlight(summary, crashed = false) {
+  const st = flightStats || resetFlightStats();
+  if (crashed) return { grade: 'D', score: Math.min(34, 20 + (st.kills || 0) * 3) };
+  let score = 46;
+  score += Math.min(18, (summary.duration / 60) * 2.4);     // 飞行时长
+  score += Math.min(16, (st.kills || 0) * 4);               // 击落记录
+  score += Math.min(8, (st.rings || 0) * 2.5);              // 航标通过
+  score += Math.min(8, (st.landmarks || 0) * 2);            // 地标打卡
+  score += Math.min(8, summary.distanceKm * 0.5);           // 航程
+  score -= (st.damageTaken || 0) * 6;                       // 机体受创
+  score -= (st.hardLandings || 0) * 10;                     // 重着陆
+  if (summary.stars >= 3) score += 10;
+  if (!st.damageTaken && st.landings > 0) score += 6;       // 无伤完好降落
+  score = Math.max(0, Math.min(100, Math.round(score)));
+  const grade = score >= 90 ? 'S' : score >= 75 ? 'A' : score >= 55 ? 'B' : score >= 35 ? 'C' : 'D';
+  return { grade, score };
+}
+
+/** 渲染结算统计与评级 */
+function renderResultStats(summary, crashed = false) {
+  const st = flightStats || resetFlightStats();
+  const g = gradeFlight(summary, crashed);
+  const gradeEl = el('result-grade');
+  if (gradeEl) {
+    gradeEl.textContent = g.grade;
+    gradeEl.className = `result-grade grade-${g.grade}`;
+  }
+  const title = el('result-grade-title');
+  if (title) title.textContent = crashed ? '任务中断 · 飞行评级 D' : `飞行评级 · ${g.grade}`;
+  const scoreEl = el('result-grade-score');
+  const verdict = ['S', 'A'].includes(g.grade) ? '表现优异' : ['B', 'C'].includes(g.grade) ? '稳步提升' : '继续练习';
+  if (scoreEl) scoreEl.textContent = `综合评分 ${g.score} / 100 · ${verdict}`;
+  const mins = Math.floor(summary.duration / 60), secs = Math.round(summary.duration % 60);
+  const dur = mins > 0 ? `${mins}分${secs}秒` : `${secs}秒`;
+  const items = [
+    ['飞行时长', dur],
+    ['击落记录', `${st.kills || 0} 架`],
+    ['飞行航程', `${summary.distanceKm} km`],
+    ['最高高度', `${summary.maxAlt} m`],
+    ['最高空速', `${summary.maxSpeedKnots} kt`],
+    ['航标 / 地标', `${st.rings || 0} / ${st.landmarks || 0}`],
+    ['机体维修', `${st.repairs || 0} 次`],
+    ['受击次数', `${st.damageTaken || 0} 次`],
+    ['干扰弹', `${st.flares || 0} 次`]
+  ];
+  const host = el('result-stats');
+  if (host) host.innerHTML = items.map(([label, val]) =>
+    `<div class="result-stat"><b>${val}</b><span>${label}</span></div>`).join('');
+  return { ...summary, grade: g.grade, score: g.score, stats: { ...st } };
+}
 const explosion = new Explosion(scene);
 let missiles = null;      // 战斗机导弹系统
 let supply = null;        // 弹药 / 燃油 / 维修补给点系统
@@ -1122,7 +1190,8 @@ function startMission(spawn = null, planeId = null) {
   flight.yaw = customSpawn ? (customSpawn.yaw ?? 0) : startRw.heading;
   // 接入地面高度查询与风 —— 与渲染网格同源，杜绝穿模
   flight.groundHeight = (x, z) => world.groundHeight(x, z);
-  flight.overRunway = (x, z) => world.isOverRunway(x, z) || world.isOverLandingZone(x, z);
+  flight.overRunway = (x, z) => world.isOverRunway(x, z) || world.isOverLandingZone(x, z)
+    || (canFlatLand(planeConfig) && (world.flatSpots || []).some(s => Math.hypot(x - s.x, z - s.z) <= s.radius));
   if (world.windVector) flight.wind.copy(world.windVector).multiplyScalar(mode.windFactor ?? 1);
   // ILS 目标：所选跑道入口（进近时显示航向道与下滑道偏差）
   const th = startRw.threshold;
@@ -1168,6 +1237,7 @@ function startMission(spawn = null, planeId = null) {
     playerDamage.fx = world.damageFX;
   }
   playerDamage.reset();
+  cockpitAlerts?.reset();
   if (!refuel) {
     refuel = new RefuelSystem(scene, world.map, (x, z) => world.groundHeight(x, z), {
       onRefuel: (info) => handleRefuelDone(info)
@@ -1186,6 +1256,7 @@ function startMission(spawn = null, planeId = null) {
     if (res.destroyed) {
       sfx.hit();
       store.stars += 1;
+      if (flightStats) flightStats.kills += 1;
       save(store);
       renderMenu();
       markEvent(flightLog, flightElapsed, `击毁 ${target.name}`);
@@ -1193,11 +1264,13 @@ function startMission(spawn = null, planeId = null) {
       voice.say(`击落 ${voiceTargetName(target.name)}`, { priority: true });
     } else if (res.stage === 1) {
       sfx.cue('smoke');
+      if (flightStats) flightStats.hits += 1;
       markEvent(flightLog, flightElapsed, `命中 ${target.name}（冒烟）`);
       showAlert(`💥 命中 ${target.name}：冒烟了！再打 2 次就爆炸`, 1500);
       voice.subtitle('命中，目标冒烟了');
     } else if (res.stage === 2) {
       sfx.cue('fire');
+      if (flightStats) flightStats.hits += 1;
       markEvent(flightLog, flightElapsed, `命中 ${target.name}（着火）`);
       showAlert(`🔥 ${target.name} 着火啦！再打 1 次就爆炸`, 1600);
       voice.subtitle('目标着火啦，再来一下');
@@ -1221,6 +1294,7 @@ function startMission(spawn = null, planeId = null) {
   missiles.providers = [world.traffic, world.life, enemy].filter(Boolean);
   updateBoostMissileHUD();
   flightElapsed = 0;
+  resetFlightStats();
   accumulator = 0;
   replay = null;
   show('replay-bar', false);
@@ -1428,6 +1502,7 @@ function updateMission(dt) {
       target.userData.passed = true;
       target.visible = false;
       ms.ringIndex++;
+      if (flightStats) flightStats.rings += 1;
       voice.chime('ok');
       const next = currentTargetRing();
       if (next && next.userData.label === 'approach') {
@@ -1461,7 +1536,8 @@ function updateMission(dt) {
         voice.chime('ok');
         // 神秘地标收集：命名打卡 + 每 3 处奖励 1 颗星，写进存档
         const name = r.userData.name || `神秘航标 ${ms.explored}`;
-        markEvent(flightLog, flightElapsed, `打卡 ${name}`);
+        if (flightStats) flightStats.landmarks += 1;
+      markEvent(flightLog, flightElapsed, `打卡 ${name}`);
         if (!store.stats.landmarks.includes(name)) {
           store.stats.landmarks.push(name);
           const total = store.stats.landmarks.length;
@@ -1589,7 +1665,8 @@ function onLanded(result) {
     if (wasFire) {
       showAlert('🛬 紧急迫降成功！地面勤务已扑灭火情并修复机体', 2400);
       voice.say('紧急迫降成功，机体已修复', { priority: true });
-      markEvent(flightLog, flightElapsed, '起火紧急迫降成功');
+      if (flightStats) flightStats.emergencyLandings += 1;
+    markEvent(flightLog, flightElapsed, '起火紧急迫降成功');
     }
   }
 
@@ -1615,6 +1692,7 @@ function onLanded(result) {
   ms.touchdownVS = result.impactVS ?? 0;
   store.stats.landings += 1;
   if (!result.hard) store.stats.safeLandings += 1;
+  if (flightStats) { flightStats.landings += 1; if (result.hard) flightStats.hardLandings += 1; }
   const vs = ms.touchdownVS;
   let stars = 3;
   if (result.hard) stars = 1;
@@ -1635,6 +1713,9 @@ function onLanded(result) {
 function triggerCrash(reason = '') {
   if (crashed) return;
   crashed = true;
+  el('landing-guide')?.classList.add('hidden');
+  el('repair-guide')?.classList.add('hidden');
+  cockpitAlerts?.reset();
   clearGunHold();
   enemy?.onPlayerCrash();
   updateEnemyHUD();
@@ -1648,6 +1729,15 @@ function triggerCrash(reason = '') {
   sfx.silence();
   if (aircraft) aircraft.root.visible = false;
   lastSummary = logSummary(flightLog, { stars: 0, crashed: true });
+  const crashSummary = renderResultStats(lastSummary, true);
+  const csEl = el('crash-summary');
+  if (csEl) csEl.innerHTML =
+    `<span>时长 ${Math.floor(crashSummary.duration / 60)}分${Math.round(crashSummary.duration % 60)}秒</span>` +
+    `<span>最高 ${crashSummary.maxAlt} m</span>` +
+    `<span>航程 ${crashSummary.distanceKm} km</span>` +
+    `<span>评级 ${crashSummary.grade}</span>`;
+  const cstEl = el('crash-stats');
+  if (cstEl) cstEl.innerHTML = '';
   show('crash-flash', true);
   setTimeout(() => show('crash-flash', false), 350);
   const shotDown = /击落|击中|导弹|敌军|敌机/.test(reason || '');
@@ -1665,7 +1755,11 @@ function triggerCrash(reason = '') {
       : '没关系，小机长！每次失败都是练习的一部分。我们再飞一次，这次一定会更稳！';
   }
   voice.chime('warn');
-  voice.say(reason ? `撞上 ${voiceTargetName(reason.replace(/^撞上了?/, ''))}` : '发生碰撞，请重试', { priority: true });
+  const spokenReason = !reason ? '发生碰撞，请重试'
+    : shotDown ? `${reason}，注意规避，及时释放干扰弹`
+      : /^机体|^燃油|^发生|^失控|^坠毁/.test(reason) ? reason
+        : `撞上 ${voiceTargetName(reason.replace(/^撞上了?\s*/, ''))}`;
+  voice.say(spokenReason, { priority: true });
   setTimeout(() => {
     if (crashed) show('crash-modal', true);
   }, 1800);
@@ -1676,6 +1770,9 @@ function finishMission() {
   clearGunHold();
   phase = 'result';
   el('enemy-panel')?.classList.add('hidden');
+  el('landing-guide')?.classList.add('hidden');
+  el('repair-guide')?.classList.add('hidden');
+  cockpitAlerts?.reset();
   el('threat-bar')?.classList.add('hidden');
   el('range-hint')?.classList.add('hidden');
   voice.stop();
@@ -1687,6 +1784,7 @@ function finishMission() {
     el('result-stars').textContent = '☆☆☆';
     el('result-detail').textContent =
       `我们要飞的是${ms.destination.name}。再试一次吧，飞机停稳后点「再来一次」重新出发。`;
+    lastSummary = renderResultStats(logSummary(flightLog, { stars: 0, crashed: false }), false);
     show('result', true);
     renderMenu();
     return;
@@ -1700,7 +1798,7 @@ function finishMission() {
   el('result-title').textContent = stars === 3 ? '太棒了，完美降落！' : '飞行完成！';
   el('result-stars').textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
   el('result-detail').textContent = `本次获得 ${stars} 颗星，累计 ${store.stars} 颗星。解锁更多机型和操作档位吧！`;
-  lastSummary = logSummary(flightLog, { stars, crashed: false });
+  lastSummary = renderResultStats(logSummary(flightLog, { stars, crashed: false }), false);
   el('result-summary').innerHTML =
     `<span>时长 ${Math.floor(lastSummary.duration / 60)}分${Math.round(lastSummary.duration % 60)}秒</span>` +
     `<span>最高 ${lastSummary.maxAlt} m</span>` +
@@ -1721,6 +1819,7 @@ function backToMenu() {
   missiles?.clear();
   disposeEnemy();
   playerDamage?.reset();
+  cockpitAlerts?.reset();
   updateEnemyHUD();
   el('damage-flash')?.classList.remove('show');
   chute?.dispose();
@@ -2385,19 +2484,11 @@ el('btn-flare')?.addEventListener('pointerdown', (e) => {
 
 /** 本机战损阶段变化：冒烟 / 起火迫降 / 修复完成 */
 function handlePlayerDamageStage(stage, info = {}) {
-  if (stage === 1) {
-    showAlert('💨 机体冒烟！穿过绿色维修环或降落检修', 1800);
-    voice.say('机体冒烟，注意维修', { priority: true });
-    sfx.cue('impact');
-  } else if (stage === 2) {
-    showAlert('🔥 机体起火！立即就近迫降或穿过绿色维修环', 2400);
-    voice.say('机体起火，立即迫降', { priority: true });
-    sfx.cue('alarm');
-  } else if (stage === 0 && info.hp > 0) {
-    showAlert('🛠 机体战损已修复 · 状态恢复完好', 1600);
-    voice.say('机体已修复', { priority: false });
-  }
+  // 中英文座舱告警统一由 CockpitAlertSystem 播报（中文随所选音色，英文为固定 ATC 音色）
+  cockpitAlerts?.onStage(stage);
+  if (stage === 1 || stage === 2) sfx.cue('impact');
   updatePlayerDamageHUD();
+  updateRepairGuide();
 }
 
 /** 每帧刷新起火倒计时提示 */
@@ -2412,6 +2503,82 @@ function updatePlayerDamageHUD() {
   warn.textContent = st.stage === 1
     ? '⚠ 机体冒烟 · 穿过绿色维修环或降落检修'
     : `🔥 机体起火 · 立即迫降 / 维修环（${Math.ceil(st.fireTimer)}s）`;
+}
+
+/** 受损时在右侧通知栈显示最近绿色维修环的方位与距离（不占中间视野） */
+function updateRepairGuide() {
+  const chip = el('repair-guide');
+  if (!chip) return;
+  const st = playerDamage?.getState();
+  const visible = phase === 'flying' && !crashed && st && st.stage >= 1;
+  chip.classList.toggle('hidden', !visible);
+  if (!visible) return;
+  const list = supply?.getRepairPoints?.() || [];
+  if (!flight?.pos || !list.length) {
+    chip.textContent = '🛠 寻找绿色维修环，或就近降落检修';
+    return;
+  }
+  let best = null, bestD = Infinity;
+  for (const p of list) {
+    const d = p.pos.distanceTo(flight.pos);
+    if (d < bestD) { bestD = d; best = p; }
+  }
+  if (!best || bestD > 16000) {
+    chip.textContent = '🛠 附近暂无维修环，可就近降落检修';
+    return;
+  }
+  const dx = best.pos.x - flight.pos.x, dz = best.pos.z - flight.pos.z;
+  const targetYaw = Math.atan2(-dx, -dz);
+  let diff = targetYaw - (flight.yaw || 0);
+  while (diff > Math.PI) diff -= Math.PI * 2;
+  while (diff < -Math.PI) diff += Math.PI * 2;
+  const dir = Math.abs(diff) < 0.32 ? '正前方'
+    : (Math.abs(diff) < 1.15 ? (diff > 0 ? '左前方' : '右前方')
+      : (Math.abs(diff) < 2.3 ? (diff > 0 ? '左侧' : '右侧') : (diff > 0 ? '左后方' : '右后方')));
+  const dist = bestD >= 1000 ? `${(bestD / 1000).toFixed(1)} km` : `${Math.round(bestD)} m`;
+  const dy = best.pos.y - flight.pos.y;
+  const alt = Math.abs(dy) > 60 ? (dy > 0 ? ' ↑' : ' ↓') : '';
+  chip.textContent = `🛠 维修环 ${dir} ${dist}${alt} · 对准绿色光环穿过`;
+}
+
+/** 手动进近引导：AGL / 垂直速度 / 就近跑道或平地降落点 / 起降配置，边缘显示 */
+function updateLandingGuide() {
+  const box = el('landing-guide');
+  if (!box) return;
+  const agl = flight && world ? flight.pos.y - world.groundHeight(flight.pos.x, flight.pos.z) : 9999;
+  const visible = phase === 'flying' && !crashed && flight && !flight.onGround && agl < 280;
+  box.classList.toggle('hidden', !visible);
+  if (!visible) return;
+  const vs = flight.verticalSpeed || 0;
+  const sink = -vs;
+  const danger = (agl < 90 && sink > 6) || (agl < 40 && sink > 4.2) || flight.stall;
+  box.classList.toggle('danger', danger);
+  box.classList.toggle('good', !danger && agl < 120 && sink >= 1.2 && sink <= 4.2 && flight.gear >= 0.5);
+  const rw = nearestRunway(world?.map?.airports, flight.pos.x, flight.pos.z);
+  let targetLine = '';
+  if (rw && rw.dist < 7000) {
+    const d = Math.round(rw.dist);
+    const side = Math.abs(rw.cross) < 120 ? '对正跑道' : (rw.cross > 0 ? '偏左' : '偏右');
+    const distTxt = d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${d} m`;
+    const gs = flight.ils?.active ? (flight.ils.gs > 0.25 ? ' · 高于下滑道' : flight.ils.gs < -0.25 ? ' · 低于下滑道' : ' · 下滑道正常') : '';
+    targetLine = `跑道 ${distTxt} · ${side}${gs}`;
+  } else {
+    let best = null, bestD = Infinity;
+    for (const s of world?.flatSpots || []) {
+      const d = Math.hypot(s.x - flight.pos.x, s.z - flight.pos.z);
+      if (d < bestD) { bestD = d; best = s; }
+    }
+    targetLine = best && bestD < 6000
+      ? `非跑道 · 平地降落点 ${(bestD / 1000).toFixed(1)} km（绿色圆环）`
+      : '非跑道 · 寻找绿色平地圆环或返回机场';
+  }
+  const gear = flight.gear >= 0.5 ? '<em>起落架 ✓</em>' : '<i>起落架未放</i>';
+  const flap = flight.flaps > 0.2 ? '襟翼 ✓' : '襟翼 UP';
+  const hint = danger ? '拉平 / 补油门，避免重摔' : (sink > 4.2 ? '压低下沉率至 -3 m/s' : '保持 -2～-3 m/s 柔和接地');
+  box.innerHTML =
+    `<div class="lg-head"><span>AGL · 离地高度</span><b>${Math.max(0, Math.round(agl))} m</b><span>V/S ${vs >= 0 ? '+' : ''}${vs.toFixed(1)} m/s</span></div>` +
+    `<div class="lg-row">${targetLine}</div>` +
+    `<div class="lg-row">${gear} · ${flap} · ${hint}</div>`;
 }
 
 /** 维修结算：恢复本机血量并同步战损特效与护盾 */
@@ -2437,10 +2604,11 @@ function handleSupplyCollected(info = {}) {
   if (isGroundPoint && isHost) {
     if (flight) { flight.fuel = 1; flight.refuelShieldTimer = 3.5; }
   }
-  if (info.repair && isHost) applySupplyRepair(info);
+  if (info.repair) { if (flightStats) flightStats.repairs += 1; }
+  const repaired = info.repair && isHost ? applySupplyRepair(info) : false;
   if (info.repair) {
     showAlert(info.fullRepair ? '🛠 机场维修完成：机体战损已全部修复！' : '🛠 维修完成：机体战损恢复 1 点！', 1800);
-    voice.say('机体已修复', { priority: true });
+    if (repaired) cockpitAlerts?.onStage(playerDamage?.stage ?? 0);
   } else {
     showAlert(isGroundPoint ? '⛽ 机场补给完成：燃油与弹药已补满，护盾保护中！' : '📦 补给完成：弹药已补满！', 1600);
     voice.say(isGroundPoint ? '地面补给完成' : '弹药补满', { priority: false });
@@ -2632,6 +2800,7 @@ function setupEnemy(startPt) {
       onPlayerHit: (info) => {
         sfx.cue('impact');
         flashDamage();
+        if (flightStats) flightStats.damageTaken += 1;
         playerDamage?.sync(info.hp, info.maxHp, aircraft?.root, aircraft?.config, { source: info.source });
         const src = info.source === 'enemy-missile' ? '导弹' : info.source === 'enemy-gun' ? '机炮' : '敌军';
         const stageTxt = info.stage === 2 ? ' · 起火迫降！' : info.stage === 1 ? ' · 机体冒烟' : '';
@@ -2748,6 +2917,7 @@ function fireFlares() {
     showAlert('✨ 干扰弹发射！', 1000);
     voice.subtitle('发射干扰弹');
   }
+  if (flightStats) flightStats.flares += 1;
   markEvent(flightLog, flightElapsed, '发射干扰弹');
   if (mp?.active && mp.role === 'host') mp.events.push({ type: 'flare', who: 'host' });
   updateBoostMissileHUD();
@@ -3347,6 +3517,7 @@ function startParachute() {
   cockpit?.clearHeldInputs();
   // 跳伞后不再跟随玩家显示本机战损特效，交给无人飞机自动降落
   playerDamage?.reset();
+  cockpitAlerts?.reset();
   // 无人飞机立即接通就近自动降落（跑道或平地降落点）
   const spot = world.findFlatLandingSpot(flight.pos, flight.yaw, {
     flatCapable: canFlatLand(flight.config)
@@ -4451,12 +4622,20 @@ function tick(now) {
         enemy ? { hp: enemy.playerHp, maxHp: enemy.playerMaxHp } : null,
         aircraft?.root, aircraft?.config);
       updatePlayerDamageHUD();
+      updateRepairGuide();
+      updateLandingGuide();
+      cockpitAlerts?.update(dt, flight, playerDamage.getState(), {
+        flying: !crashed,
+        onStrip: world?.isOverRunway?.(flight.pos.x, flight.pos.z) || !!landingSpot,
+        groundY: world?.groundHeight?.(flight.pos.x, flight.pos.z),
+        assisted: !!flight.autoAssist
+      });
     }
     updateRangeHint();
     // 小地图：每 3 帧刷新一次即可（地图不随帧率抖动）
     if (minimap && !el('minimap-panel').classList.contains('hidden')) {
       minimapTick = (minimapTick + 1) % 3;
-      if (minimapTick === 0) minimap.draw(flight, missionState?.rings || []);
+      if (minimapTick === 0) minimap.draw(flight, missionState?.rings || [], supply?.getRepairPoints?.() || []);
     }
   } else if (phase === 'ground' && ground?.active) {
     chute?.updatePlaneOnly(dt);
@@ -5522,7 +5701,8 @@ window.__supplyDebug = () => ({
   mode: supply?.mode, points: supply?.points?.length || 0, dynamic: supply?.dynamic?.length || 0,
   repairPoints: supply?.points?.filter(p => p.kind === 'repair').length || 0,
   dynamicRepair: supply?.dynamic?.filter(p => p.kind === 'repair').length || 0,
-  repairList: supply?.points?.filter(p => p.kind === 'repair').slice(0, 8).map(p => p.pos.toArray().map(Math.round)) || [],
+  repairList: supply?.points?.filter(p => p.kind === 'repair').slice(0, 12).map(p => p.pos.toArray().map(Math.round)) || [],
+  visibleRepairs: supply ? [...supply.points, ...supply.dynamic].filter(p => (p.kind === 'repair' || p.fullRepair) && p.group.visible).length : 0,
   ammoMode: store.ammoMode, ammo: missiles?.getAmmoSnapshot?.() || null,
   lifeHitRadius: world?.life?.entities?.[0]?.ref?.hitRadius || null
 });
@@ -5533,6 +5713,26 @@ window.__voiceDebug = () => ({
   audioSrc: voice._audio?.src || null, muted: voice.muted, volume: voice.volume
 });
 window.__gyroDebug = () => gyro.debugInfo();
+window.__finishDebug = () => {
+  if (phase === 'flying' || phase === 'rollout') finishMission();
+  return lastSummary;
+};
+window.__landingDebug = () => {
+  updateLandingGuide();
+  return {
+  phase, crashed, onGround: flight?.onGround,
+  pos: flight?.pos?.toArray?.().map(Math.round),
+  groundY: world?.groundHeight?.(flight?.pos?.x, flight?.pos?.z),
+  agl: flight && world ? Math.round(flight.pos.y - world.groundHeight(flight.pos.x, flight.pos.z)) : null,
+  hidden: el('landing-guide')?.classList.contains('hidden'),
+  text: el('landing-guide')?.textContent || ''
+  };
+};
+window.__alertDebug = () => ({
+  ...cockpitAlerts.debug(),
+  hud: document.getElementById('cockpit-alert')?.textContent || '',
+  repairGuide: document.getElementById('repair-guide')?.textContent || ''
+});
 window.__playerDamageDebug = () => ({
   ...(playerDamage?.getState() || { stage: 0, hp: 0, maxHp: 0, fireTimer: 0, fxStage: 0 }),
   enemyHp: enemy?.playerHp ?? null,

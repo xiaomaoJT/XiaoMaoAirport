@@ -110,6 +110,26 @@ export class VoiceGuide {
     }
   }
 
+  /**
+   * 驾驶舱中英文双语播报：Kokoro 音色直接播放预生成的「中文 + 英文」双语片段，
+   * 系统音色回退为连续朗读中英文；ATC 字幕只显示精简中文，避免顶栏拥挤。
+   */
+  sayBilingual(cn, en, { force = false, priority = false } = {}) {
+    if (!cn) return;
+    const now = performance.now();
+    if (!force && cn === this.lastText && now - this.lastTime < 4000) return;
+    this.lastText = cn;
+    this.lastTime = now;
+    this.subtitle(cn);
+    if (this.muted || this.volume <= 0) return;
+    const clip = this.preset?.engine === 'kokoro' ? VOICE_CLIPS[this.voiceId]?.[cn] : null;
+    if (clip) {
+      this._playClip(clip, cn);
+    } else {
+      this._speakSystem(en ? `${cn}。${en}` : cn);
+    }
+  }
+
   /** 试听指定音色（不改变当前生效音色，除非传入 commit=true） */
   preview(id, commit = false) {
     const opt = this.listOptions().find(o => o.id === id);

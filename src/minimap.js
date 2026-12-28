@@ -88,12 +88,34 @@ export class Minimap {
     return this.zoom;
   }
 
+  /** 在雷达上画绿色维修点十字 */
+  _drawRepairs(ctx, toX, toY, repairs, W, H) {
+    if (!Array.isArray(repairs) || !repairs.length) return;
+    for (const r of repairs) {
+      const px = toX(r.pos.x), py = toY(r.pos.z);
+      if (px < -12 || px > W + 12 || py < -12 || py > H + 12) continue;
+      const s = r.dynamic ? 4.5 : 3.6;
+      ctx.strokeStyle = r.dynamic ? '#a8ffd8' : '#4ef2a8';
+      ctx.lineWidth = r.dynamic ? 2.2 : 1.6;
+      ctx.beginPath();
+      ctx.moveTo(px - s, py); ctx.lineTo(px + s, py);
+      ctx.moveTo(px, py - s); ctx.lineTo(px, py + s);
+      ctx.stroke();
+      if (r.dynamic) {
+        ctx.strokeStyle = 'rgba(94, 255, 182, 0.45)';
+        ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.arc(px, py, s + 3, 0, 6.3); ctx.stroke();
+      }
+    }
+  }
+
   /**
    * 绘制一帧
    * @param {object} flight 飞行状态
    * @param {Array} rings 航标数组
+   * @param {Array} repairs 绿色维修点数组
    */
-  draw(flight, rings = []) {
+  draw(flight, rings = [], repairs = []) {
     const ctx = this.ctx;
     const W = this.canvas.width, H = this.canvas.height;
     const w = this.world;
@@ -125,6 +147,7 @@ export class Minimap {
         ctx.fillStyle = r.userData?.passed ? 'rgba(120,140,150,0.7)' : '#ffb84d';
         ctx.beginPath(); ctx.arc(px, py, 2.6, 0, 6.3); ctx.fill();
       }
+      this._drawRepairs(ctx, toX, toY, repairs, W, H);
 
       // 飞机
       if (flight) {
@@ -166,6 +189,7 @@ export class Minimap {
         ctx.fillStyle = r.userData?.passed ? 'rgba(120,140,150,0.7)' : '#ffb84d';
         ctx.beginPath(); ctx.arc(px, py, 3.2, 0, 6.3); ctx.fill();
       }
+      this._drawRepairs(ctx, toX, toY, repairs, W, H);
       if (flight) {
         const px = W / 2, py = H / 2;
         ctx.save();

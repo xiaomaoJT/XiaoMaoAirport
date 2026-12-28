@@ -83,7 +83,7 @@ a, [role="button"] { touch-action: manipulation; }
 /* Overlay */
 .overlay {
   position: fixed; inset: 0; z-index: 40;
-  display: flex; align-items: center; justify-content: center;
+  display: flex; align-items: flex-start; justify-content: center;
   overflow-y: auto; -webkit-overflow-scrolling: touch;
   touch-action: manipulation; overscroll-behavior: contain;
   padding: calc(20px + var(--safe-t)) calc(20px + var(--safe-r)) calc(20px + var(--safe-b)) calc(20px + var(--safe-l));
@@ -502,6 +502,7 @@ a, [role="button"] { touch-action: manipulation; }
 
 /* Result & modals */
 .result-card, .modal-card {
+  margin: auto; flex: 0 0 auto;
   width: min(460px, 92vw); background: var(--panel-strong);
   border: 1px solid var(--line); border-radius: 14px; padding: 28px 30px; text-align: center;
   box-shadow: var(--shadow), inset 0 1px 0 rgba(56, 214, 255, 0.1);
@@ -2051,7 +2052,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 /* 8. 中等宽度 / 平板：隐藏次要仪表，收紧侧栏 */
 @media (max-width: 1180px) {
   .hud-top-center { width: min(240px, 22vw); }
-  .hud-notices { width: min(220px, 22vw); }
+  .hud-notices { width: min(280px, 30vw); }
   .inst { min-width: 50px; padding: 4px 7px; }
   .inst-val { font-size: 16px; }
   .enemy-panel { width: 158px; }
@@ -2059,7 +2060,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 @media (max-width: 1040px) {
   .hud-top-right .inst:nth-child(3) { display: none; }
   .hud-top-center { width: min(210px, 20vw); }
-  .hud-notices { width: min(200px, 21vw); }
+  .hud-notices { width: min(270px, 29vw); }
   .combat-dock { width: 126px; }
   .yoke { width: 104px; height: 104px; }
 }
@@ -2067,7 +2068,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
   .hud-top-right .inst-n1 { display: none; }
   .hud-top-center { display: none; }
   .hud-notices {
-    width: min(190px, 22vw);
+    width: min(260px, 30vw);
     top: calc(var(--hud-row2) + 34px);
   }
   .hud-env > .env-chip > span:last-child { display: none; }
@@ -2091,7 +2092,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 }
 @media (max-width: 780px) {
   .hud-top-right .inst-vsi { display: none; }
-  .hud-notices { width: min(170px, 22vw); }
+  .hud-notices { width: min(250px, 30vw); }
   .enemy-panel { width: 136px; }
   .ep-grid { display: none; }
   .cockpit { gap: 6px; left: calc(10px + var(--safe-l)); right: calc(10px + var(--safe-r)); }
@@ -2119,7 +2120,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
   .hud { --hud-row2: calc(72px + var(--safe-t)); --hud-notice-top: calc(108px + var(--safe-t)); }
   .hud-top-center { display: none; }
   .hud-notices {
-    width: min(180px, 22vw);
+    width: min(250px, 30vw);
     top: calc(var(--hud-row2) + 34px);
     gap: 4px;
   }
@@ -2165,7 +2166,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 }
 @media (max-height: 400px) and (orientation: landscape) {
   .cockpit-center .panel-caption { display: none; }
-  .hud-notices { width: min(160px, 21vw); top: calc(var(--hud-row2) + 28px); }
+  .hud-notices { width: min(235px, 29vw); top: calc(var(--hud-row2) + 28px); }
   .enemy-panel { top: calc(var(--hud-row2) + 22px); width: 124px; }
   .throttle-track, .throttle-scale { height: 66px; }
   .throttle-scale { display: none; }
@@ -2185,7 +2186,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
   .hud-top-left .xm-chip { width: 34px; }
   .hud-top-left .mode-badge { font-size: 10px; padding: 2px 5px; }
   .phase-banner { font-size: 8.5px; padding: 2px 6px; }
-  .hud-notices { width: min(150px, 21vw); }
+  .hud-notices { width: min(220px, 29vw); }
   .enemy-panel { width: 122px; }
   .combat-dock { width: 86px; }
   .cockpit { gap: 5px; }
@@ -2221,7 +2222,8 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
    Safari 下撑出圆角背景（表现为「胶囊没有包住文字」） */
 .env-chip, .env-pill, .enemy-count-chip, .range-hint, .mode-badge,
 .alert-banner, .threat-bar, .stall-warn, .nav-status, .badge-toast.in-stack,
-.damage-warning, .quick-land-btn, .phase-banner, .gyro-chip, .mp-hud-chip, .preview-badge {
+.damage-warning, .quick-land-btn, .phase-banner, .gyro-chip, .mp-hud-chip, .preview-badge,
+.cockpit-alert, .repair-guide {
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -2231,17 +2233,19 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
   white-space: nowrap;
   box-sizing: border-box;
 }
+/* 长句通知胶囊允许两行折行，确保文字始终被背景完整包裹，不裁切、不溢出 */
+.alert-banner, .damage-warning, .threat-bar, .range-hint, .nav-status,
+.badge-toast.in-stack, .cockpit-alert, .repair-guide {
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  text-align: center;
+  overflow: visible;
+  text-overflow: clip;
+}
 .rev-btn { line-height: 1.35; }
 .guide-bubble, .aux-toggle { line-height: 1.35; }
 .env-chip > span, .env-pill > span { display: inline-flex; align-items: center; line-height: 1.35; }
-.range-hint, .alert-banner, .threat-bar, .stall-warn, .nav-status, .badge-toast.in-stack {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-.range-hint > span, .alert-banner > span, .threat-bar > span, .nav-status > span:first-child {
-  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
-}
 .hud-notices { max-width: calc(100vw - 24px); }
 
 /* 「更多」抽屉：小屏保留标签、限制在视口内并置于通知栈之上 */
@@ -2487,3 +2491,134 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
   margin: 10px 0 6px;
 }
 .gyro-auth-row .mp-btn { flex: 0 0 auto; }
+
+/* ============================================================
+   18. 驾驶舱中英文告警 + 维修环方位指引（视窗边缘，不占中间视野）
+   ============================================================ */
+.cockpit-alert {
+  width: 100%;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 2px;
+  padding: 6px 10px; border-radius: 8px; text-align: left;
+  background: rgba(8, 19, 32, 0.86);
+  border: 1px solid rgba(130, 190, 240, 0.35);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  white-space: normal; overflow-wrap: anywhere;
+}
+.cockpit-alert .ca-tag {
+  font: 700 9.5px/1.3 var(--mono); letter-spacing: 0.7px;
+  color: rgba(190, 224, 250, 0.85);
+}
+.cockpit-alert .ca-cn { font: 700 11.5px/1.35 var(--sans); color: #f2f8ff; }
+.cockpit-alert .ca-en { font: 600 9px/1.3 var(--mono); letter-spacing: 0.3px; color: rgba(205, 228, 250, 0.72); }
+.cockpit-alert.caution { border-color: rgba(255, 200, 92, 0.6); background: rgba(78, 50, 12, 0.82); }
+.cockpit-alert.caution .ca-tag { color: #ffd27a; }
+.cockpit-alert.warning { border-color: rgba(255, 146, 74, 0.7); background: rgba(92, 42, 14, 0.86); }
+.cockpit-alert.warning .ca-tag { color: #ffb27a; }
+.cockpit-alert.critical {
+  border-color: rgba(255, 92, 112, 0.82); background: rgba(112, 20, 34, 0.9);
+  animation: damage-pulse 1s ease-in-out infinite;
+}
+.cockpit-alert.critical .ca-tag { color: #ff9aa8; }
+.cockpit-alert.info { border-color: rgba(94, 255, 182, 0.65); background: rgba(8, 62, 44, 0.84); }
+.cockpit-alert.info .ca-tag { color: #9effd2; }
+
+.repair-guide {
+  width: 100%; pointer-events: none;
+  padding: 5px 10px; border-radius: 8px;
+  font: 700 10.5px/1.35 var(--sans);
+  color: #d8ffec; background: rgba(6, 56, 40, 0.8);
+  border: 1px solid rgba(94, 255, 182, 0.55);
+  box-shadow: 0 0 12px rgba(52, 230, 150, 0.18);
+  white-space: normal; text-align: left;
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+}
+@media (max-height: 500px) and (orientation: landscape) {
+  .cockpit-alert { padding: 4px 8px; gap: 1px; }
+  .cockpit-alert .ca-cn { font-size: 10px; }
+  .cockpit-alert .ca-en { font-size: 8px; }
+  .repair-guide { font-size: 9.5px; padding: 3px 7px; }
+}
+
+/* ============================================================
+   19. 结算弹窗：飞行评级 + 统计明细
+   ============================================================ */
+.result-grade-row {
+  display: flex; align-items: center; justify-content: center; gap: 14px;
+  margin: 0 0 14px; padding: 10px 16px; border-radius: 10px;
+  background: linear-gradient(135deg, rgba(56, 214, 255, 0.1), rgba(56, 214, 255, 0.03));
+  border: 1px solid rgba(56, 214, 255, 0.25);
+}
+.result-grade {
+  width: 54px; height: 54px; flex: 0 0 auto;
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 12px; font: 800 32px/1 var(--mono);
+  color: #06202b; background: linear-gradient(135deg, #8ff0ff, #38d6ff);
+  box-shadow: 0 0 20px rgba(56, 214, 255, 0.3);
+}
+.result-grade.grade-S { color: #2a1400; background: linear-gradient(135deg, #ffe6a0, #ffb84d); box-shadow: 0 0 22px rgba(255, 184, 77, 0.45); }
+.result-grade.grade-A { color: #06202b; background: linear-gradient(135deg, #8ff0ff, #38d6ff); }
+.result-grade.grade-B { color: #062c20; background: linear-gradient(135deg, #b3ffdc, #4ef2a8); }
+.result-grade.grade-C { color: #231608; background: linear-gradient(135deg, #ffd7a8, #e8a45c); }
+.result-grade.grade-D { color: #fff0f2; background: linear-gradient(135deg, #ff8797, #d94a5c); }
+.result-grade-meta { text-align: left; }
+.result-grade-title { font: 700 15px/1.35 var(--sans); color: var(--text); }
+.result-grade-score { font: 600 11px/1.4 var(--mono); color: var(--muted); margin-top: 2px; }
+.result-stats {
+  display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 7px;
+  margin: 12px 0 4px; width: 100%;
+}
+.result-stat {
+  padding: 7px 8px; border-radius: 7px; text-align: center;
+  background: rgba(255, 255, 255, 0.04); border: 1px solid rgba(130, 190, 240, 0.16);
+}
+.result-stat b { display: block; font: 700 16px/1.3 var(--mono); color: var(--cyan); }
+.result-stat span { display: block; font: 600 10px/1.35 var(--sans); color: var(--muted); margin-top: 2px; }
+@media (max-width: 560px) {
+  .result-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* 手动降落引导：离地高度 / 下沉率 / 就近跑道与配置，边缘显示不占中间视野 */
+.landing-guide {
+  width: 100%; pointer-events: none;
+  padding: 6px 10px; border-radius: 8px; text-align: left;
+  background: rgba(6, 22, 36, 0.82);
+  border: 1px solid rgba(56, 214, 255, 0.42);
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.25);
+  backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+  white-space: normal; overflow-wrap: anywhere;
+}
+.landing-guide.good { border-color: rgba(94, 255, 182, 0.62); }
+.landing-guide.danger { border-color: rgba(255, 97, 115, 0.78); background: rgba(70, 14, 24, 0.86); }
+.lg-head {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  font: 700 10px/1.3 var(--mono); color: rgba(170, 225, 255, 0.9); letter-spacing: 0.5px;
+}
+.lg-head b { font-size: 13px; color: var(--cyan); }
+.landing-guide.danger .lg-head b { color: #ff9aa8; }
+.lg-row { font: 600 10px/1.4 var(--sans); color: #dceeff; margin-top: 3px; }
+.lg-row em { font-style: normal; color: #9effd2; }
+.lg-row i { font-style: normal; color: #ffb27a; }
+@media (max-height: 500px) and (orientation: landscape) {
+  .landing-guide { padding: 4px 8px; }
+  .lg-head, .lg-row { font-size: 9px; }
+  .lg-head b { font-size: 11px; }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .result-card, .modal-card { padding: 12px 18px; }
+  .result-card .brand-mark { display: none; }
+  .result-card h2, .modal-card h2 { font-size: 17px; margin: 2px 0 6px; }
+  .result-stars { font-size: 22px; margin-bottom: 4px; }
+  .result-detail { font-size: 11px; margin-bottom: 8px; }
+  .result-grade-row { margin-bottom: 8px; padding: 5px 10px; }
+  .result-grade { width: 36px; height: 36px; font-size: 22px; border-radius: 8px; }
+  .result-grade-title { font-size: 12px; }
+  .result-grade-score { font-size: 9.5px; }
+  .result-summary { margin: 6px 0 2px; gap: 5px; font-size: 10px; }
+  .result-summary span { padding: 2px 6px; }
+  .result-stats { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 4px; margin: 6px 0 2px; }
+  .result-stat { padding: 4px 4px; }
+  .result-stat b { font-size: 12px; }
+  .result-stat span { font-size: 9px; }
+  .result-extras { margin-top: 6px; padding-top: 6px; }
+}

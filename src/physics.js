@@ -50,6 +50,10 @@ export function createFlightState(config, startPos = { x: 0, y: 0, z: 1120 }) {
     onGround: true,
     stall: false,
     stallMargin: 1,      // >1 有余量，<1 接近失速
+    stallTime: 0,        // 连续失速时长（用于改出与掉翼/尾旋倾向）
+    stallReason: '',     // 'speed' | 'alpha' | ''
+    buffetPhase: 0,      // 抖振相位（确定性，避免每帧随机抖动）
+    groundEffect: 0,     // 地面效应强度 0~1
     gLoad: 1,
     pitchInput: 0,
     rollInput: 0,
@@ -108,6 +112,18 @@ function sampleGroundEnvelope(state) {
     if (h > max) max = h;
   }
   return max;
+}
+
+/** 机身覆盖范围周边地面起伏（米），用于判断非跑道区域是否适合应急迫降 */
+function groundFlatness(state) {
+  const gh = state.groundHeight;
+  if (!gh) return Infinity;
+  const sp = Math.max(45, state.config?.wingspan || 40);
+  const vals = [
+    gh(state.pos.x + sp, state.pos.z), gh(state.pos.x - sp, state.pos.z),
+    gh(state.pos.x, state.pos.z + sp), gh(state.pos.x, state.pos.z - sp)
+  ];
+  return Math.max(...vals) - Math.min(...vals);
 }
 
 /** ISA 大气密度（简化） */
@@ -207,7 +223,8 @@ export function stepFlight(state, mode, dt, guide = null) {
   }
 
   /* ---------- 2. 姿态控制 ---------- */
-  const pitchLim = l1 ? [-0.30, 0.32] : [-0.42, 0.42];
+  // 失速时放宽低头权限，玩家压杆可有效改出
+  const pitchLim = state.stall ? [-0.72, 0.35] : (l1 ? [-0.30, 0.32] : [-0.42, 0.42]);
   const rollLim = l1 ? [-0.78, 0.78] : [-0.98, 0.98];
   // 玩家是否主动操纵俯仰：任何自动辅助都必须给玩家输入让位，
   // 否则「拨杆往下机头却不低头」。
@@ -276,9 +293,19 @@ export function stepFlight(state, mode, dt, guide = null) {
     targetPitch = clamp(altErr * 0.0032 - 0.012, -0.11, 0.13);
   }
 
+  // 舵面效率随动压变化：低速/失速时副翼与升降舵明显变沉，高速时更灵敏
+  const vStallRef = Math.max(1, c.vStall || 60);
+  const speedAuth = clamp(state.speed / vStallRef, 0.28, 1.25);
+  const controlAuth = state.stall ? 0.55 : clamp(0.45 + 0.55 * speedAuth, 0.45, 1.18);
+  if (!state.onGround) targetRoll *= clamp(0.55 + 0.45 * speedAuth, 0.55, 1.0);
+  // 失速时的自然低头力矩（重心在气动中心之前，迎角超限会自动低头改出）
+  if (state.stall && !state.onGround && !playerPitch) {
+    targetPitch = Math.min(targetPitch, -0.26);
+  }
+
   // 姿态角变化率：真实飞机舵面有权限限制
-  const pitchRate = (l1 ? 0.55 : 0.78) * (state.onGround ? 0.6 : 1);
-  const rollRate = (l1 ? 2.1 : 2.7);
+  const pitchRate = (l1 ? 0.55 : 0.78) * (state.onGround ? 0.6 : controlAuth);
+  const rollRate = (l1 ? 2.1 : 2.7) * (state.onGround ? 1 : controlAuth);
 
   // 离地缓冲：刚离地时限制俯仰角，避免迎角过大导致升力突变
   if (state.justLifted !== undefined && state.justLifted < 1.2) {
@@ -305,9 +332,10 @@ export function stepFlight(state, mode, dt, guide = null) {
     state.roll = approach(state.roll, clamp(targetRoll, rollLim[0], rollLim[1]), rollRate * dt);
   }
 
-  // 失速保护：自动压机头 + 补油
+  // 失速保护：自动压机头 + 补油（仅 L1 辅助开启时）
   if (assist && mode.stallProtection && state.stall && !state.onGround) {
-    state.pitch = approach(state.pitch, -0.05, 1.4 * dt);
+    state.pitch = approach(state.pitch, -0.06, 1.6 * dt);
+    state.throttle = approach(state.throttle, 0.95, 1.2 * dt);
   }
 
   /* ---------- 3. 速度与航迹角积分 ---------- */
@@ -388,20 +416,35 @@ export function stepFlight(state, mode, dt, guide = null) {
     const alpha = state.pitch - state.flightPathAngle;
     state.alpha = alpha;
 
+    // 地面效应：离地不到一个翼展且已稳定离地后升力略增、诱导阻力减小，拉平更柔和；
+    // 起飞初始阶段不施加，避免机轮在跑道面上反复「打水漂」
+    const hAglNow = state.groundHeight ? Math.max(0, state.pos.y - state.groundHeight(state.pos.x, state.pos.z)) : 9999;
+    const liftoffBlend = clamp((state.justLifted ?? 2) / 1.2, 0, 1);
+    state.groundEffect = clamp(1 - hAglNow / Math.max(12, c.wingspan || 40), 0, 1) * liftoffBlend;
+
     const cl = clFor(alpha, state.flaps, a);
-    const cd = a.cd0 + a.inducedK * cl * cl + state.flaps * 0.05 + state.gear * 0.022 + (spoiler ? 0.06 : 0);
+    const cd = a.cd0 + a.inducedK * cl * cl * (1 - state.groundEffect * 0.35)
+      + state.flaps * 0.05 + state.gear * 0.022 + (spoiler ? 0.06 : 0);
 
     const q = 0.5 * rho * state.speed * state.speed * a.wingArea;
-    const lift = q * cl * (spoiler ? 0.62 : 1);
+    const lift = q * cl * (1 + state.groundEffect * 0.12) * (spoiler ? 0.62 : 1);
     // 超速时附加阻力，给出真实的速度上限反馈
     const overDrag = state.overspeed ? q * Math.min(0.08, (state.speed - state.vmo) * 0.0015) : 0;
     const drag = (q * cd + overDrag) * (boostOn ? 0.82 : 1) * (1 + (state.damageDragAdd ?? 0));
 
-    // 失速判定：升力不足
-    const stallSpeed = c.vStall * (1 - 0.32 * state.flaps);
-    state.stallMargin = state.speed / Math.max(1, stallSpeed);
+    // 失速判定：临界迎角与失速速度共同决定，坡度（载荷因子）会抬高失速速度
+    const bankFactor = 1 / Math.sqrt(Math.max(0.4, Math.cos(clamp(state.roll, -1.2, 1.2))));
+    const stallSpeed = c.vStall * (1 - 0.30 * state.flaps) * bankFactor;
+    const alphaCrit = 0.28 + state.flaps * 0.12;
+    const speedMargin = state.speed / Math.max(1, stallSpeed);
+    const alphaMargin = alphaCrit / Math.max(0.04, Math.abs(alpha));
+    state.stallMargin = Math.min(speedMargin, alphaMargin);
+    const speedStall = speedMargin < 1.0;
+    const alphaStall = alpha > alphaCrit;
     const wasStall = state.stall;
-    state.stall = state.stallMargin < 1.0 && state.alpha > 0.16;
+    state.stall = (speedStall || alphaStall) && state.speed > 12;
+    state.stallReason = state.stall ? (alphaStall ? 'alpha' : 'speed') : '';
+    state.stallTime = state.stall ? state.stallTime + dt : Math.max(0, state.stallTime - dt * 2);
 
     // 沿航迹方向：推力 - 阻力 - 重力分量
     const gamma = state.flightPathAngle;
@@ -422,7 +465,8 @@ export function stepFlight(state, mode, dt, guide = null) {
     // 垂直航迹方向：升力 - 重力分量（坡度会减小垂直分量）
     const liftPerp = lift * Math.cos(state.roll);
     const accelPerp = (liftPerp - a.mass * G * Math.cos(gamma)) / (a.mass * Math.max(state.speed, 20)) + dampAccel;
-    state.flightPathAngle = clamp(gamma + accelPerp * dt, -1.2, 1.2);
+    // 深失速不会把机头直接砸成垂直俯冲，避免迎角始终过大而无法改出
+    state.flightPathAngle = clamp(gamma + accelPerp * dt, state.stall ? -0.58 : -1.2, 1.2);
     state.gLoad = liftPerp / (a.mass * G);
 
     // 一键就近降落的拉平辅助：限制最大下沉率，避免扰流板+低速组合失速重摔
@@ -434,10 +478,15 @@ export function stepFlight(state, mode, dt, guide = null) {
       state.stall = false;
     }
 
-    // 失速抖振：机身轻微抖动
+    // 失速抖振与掉翼：确定性相位振荡，持续深失速会向一侧掉翼，需压低机头改出
     if (state.stall && !wasStall) state.stallJustStarted = true;
     if (state.stall) {
-      state.roll += Math.sin(performance.now() * 0.045) * 0.05 * dt * 60;
+      state.buffetPhase = (state.buffetPhase || 0) + dt * 14;
+      const wingDrop = Math.min(1, state.stallTime / 1.8);
+      state.roll = clamp(state.roll + Math.sin(state.buffetPhase) * 0.012 * dt * 20 + wingDrop * 0.06 * dt, -0.58, 0.58);
+      state.pitch = Math.max(pitchLim[0], state.pitch - 0.08 * dt * wingDrop);
+    } else {
+      state.buffetPhase = 0;
     }
 
     // 协调转弯：坡度产生偏航角速度
@@ -488,18 +537,22 @@ export function stepFlight(state, mode, dt, guide = null) {
 
   if (!state.onGround && state.pos.y <= groundY) {
     state.pos.y = groundY;
-    // 非跑道区域触地 = 撞山，直接触发爆炸，而不是当作普通着陆
-    if (!onStrip) {
-      return { landed: true, hard: true, impactVS: state.verticalSpeed, crash: true };
-    }
     const vs = state.verticalSpeed;
     const yawRate = (state.yaw - yawBefore) / Math.max(dt, 0.001);
+    // 非跑道区域：若地面平坦且高于海面，允许重着陆式应急迫降；陡坡/水面仍然坠毁
+    const flatLand = !onStrip && groundY > 1.2 && groundFlatness(state) < 18;
+    if (!onStrip && !flatLand) {
+      return { landed: true, hard: true, impactVS: vs, crash: true };
+    }
     state.spoiler = false; // 接地自动收回扰流板
     const assisted = !!state.nav?.landingSpot && state.nav.mode === 'land';
+    // 只有真正的剧烈撞击才爆炸；下沉偏快、起落架未放、坡度偏大按重着陆处理
+    const severe = vs < (assisted ? -10 : -8.5) || Math.abs(state.roll) > 0.65 || state.stall;
+    if (severe) return { landed: true, hard: true, impactVS: vs, crash: true };
     const hard = assisted
       ? (vs < -7.5 || state.gear < 0.5 || Math.abs(state.roll) > 0.55 || state.stall)
       : (vs < -4.5 || state.gear < 0.5 || Math.abs(state.roll) > 0.30 ||
-         state.stall || Math.abs(state.flightPathAngle) > 0.22);
+         Math.abs(state.flightPathAngle) > 0.22 || !onStrip);
     state.onGround = true;
     state.verticalSpeed = 0;
     state.flightPathAngle = 0;
@@ -509,22 +562,21 @@ export function stepFlight(state, mode, dt, guide = null) {
     state.touchdownVS = vs;
     state.touchdownRoll = state.roll;
     state.touchdownYawRate = yawRate;
-    return { landed: true, hard, impactVS: vs };
+    return { landed: true, hard, impactVS: vs, offStrip: !onStrip };
   }
 
   /* ---------- 6. 地形碰撞（撞山） ---------- */
-  // 空中段：若离地高度过低且在快速接近地面，判定为撞山。
-  // 真实模拟器不直接"弹开"，而是给出撞击提示并强制拉起 ——
-  // 对 6 岁孩子来说，"撞山"必须被明确告知，而不是默默穿过地形。
+  // 低空快速接近非平坦地形才会坠毁；平坦草地/平地降落点允许柔和接地
   if (!state.onGround && state.groundHeight) {
     const clearance = state.pos.y - groundY;      // 离地高度 AGL
     state.agl = clearance;
     const sinkRate = -state.verticalSpeed;
+    const flatLandOk = groundY > 1.2 && groundFlatness(state) < 18;
     // AGL < 25m 且下沉率大 → 危险；AGL < 8m → 撞山
     state.terrainWarn = clearance < 80 && (sinkRate > 4 || clearance < 25);
     const assistedLanding = !!state.nav?.landingSpot && state.nav.mode === 'land';
-    // 平飞撞上陡坡（下沉率≈0）同样必须判定撞山；一键降落允许更柔和的接地窗口
-    if ((clearance < 3 && !onStrip) || (clearance < 6 && sinkRate > (assistedLanding ? 4.5 : 2))) {
+    if ((clearance < 3 && !onStrip && !flatLandOk) ||
+        (clearance < 6 && sinkRate > (assistedLanding ? 4.5 : 2) && !(flatLandOk && sinkRate < 5.5))) {
       return { landed: true, hard: true, impactVS: state.verticalSpeed, crash: true };
     }
   } else if (!state.onGround) {

@@ -32,7 +32,8 @@ export class SoundEngine {
   static get CUE_KINDS() {
     return ['impact', 'rifle', 'alarm', 'flare', 'throw', 'molotov', 'grenade', 'warn',
       'smoke', 'fire', 'decoy', 'enemyMissile', 'enemyGun', 'jump', 'land', 'step',
-      'thunder', 'board', 'ui', 'boost', 'gun', 'missile', 'flaps', 'gear', 'brake', 'lock'];
+      'thunder', 'board', 'ui', 'boost', 'gun', 'missile', 'flaps', 'gear', 'brake', 'lock',
+      'masterWarn', 'firebell', 'stall', 'pullup'];
   }
 
   /** 惰性创建音频图；重复调用安全 */
@@ -269,8 +270,17 @@ export class SoundEngine {
       : 0;
     n.rollGain.gain.setTargetAtTime(roll, t, 0.1);
 
+    // 持续告警按危险类型区分音高与脉冲节奏：近地「拉起」最急，失速次之，超速最低
     const warnWanted = !f.onGround && (f.stall || f.overspeed || f.terrainWarn);
-    n.warnGain.gain.setTargetAtTime(warnWanted ? 0.032 : 0, t, 0.02);
+    if (warnWanted) {
+      const hz = f.terrainWarn ? 1080 : f.stall ? 780 : 620;
+      const speed = f.terrainWarn ? 13 : f.stall ? 8 : 4;
+      const pulse = Math.sin(t * speed) > -0.25 ? 0.028 : 0.002;
+      n.warnOsc.frequency.setTargetAtTime(hz, t, 0.02);
+      n.warnGain.gain.setTargetAtTime(pulse, t, 0.015);
+    } else {
+      n.warnGain.gain.setTargetAtTime(0, t, 0.02);
+    }
   }
 
   /** 爆炸声：超低频冲击波 + 宽频轰鸣 + 金属碎裂 + 空间回声 */
@@ -393,6 +403,34 @@ export class SoundEngine {
     if (kind === 'alarm') {
       // 导弹来袭告警：急促双音「滴嘟」
       for (let k = 0; k < 2; k++) tone('square', k ? 660 : 940, k ? 660 : 940, 0.06, 0.11, k * 0.13);
+      return;
+    }
+    if (kind === 'masterWarn') {
+      // 主警戒：经典「叮—咚」双音提示
+      for (let k = 0; k < 2; k++) {
+        tone('triangle', k ? 620 : 880, k ? 620 : 880, 0.085, 0.16, k * 0.18);
+      }
+      return;
+    }
+    if (kind === 'firebell') {
+      // 机舱火警铃：连续高频金属铃
+      for (let k = 0; k < 5; k++) {
+        tone('triangle', 1240, 1180, 0.075, 0.12, k * 0.16);
+        tone('sine', 2480, 2360, 0.028, 0.10, k * 0.16);
+      }
+      return;
+    }
+    if (kind === 'stall') {
+      // 失速抖振杆告警喇叭：两段断续低频蜂鸣
+      tone('sawtooth', 720, 690, 0.045, 0.20);
+      tone('sawtooth', 720, 690, 0.045, 0.20, 0.30);
+      return;
+    }
+    if (kind === 'pullup') {
+      // 近地拉起：两声上扬「呜—呜」
+      for (let k = 0; k < 2; k++) {
+        tone('sawtooth', 420, 880, 0.055, 0.22, k * 0.30);
+      }
       return;
     }
     if (kind === 'flare') {

@@ -34,6 +34,31 @@ export function listRunways(airports) {
 }
 
 /**
+ * 距飞机最近的一条跑道（按跑道线段的水平距离，而非只比机场中心）
+ * 返回 info 全部字段 + dist（到跑道段最短距离）、along / cross（沿线与侧向偏移）、
+ * distToThreshold（到入口距离），供手动着陆引导与告警使用。
+ */
+export function nearestRunway(airports, x, z) {
+  let best = null;
+  for (const r of listRunways(airports)) {
+    const info = r.info;
+    const dx = x - info.cx, dz = z - info.cz;
+    const along = dx * info.dir.x + dz * info.dir.z;
+    const cross = -dx * info.dir.z + dz * info.dir.x;
+    const clamped = clamp(along, -info.length / 2, info.length / 2);
+    const dist = Math.hypot(dx - clamped * info.dir.x, dz - clamped * info.dir.z);
+    if (!best || dist < best.dist) {
+      best = {
+        ...info,
+        dist, along, cross, index: r.index,
+        distToThreshold: Math.hypot(x - info.threshold.x, z - info.threshold.z)
+      };
+    }
+  }
+  return best;
+}
+
+/**
  * 自动飞行导航：无限巡航、自动掉头、自动降落（对准跑道 + 下滑道 + 接地刹车）
  * 直接写入 physics 的操纵输入，手动操纵时自动让位。
  */

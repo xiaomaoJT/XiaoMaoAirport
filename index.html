@@ -201,6 +201,13 @@
       <div id="range-hint" class="range-hint hidden"><span id="range-text"></span></div>
       <div id="alert-banner" class="alert-banner hidden"></div>
       <div id="damage-warning" class="damage-warning hidden"></div>
+      <div id="cockpit-alert" class="cockpit-alert hidden" role="status" aria-live="polite">
+        <span class="ca-tag">CAUTION · 警戒</span>
+        <span class="ca-cn"></span>
+        <span class="ca-en"></span>
+      </div>
+      <div id="repair-guide" class="repair-guide hidden"></div>
+      <div id="landing-guide" class="landing-guide hidden"></div>
       <div id="stall-warn" class="stall-warn hidden">STALL · 失速</div>
       <div id="nav-status" class="nav-status hidden"><span id="nav-status-text">导航中</span><button id="nav-cancel" aria-label="取消导航">✕</button></div>
     </div>
@@ -726,7 +733,15 @@
       <h2 id="result-title">飞行完成！</h2>
       <div id="result-stars" class="result-stars"></div>
       <p id="result-detail" class="result-detail"></p>
+      <div id="result-grade-row" class="result-grade-row">
+        <div id="result-grade" class="result-grade">A</div>
+        <div class="result-grade-meta">
+          <div id="result-grade-title" class="result-grade-title">飞行评级 · A</div>
+          <div id="result-grade-score" class="result-grade-score">综合评分 -- / 100</div>
+        </div>
+      </div>
       <div id="result-summary" class="result-summary"></div>
+      <div id="result-stats" class="result-stats"></div>
       <div class="result-actions">
         <button id="retry-btn" class="secondary-btn">再飞一次</button>
         <button id="next-btn" class="primary-btn">回机库</button>
@@ -806,6 +821,8 @@
       <div id="crash-kicker" class="modal-kicker">CRASH · 碰撞提醒</div>
       <h2 id="crash-title">飞机撞到啦</h2>
       <p>没关系，小机长！每次失败都是练习的一部分。我们再飞一次，这次一定会更稳！</p>
+      <div id="crash-summary" class="result-summary"></div>
+      <div id="crash-stats" class="result-stats"></div>
       <div class="modal-actions">
         <button id="crash-retry" class="primary-btn">再飞一次</button>
         <button id="crash-home" class="secondary-btn">返回机库</button>
