@@ -327,7 +327,8 @@ export class SupplySystem {
   update(dt, flight, missiles, opts = {}) {
     this.time += dt;
     if (this._cooldown > 0) this._cooldown = Math.max(0, this._cooldown - dt);
-    if (this.mode === 'easy' || !flight?.pos) return;
+    // 简单模式弹药无限，但仍保留机场/空中维修环的动画与修复判定（否则绿色修复圈看得见却修不了）
+    if (!flight?.pos) return;
 
       // 动画与距离剔除（维修环尺寸收敛后仍保持 10.5km 可见距离，避免玩家看不到）
       for (const p of [...this.points, ...this.dynamic]) {
@@ -347,11 +348,13 @@ export class SupplySystem {
     }
 
     if (opts.authority === false) return; // Guest 只渲染，不结算
-    if (this._repairSpawnCd > 0) this._repairSpawnCd = Math.max(0, this._repairSpawnCd - dt);
-    this._dynTimer += dt;
-    if (this._dynTimer >= 0.4) {
-      this._dynTimer = 0;
-      this._refreshDynamic(flight, opts);
+    if (this.mode !== 'easy') {
+      if (this._repairSpawnCd > 0) this._repairSpawnCd = Math.max(0, this._repairSpawnCd - dt);
+      this._dynTimer += dt;
+      if (this._dynTimer >= 0.4) {
+        this._dynTimer = 0;
+        this._refreshDynamic(flight, opts);
+      }
     }
 
     const targets = [{
@@ -376,7 +379,7 @@ export class SupplySystem {
           if (!canGround) continue;
         }
         if (p.pos.distanceTo(tgt.pos) > p.radius + 40) continue;
-        const refilled = tgt.missiles?.refillAmmo?.() || false;
+        const refilled = this.mode !== 'easy' && (tgt.missiles?.refillAmmo?.() || false);
         const isRepair = p.kind === 'repair' || !!p.fullRepair;
         p.consumed = true;
         p.cooldown = isRepair ? 26 : 18;

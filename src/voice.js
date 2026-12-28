@@ -101,23 +101,24 @@ export class VoiceGuide {
     return this.voiceId;
   }
 
-  /** 页面初始化时静默创建 AudioContext 并预热首页核心短句：首次点击无需等待 fetch+decode */
+  /**
+   * 页面初始化时仅用 HTMLAudio 静默预热首页核心短句（HTTP 缓存）：
+   * 不在用户手势前创建 AudioContext，避免 iOS Safari 偶发音频会话被锁死、进入游戏后无声。
+   * 首次手势时 unlock() 再创建/恢复 AudioContext 并直接解码已缓存的短句。
+   */
   prime() {
-    try {
-      if (!this.audioCtx) this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      audioCache.attachContext(this.audioCtx);
-      if (!this._menuPrewarmed) {
-        this._menuPrewarmed = true;
-        this.prewarmMenu();
-      }
-    } catch (_) { /* 忽略不支持的环境 */ }
+    if (this.audioCtx) return;
+    const map = VOICE_CLIPS[this.voiceId] || VOICE_CLIPS[VOICE_PRESETS[0].id];
+    const urls = MENU_PRIORITY_CLIPS.map(k => map[k]).filter(Boolean);
+    audioCache.prewarm(urls, 6);
   }
 
   unlock() {
     try {
       if (!this.audioCtx) this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       audioCache.attachContext(this.audioCtx);
-      if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
+      // iOS 后台/中断后可能进入 'interrupted'，仅判断 'suspended' 会漏恢复导致全程无声
+      if (this.audioCtx.state !== 'running') this.audioCtx.resume().catch(() => {});
       if (!this._menuPrewarmed) {
         this._menuPrewarmed = true;
         this.prewarmMenu();

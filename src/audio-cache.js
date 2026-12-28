@@ -248,7 +248,7 @@ export class AudioCache {
           } else finish(false);
         }
       };
-      if (this.ctx.state === 'suspended') {
+      if (this.ctx.state !== 'running') {
         this._unlock?.();
         this.ctx.resume().then(start, start);
       } else start();

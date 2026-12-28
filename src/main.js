@@ -1575,6 +1575,9 @@ function startMission(spawn = null, planeId = null) {
     ac.root.add(landingSpot, landingSpot.target);
     setLoading(100, '起飞！');
     setTimeout(() => show('loading', false), 180);
+    // 模型加载可能打断移动端的音频会话，开播前兜底恢复一次
+    voice.unlock();
+    if (phase === 'flying') sfx.start();
     // 起飞播报只用已预热的单条短句，避免多段拼接带来的首播延迟与句间空白
     if (phase === 'flying') voice.say('准备起飞', { priority: true });
     if (mp?.active && phase === 'flying') {
@@ -2858,12 +2861,13 @@ function handleSupplyCollected(info = {}) {
   if (isGroundPoint && isHost) {
     if (flight) { flight.fuel = 1; flight.refuelShieldTimer = 3.5; }
   }
-  if (info.repair) { if (flightStats) flightStats.repairs += 1; }
   const repaired = info.repair && isHost ? applySupplyRepair(info) : false;
-  if (info.repair) {
+  if (info.repair && repaired) {
+    if (flightStats) flightStats.repairs += 1;
     showAlert(info.fullRepair ? '🛠 机场维修完成：机体战损已全部修复！' : '🛠 维修完成：机体战损恢复 1 点！', 1800);
-    if (repaired) cockpitAlerts?.onStage(playerDamage?.stage ?? 0);
-  } else {
+    cockpitAlerts?.onStage(playerDamage?.stage ?? 0);
+    voice.say('机体已修复', { priority: true });
+  } else if (!info.repair) {
     showAlert(isGroundPoint ? '⛽ 机场补给完成：燃油与弹药已补满，护盾保护中！' : '📦 补给完成：弹药已补满！', 1600);
     voice.say(isGroundPoint ? '地面补给完成' : '弹药补满', { priority: false });
   }
@@ -4761,6 +4765,7 @@ function updateAdaptiveResolution(dt) {
 /* ---------- 主循环 ---------- */
 let minimapTick = 0;
 let mpGuestHudFrame = 0;
+let audioWatchdogAt = 0;
 
 function tick(now) {
   requestAnimationFrame(tick);
@@ -4769,6 +4774,18 @@ function tick(now) {
   if (portraitPhone()) return; // 竖屏提示旋转，暂停渲染
   const dt = Math.min((now - lastTime) / 1000, 0.05);
   lastTime = now;
+  // 音频看门狗：移动端重载机型后偶发音频会话被中断，定时兜底恢复上下文与引擎音，避免全程无声
+  audioWatchdogAt += dt;
+  if (audioWatchdogAt >= 1) {
+    audioWatchdogAt = 0;
+    if (!voice.muted && voice.audioCtx && voice.audioCtx.state !== 'running') {
+      voice.audioCtx.resume().catch(() => {});
+    }
+    if ((phase === 'flying' || phase === 'ground' || phase === 'parachute') && !crashed && !sfx.active) {
+      sfx.start();
+    }
+    if (sfx.muted !== voice.muted) sfx.setMuted(voice.muted);
+  }
   document.body.classList.toggle('in-ground', phase === 'ground');
   document.body.classList.toggle('in-chute', phase === 'parachute');
   // 联机客机：不跑任何本地世界/物理逻辑，只上报输入并插值回放主机快照
@@ -5119,11 +5136,16 @@ async function init() {
   requestAnimationFrame(tick);
 }
 
-// 切后台返回后 AudioContext 会再次被挂起：每次首次触摸都兜底解锁，而不只限页面首次
-window.addEventListener('pointerdown', () => { if (!voice.audioCtx || voice.audioCtx.state === 'suspended') voice.unlock(); });
+// 切后台返回后 AudioContext 会再次被挂起/中断：每次首次触摸都兜底解锁，而不只限页面首次
+window.addEventListener('pointerdown', () => { if (!voice.audioCtx || voice.audioCtx.state !== 'running') voice.unlock(); });
 
 // 调试探针（本地测试用）——仅在开发模式暴露，生产构建自动剔除
 if (__DEV_DEBUG__) {
+window.__audioDebug = () => ({
+  state: voice.audioCtx?.state || null, sfxActive: sfx.active,
+  muted: voice.muted, sfxMuted: sfx.muted, cache: audioCache.debug()
+});
+window.__audioSuspendTest = () => voice.audioCtx?.suspend();
 // 调试探针（本地测试用）
 window.__vpDebug = () => ({ w: lastViewW, h: lastViewH, pr: lastViewPr, appW: app.clientWidth, appH: app.clientHeight, bufW: renderer.domElement.width, bufH: renderer.domElement.height, fullW: document.documentElement.style.getPropertyValue('--full-w'), fullH: document.documentElement.style.getPropertyValue('--full-h'), standalone: isStandalonePwa(), innerW: window.innerWidth, innerH: window.innerHeight, screenW: screen.width, screenH: screen.height, phase, portrait: portraitPhone(), hidden: document.hidden });
 window.__flightState = () => flight;

@@ -39,7 +39,7 @@ export class SoundEngine {
   /** 惰性创建音频图；重复调用安全 */
   ensure() {
     if (this.ctx) {
-      if (this.ctx.state === 'suspended') this.ctx.resume().catch(() => {});
+      if (this.ctx.state !== 'running') this.ctx.resume().catch(() => {});
       return this.ctx;
     }
     const ctx = this.getContext?.();
@@ -174,14 +174,18 @@ export class SoundEngine {
   setVolume(v) {
     this.volume = Math.max(0, Math.min(1, v ?? 0.8));
     if (this.master) {
-      this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume * 0.72, this.ctx.currentTime, 0.05);
+      const t = this.ctx.currentTime;
+      this.master.gain.cancelScheduledValues(t);
+      this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume * 0.72, t, 0.05);
     }
   }
 
   setMuted(m) {
     this.muted = !!m;
     if (this.master) {
-      this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume * 0.72, this.ctx.currentTime, 0.05);
+      const t = this.ctx.currentTime;
+      this.master.gain.cancelScheduledValues(t);
+      this.master.gain.setTargetAtTime(this.muted ? 0 : this.volume * 0.72, t, 0.05);
     }
   }
 
