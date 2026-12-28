@@ -1,11 +1,13 @@
 import { VOICE_CLIPS } from './voice-clips.js';
+import { EnglishAlertChannel } from './english-alerts.js';
 
 /**
  * 语音播报音色库（全量 Kokoro 神经语音，零系统 TTS）：
  *  - 6 个中文神经音色均由 Kokoro-82M v1.0 离线预生成 MP3，按需加载
  *  - 预生成表未覆盖的动态文案自动拆分为「Prefix + 名称」片段顺序播放，
  *    仍由同一 Kokoro 音色发声；最后兜底也是 Kokoro 通用短句，绝不回退到浏览器系统音色
- *  - 座舱中英文双语告警使用更高响度，并短暂压低引擎环境音
+ *  - 座舱告警的英文专业呼号走独立声道（EnglishAlertChannel），快速连播三次，
+ *    不会被中文播报打断或覆盖，且使用更高响度并压低引擎环境音
  *  - 所有播报同时带字幕，无音频或静音时仅显示字幕
  */
 export const VOICE_PRESETS = [
@@ -42,6 +44,25 @@ export class VoiceGuide {
     this.audioCtx = null;
     this._audio = null;
     this._seq = 0;        // 顺序播放令牌，stop() 时递增使旧回调失效
+    this._enSeq = 0;      // 英文呼号触发令牌，防止同一告警重复触发
+    this._pendingEnglish = null;
+    // 独立英文座舱呼号声道：不随中文播报的 stop() 中断
+    this.english = new EnglishAlertChannel({
+      getVolume: () => this.volume,
+      isMuted: () => this.muted || this.volume <= 0
+    });
+  }
+
+  /** 绑定音效引擎，使英文呼号期间可压低发动机/环境音 */
+  attachSfx(sfx) {
+    this.english.sfx = sfx;
+  }
+
+  /** 生命周期级停止（暂停、坠毁、切后台、静音）：同时停掉中文与英文声道 */
+  stopAll() {
+    this._pendingEnglish = null;
+    this.stop();
+    this.english.stop();
   }
 
   /** 音色选项：固定保留前 6 个，全部为 Kokoro 神经语音 */
@@ -91,18 +112,31 @@ export class VoiceGuide {
   }
 
   /**
-   * 驾驶舱中英文双语播报：Kokoro 音色播放预生成的「中文 + 英文」双语片段，
-   * 使用更高音量并让音效引擎短暂压低环境音，确保机体警报清晰可辨。
+   * 驾驶舱中英文告警播报：
+   *  - 中文说明走主声道（Kokoro 所选音色，增强响度）
+   *  - 英文飞行专业呼号（PULL UP / STALL 等）走独立声道，中文播完后快速连播三次，
+   *    不会被普通中文播报打断或覆盖；英文呼号期间再次压低引擎环境音
    */
-  sayBilingual(cn, en, { force = false, priority = false } = {}) {
+  sayBilingual(cn, enCall, { force = false, priority = false, enRepeat = 3 } = {}) {
     if (!cn) return;
     const now = performance.now();
     if (!force && cn === this.lastText && now - this.lastTime < 4000) return;
     this.lastText = cn;
     this.lastTime = now;
     this.subtitle(cn);
+    this._pendingEnglish = null; // 新告警取代旧告警的待播英文呼号
     if (this.muted || this.volume <= 0) return;
-    this._playText(cn, { boost: true });
+    const token = ++this._enSeq;
+    let fired = false;
+    const fire = () => {
+      if (fired || token !== this._enSeq) return;
+      fired = true;
+      this._pendingEnglish = null;
+      this.english.play(enCall, enRepeat, { priority });
+    };
+    const clips = this._playText(cn, { boost: true, onComplete: fire });
+    if (!clips) fire();
+    else this._pendingEnglish = { fire, priority };
   }
 
   /** 试听指定音色（不改变当前生效音色，除非传入 commit=true） */
@@ -142,21 +176,26 @@ export class VoiceGuide {
     return [];
   }
 
-  _playText(text, { boost = false } = {}) {
+  _playText(text, { boost = false, onComplete = null } = {}) {
     const map = VOICE_CLIPS[this.voiceId] || VOICE_CLIPS[VOICE_PRESETS[0].id];
     let clips = this._resolveClips(text, map);
     if (!clips.length && map[GENERIC_FALLBACK]) clips = [map[GENERIC_FALLBACK]];
-    if (!clips.length) return;
-    this._playClips(clips, boost);
+    if (!clips.length) return false;
+    this._playClips(clips, boost, onComplete);
+    return true;
   }
 
-  _playClips(urls, boost = false) {
+  _playClips(urls, boost = false, onComplete = null) {
     this.stop();
     const seq = ++this._seq;
     // 座舱警报提高响度（最高 1.0），普通播报沿用用户音量
     const vol = boost ? Math.min(1, this.volume * 1.5 + 0.15) : Math.min(1, this.volume);
     const next = (i) => {
-      if (seq !== this._seq || i >= urls.length) return;
+      if (seq !== this._seq) return;
+      if (i >= urls.length) {
+        if (onComplete) onComplete();
+        return;
+      }
       const a = new Audio(urls[i]);
       a.volume = vol;
       this._audio = a;
@@ -192,6 +231,12 @@ export class VoiceGuide {
     if (this._audio) {
       try { this._audio.pause(); } catch (_) {}
       this._audio = null;
+    }
+    // 普通中文播报打断了告警中文说明时，关键英文呼号仍由独立声道兑现，避免被吞掉
+    const pending = this._pendingEnglish;
+    if (pending && pending.priority) {
+      this._pendingEnglish = null;
+      setTimeout(pending.fire, 260);
     }
   }
 

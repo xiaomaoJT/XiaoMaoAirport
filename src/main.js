@@ -77,6 +77,7 @@ scene.add(refuelShield);
 const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.6, 120000);
 const voice = new VoiceGuide();
 const sfx = new SoundEngine(() => voice.audioCtx);
+voice.attachSfx(sfx);
 const cockpitAlerts = new CockpitAlertSystem({
   voice, sfx,
   hudEl: document.getElementById('cockpit-alert'),
@@ -1154,7 +1155,7 @@ function startMission(spawn = null, planeId = null) {
   selectedRunway = { airport: sel?.ap.id || home.id, index: sel?.index || 0 };
 
   voice.unlock();
-  voice.stop();
+  voice.stopAll();
   sfx.start();
   show('pause-modal', false);
   pauseReason = null;
@@ -1775,7 +1776,7 @@ function finishMission() {
   cockpitAlerts?.reset();
   el('threat-bar')?.classList.add('hidden');
   el('range-hint')?.classList.add('hidden');
-  voice.stop();
+  voice.stopAll();
   sfx.silence();
 
   // 跨城转场落错机场：不结算星星，直接引导重新出发
@@ -1832,7 +1833,7 @@ function backToMenu() {
   show('ground-hud', false);
   show('nav-modal', false);
   show('nav-status', false);
-  voice.stop();
+  voice.stopAll();
   sfx.silence();
   show('crash-modal', false);
   show('crash-flash', false);
@@ -2263,7 +2264,7 @@ function pauseGame(reason = 'manual') {
   phase = 'paused';
   clearGunHold();
   pauseReason = reason;
-  voice.stop();
+  voice.stopAll();
   sfx.silence();
   cockpit?.clearHeldInputs();
   if (reason === 'manual') {
@@ -2365,7 +2366,7 @@ window.addEventListener('keydown', (e) => {
 bindTap('mute-btn', () => {
   voice.muted = !voice.muted;
   el('mute-btn').style.opacity = voice.muted ? '0.5' : '1';
-  if (voice.muted) voice.stop();
+  if (voice.muted) voice.stopAll();
   sfx.setMuted(voice.muted);
 });
 bindTap('home-btn', backToMenu);
@@ -4246,7 +4247,7 @@ function checkOrientation() {
   const p = portraitPhone();
   if (p && !wasPortrait) {
     cockpit?.clearHeldInputs();
-    if (phase === 'flying') { phase = 'paused'; voice.stop(); sfx.silence(); }
+    if (phase === 'flying') { phase = 'paused'; voice.stopAll(); sfx.silence(); }
     show('pause-modal', false);
     hangar.suspend();
   } else if (!p && wasPortrait) {
@@ -4335,7 +4336,7 @@ setInterval(() => syncViewport(), 250);
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
-    voice.stop();
+    voice.stopAll();
     sfx.silence();
     // 切后台自动暂停：避免 iOS 回收 WebGL 或返回时物理时间大跳变；联机时不冻结主机，防止队友卡住
     if (phase === 'flying' && !mp?.active) pauseGame('manual');
@@ -5722,8 +5723,11 @@ window.__voiceDebug = () => ({
   playResolve: (text) => {
     const clips = voice.debugResolve(text);
     return clips.length ? clips : voice.debugResolve('收到，请保持注意');
-  }
+  },
+  english: () => voice.english.debug()
 });
+window.__englishDebug = () => voice.english.debug();
+window.__sayDebug = (text) => voice.say(text);
 window.__gyroDebug = () => gyro.debugInfo();
 window.__finishDebug = () => {
   if (phase === 'flying' || phase === 'rollout') finishMission();

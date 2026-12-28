@@ -1459,3 +1459,20 @@ export const VOICE_CLIPS = {
     "被敌军导弹击落，注意规避，及时释放干扰弹": "./voice/kokoro-yunjian/dcf11b4458.mp3"
   }
 };
+
+/** 独立英文座舱呼号（Kokoro am_michael，专供三连播独立声道） */
+export const ENGLISH_ALERT_CLIPS = {
+  "SMOKE DETECTED": "./voice/en/8f64494098.mp3",
+  "AIRCRAFT FIRE": "./voice/en/58a1659b98.mp3",
+  "LAND NOW": "./voice/en/74bef9e79c.mp3",
+  "MAYDAY": "./voice/en/212455ba3f.mp3",
+  "SYSTEMS NORMAL": "./voice/en/273c60cf4a.mp3",
+  "STALL": "./voice/en/c78decb824.mp3",
+  "AIRSPEED LOW": "./voice/en/222f4522d4.mp3",
+  "PULL UP": "./voice/en/9c18e1f2cb.mp3",
+  "OVERSPEED": "./voice/en/d01d9338cc.mp3",
+  "GEAR NOT DOWN": "./voice/en/2a06bdc120.mp3",
+  "SINK RATE": "./voice/en/73ea76fb8f.mp3",
+  "NO RUNWAY": "./voice/en/7bbd0b56ce.mp3",
+  "FUEL LOW": "./voice/en/a21805fed0.mp3"
+};
