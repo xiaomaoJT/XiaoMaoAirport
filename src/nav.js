@@ -199,7 +199,7 @@ export class NavController {
       state.pitchInput = clamp((targetVS - state.verticalSpeed) * 0.22 - state.flightPathAngle * 0.3, -0.55, 0.55);
       const wantSpd = state.config.vApproach * 1.05;
       state.throttle = clamp(0.22 + (wantSpd - state.speed) * 0.008, 0.05, 0.75);
-      nav.message = `一键降落 → ${spot.name} · ${Math.round(dist)}m`;
+      nav.message = `一键降落 → ${spot.name} · ${Math.round(dist)} 米`;
       if ((dist < 480 && agl < 95) || (dist < 300 && agl < 120)) {
         nav.phase = 'flare';
         nav.message = '一键降落 · 拉平接地';
@@ -249,7 +249,7 @@ export class NavController {
       state.throttle = clamp(0.62 + (state.config.vCruise * 0.72 - state.speed) * 0.006, 0.3, 1);
       state.brakes = false; state.reverse = false;
       if (state.gear > 0.5 && py > gY + 220) state.gear = 0;
-      nav.message = `导航 → ${rw.ap.code} ${rw.name} · ${(dist / 1000).toFixed(1)}km`;
+      nav.message = `导航 → ${rw.ap.code} ${rw.name} · ${(dist / 1000).toFixed(1)} 公里`;
       if (nav.autoland && dist < 2200) {
         nav.phase = 'align';
         nav.mode = 'land';
@@ -274,7 +274,7 @@ export class NavController {
       const wantSpd = state.config.vApproach * 1.35;
       state.throttle = clamp(0.48 + (wantSpd - state.speed) * 0.006, 0.2, 0.9);
       state.flaps = 0.34;
-      nav.message = `进近对准 ${rw.ap.code} ${rw.name} · ${(dist / 1000).toFixed(1)}km`;
+      nav.message = `进近对准 ${rw.ap.code} ${rw.name} · ${(dist / 1000).toFixed(1)} 公里`;
       if (alignDist < 900 || (along > 600 && along < 3600 && Math.abs(cross) < 320)) {
         nav.phase = 'glide';
       }
@@ -292,7 +292,7 @@ export class NavController {
       const wantSpd = state.config.vApproach * 1.06;
       state.throttle = clamp(0.36 + (wantSpd - state.speed) * 0.008, 0.12, 0.85);
       state.flaps = 0.66;
-      nav.message = `下滑道 ${rw.ap.code} ${rw.name} · ${Math.max(0, Math.round(py - rw.ap.elevation))}m`;
+      nav.message = `下滑道 ${rw.ap.code} ${rw.name} · ${Math.max(0, Math.round(py - rw.ap.elevation))} 米`;
       if (py - gY < 16 && along < 500) nav.phase = 'flare';
       return nav.message;
     }

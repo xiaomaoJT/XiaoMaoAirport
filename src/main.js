@@ -2502,7 +2502,7 @@ function updatePlayerDamageHUD() {
   warn.classList.toggle('critical', st.stage >= 2);
   warn.textContent = st.stage === 1
     ? '⚠ 机体冒烟 · 穿过绿色维修环或降落检修'
-    : `🔥 机体起火 · 立即迫降 / 维修环（${Math.ceil(st.fireTimer)}s）`;
+    : `🔥 机体起火 · 立即迫降 / 维修环（${Math.ceil(st.fireTimer)} 秒）`;
 }
 
 /** 受损时在右侧通知栈显示最近绿色维修环的方位与距离（不占中间视野） */
@@ -2535,13 +2535,13 @@ function updateRepairGuide() {
   const dir = Math.abs(diff) < 0.32 ? '正前方'
     : (Math.abs(diff) < 1.15 ? (diff > 0 ? '左前方' : '右前方')
       : (Math.abs(diff) < 2.3 ? (diff > 0 ? '左侧' : '右侧') : (diff > 0 ? '左后方' : '右后方')));
-  const dist = bestD >= 1000 ? `${(bestD / 1000).toFixed(1)} km` : `${Math.round(bestD)} m`;
+  const dist = bestD >= 1000 ? `${(bestD / 1000).toFixed(1)} 公里` : `${Math.round(bestD)} 米`;
   const dy = best.pos.y - flight.pos.y;
-  const alt = Math.abs(dy) > 60 ? (dy > 0 ? ' ↑' : ' ↓') : '';
+  const alt = Math.abs(dy) > 60 ? (dy > 0 ? ' 偏高' : ' 偏低') : '';
   chip.textContent = `🛠 维修环 ${dir} ${dist}${alt} · 对准绿色光环穿过`;
 }
 
-/** 手动进近引导：AGL / 垂直速度 / 就近跑道或平地降落点 / 起降配置，边缘显示 */
+/** 手动进近引导：离地高度 / 升降速度 / 就近跑道或平地降落点 / 起降配置，边缘显示 */
 function updateLandingGuide() {
   const box = el('landing-guide');
   if (!box) return;
@@ -2559,7 +2559,7 @@ function updateLandingGuide() {
   if (rw && rw.dist < 7000) {
     const d = Math.round(rw.dist);
     const side = Math.abs(rw.cross) < 120 ? '对正跑道' : (rw.cross > 0 ? '偏左' : '偏右');
-    const distTxt = d >= 1000 ? `${(d / 1000).toFixed(1)} km` : `${d} m`;
+    const distTxt = d >= 1000 ? `${(d / 1000).toFixed(1)} 公里` : `${d} 米`;
     const gs = flight.ils?.active ? (flight.ils.gs > 0.25 ? ' · 高于下滑道' : flight.ils.gs < -0.25 ? ' · 低于下滑道' : ' · 下滑道正常') : '';
     targetLine = `跑道 ${distTxt} · ${side}${gs}`;
   } else {
@@ -2569,14 +2569,15 @@ function updateLandingGuide() {
       if (d < bestD) { bestD = d; best = s; }
     }
     targetLine = best && bestD < 6000
-      ? `非跑道 · 平地降落点 ${(bestD / 1000).toFixed(1)} km（绿色圆环）`
+      ? `非跑道 · 平地降落点 ${(bestD / 1000).toFixed(1)} 公里（绿色圆环）`
       : '非跑道 · 寻找绿色平地圆环或返回机场';
   }
   const gear = flight.gear >= 0.5 ? '<em>起落架 ✓</em>' : '<i>起落架未放</i>';
-  const flap = flight.flaps > 0.2 ? '襟翼 ✓' : '襟翼 UP';
-  const hint = danger ? '拉平 / 补油门，避免重摔' : (sink > 4.2 ? '压低下沉率至 -3 m/s' : '保持 -2～-3 m/s 柔和接地');
+  const flap = flight.flaps > 0.2 ? '襟翼已放' : '襟翼收起';
+  const hint = danger ? '拉平 / 补油门，避免重摔' : (sink > 4.2 ? '压低下沉率至 3 米/秒' : '保持 2～3 米/秒柔和接地');
+  const vsTxt = Math.abs(vs) < 0.15 ? '升降平稳' : (vs > 0 ? `上升 ${vs.toFixed(1)} 米/秒` : `下沉 ${Math.abs(vs).toFixed(1)} 米/秒`);
   box.innerHTML =
-    `<div class="lg-head"><span>AGL · 离地高度</span><b>${Math.max(0, Math.round(agl))} m</b><span>V/S ${vs >= 0 ? '+' : ''}${vs.toFixed(1)} m/s</span></div>` +
+    `<div class="lg-head"><span>离地高</span><b>${Math.max(0, Math.round(agl))} 米</b><span>${vsTxt}</span></div>` +
     `<div class="lg-row">${targetLine}</div>` +
     `<div class="lg-row">${gear} · ${flap} · ${hint}</div>`;
 }
@@ -2971,8 +2972,8 @@ function updateRangeHint() {
       lastRangeSig = sig;
       const compact = window.innerWidth < 1180 || window.innerHeight < 600;
       el('range-text').textContent = compact
-        ? `🎯 ${Math.round(inRange.dist)}m · 可发射${weapon}`
-        : `🎯 进入射程：${inRange.target.name} · ${Math.round(inRange.dist)}m · 可发射${weapon}`;
+        ? `🎯 ${Math.round(inRange.dist)} 米 · 可发射${weapon}`
+        : `🎯 进入射程：${inRange.target.name} · ${Math.round(inRange.dist)} 米 · 可发射${weapon}`;
     }
     box?.classList.toggle('gun', !!inRange.gun);
     if (inRange.target.id !== lastRangeTargetId && now - rangeLockAt > 1000) {
@@ -2995,7 +2996,7 @@ function updateRangeHint() {
         dist = target.position.distanceTo(ground.driven?.position || target.position);
         if (dist > (cfg.range || 1800)) target = null;
       }
-      if (target) hint = `🎯 ${cfg.weapon === 'missile' ? '导弹锁定' : '机枪瞄准'}：${target.name} · ${Math.round(dist)}m · 可开火`;
+      if (target) hint = `🎯 ${cfg.weapon === 'missile' ? '导弹锁定' : '机枪瞄准'}：${target.name} · ${Math.round(dist)} 米 · 可开火`;
       isGun = cfg.weapon === 'gun';
     } else {
       let bestD = 60;
@@ -3004,7 +3005,7 @@ function updateRangeHint() {
         const d = Math.hypot(t.position.x - ground.character.position.x, t.position.z - ground.character.position.z);
         if (d < bestD) { bestD = d; target = t; dist = d; }
       }
-      if (target) hint = `🎯 发现可打击目标：${target.name} · ${Math.round(dist)}m · 可打击 / 开枪 / 投掷`;
+      if (target) hint = `🎯 发现可打击目标：${target.name} · ${Math.round(dist)} 米 · 可打击 / 开枪 / 投掷`;
     }
     gbox?.classList.toggle('hidden', !target);
     if (!target) {
@@ -3045,7 +3046,7 @@ function updateEnemyHUD() {
   }
   const st = enemy.getStats(enemyPlayerState());
   const now = performance.now();
-  const threatTxt = st.threat ? `${dirLabel(st.threat.rel)} ${Math.round(st.threat.dist)}m` : '';
+  const threatTxt = st.threat ? `${dirLabel(st.threat.rel)} ${Math.round(st.threat.dist)} 米` : '';
 
   // 警告条在飞行时挂在通知栈里、地面时挂到地面 HUD（避免与横幅重叠）
   const barHost = phase === 'ground' ? el('ground-hud') : el('hud-notices');
@@ -3058,14 +3059,14 @@ function updateEnemyHUD() {
     barCls = 'danger';
     if (now - threatAlarmAt > 950) { threatAlarmAt = now; sfx.cue('alarm'); }
   } else if (st.wingThreat) {
-    barTxt = `🚀 敌导弹追击僚机 ${st.wingThreat.name} · ${Math.round(st.wingThreat.dist)}m`;
+    barTxt = `🚀 敌导弹追击僚机 ${st.wingThreat.name} · ${Math.round(st.wingThreat.dist)} 米`;
     barCls = 'danger';
   } else if (st.near && st.near.kind === 'plane' && st.near.dist < 1500) {
-    barTxt = `⚠ 敌机接近 · ${st.near.name} ${Math.round(st.near.dist)}m`;
+    barTxt = `⚠ 敌机接近 · ${st.near.name} ${Math.round(st.near.dist)} 米`;
     barCls = 'near';
     if (now - nearWarnAt > 2600) { nearWarnAt = now; sfx.cue('warn'); }
   } else if (st.near && (st.near.kind === 'soldier' || st.near.kind === 'vehicle') && st.near.dist < 140) {
-    barTxt = `⚠ ${st.near.kind === 'vehicle' ? '敌军战车' : '敌军'}接近 · ${Math.round(st.near.dist)}m · 按「打击」或「投掷」反击`;
+    barTxt = `⚠ ${st.near.kind === 'vehicle' ? '敌军战车' : '敌军'}接近 · ${Math.round(st.near.dist)} 米 · 按「打击」或「投掷」反击`;
     barCls = 'near';
     if (now - nearWarnAt > 2600) { nearWarnAt = now; sfx.cue('warn'); }
   }

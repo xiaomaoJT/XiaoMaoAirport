@@ -2499,7 +2499,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 .gyro-auth-row .mp-btn { flex: 0 0 auto; }
 
 /* ============================================================
-   18. 驾驶舱中英文告警 + 维修环方位指引（视窗边缘，不占中间视野）
+   18. 驾驶舱中文告警 + 维修环方位指引（视窗边缘，不占中间视野）
    ============================================================ */
 .cockpit-alert {
   width: 100%;
@@ -2512,11 +2512,10 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
   white-space: normal; overflow-wrap: anywhere;
 }
 .cockpit-alert .ca-tag {
-  font: 700 9.5px/1.3 var(--mono); letter-spacing: 0.7px;
+  font: 700 9.5px/1.3 var(--sans); letter-spacing: 0.3px;
   color: rgba(190, 224, 250, 0.85);
 }
 .cockpit-alert .ca-cn { font: 700 11.5px/1.35 var(--sans); color: #f2f8ff; }
-.cockpit-alert .ca-en { font: 600 9px/1.3 var(--mono); letter-spacing: 0.3px; color: rgba(205, 228, 250, 0.72); }
 .cockpit-alert.caution { border-color: rgba(255, 200, 92, 0.6); background: rgba(78, 50, 12, 0.82); }
 .cockpit-alert.caution .ca-tag { color: #ffd27a; }
 .cockpit-alert.warning { border-color: rgba(255, 146, 74, 0.7); background: rgba(92, 42, 14, 0.86); }
@@ -2542,7 +2541,6 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 @media (max-height: 500px) and (orientation: landscape) {
   .cockpit-alert { padding: 4px 8px; gap: 1px; }
   .cockpit-alert .ca-cn { font-size: 10px; }
-  .cockpit-alert .ca-en { font-size: 8px; }
   .repair-guide { font-size: 9.5px; padding: 3px 7px; }
 }
 

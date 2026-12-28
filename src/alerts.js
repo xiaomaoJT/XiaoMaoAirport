@@ -1,94 +1,94 @@
 import { nearestRunway } from './nav.js';
 
 /**
- * 驾驶舱中英文双语告警系统
+ * 驾驶舱告警系统（画面纯中文简洁显示，播报保留相关中英文座舱语音）
  *
  * 按「机体战损阶段 + 飞行状态 + 着陆环境」触发分级告警：
- *  - 视觉：右侧边缘通知栈内的双语告警条（不占中间视野），主警告/警戒/提示三级配色
+ *  - 视觉：右侧边缘通知栈内的中文告警条（不占中间视野），主警告/警戒/提示三级配色
  *  - 听觉：Kokoro 中英双语播报（中文用所选音色，英文用座舱英语音色）+ 机载告警音
  *  - 节流：每条告警独立冷却 + 全局播报间隔，避免刷屏与互相打断
  */
 export const COCKPIT_ALERTS = {
   smoke: {
-    severity: 'caution', tag: 'CAUTION · 警戒',
+    severity: 'caution', tag: '警戒',
     cn: '警告，机体受损冒烟，请尽快降落检修',
     en: 'WARNING, SMOKE DETECTED, LAND AS SOON AS POSSIBLE',
     cue: 'masterWarn', cooldown: 22, hold: 5
   },
   fire: {
-    severity: 'critical', tag: 'MASTER WARNING · 主警告',
+    severity: 'critical', tag: '主警告',
     cn: '主警告，机体起火，立即迫降或穿过绿色维修环',
     en: 'MASTER WARNING, AIRCRAFT FIRE, EMERGENCY LANDING NOW',
     cue: 'firebell', cooldown: 11, hold: 6
   },
   fire20: {
-    severity: 'critical', tag: 'FIRE · 火势蔓延',
+    severity: 'critical', tag: '火势蔓延',
     cn: '火势蔓延，剩余二十秒，立即迫降',
     en: 'FIRE SPREADING, TWENTY SECONDS, LAND NOW',
     cue: 'firebell', cooldown: 30, hold: 5
   },
   fire10: {
-    severity: 'critical', tag: 'FIRE · 火势危急',
+    severity: 'critical', tag: '火势危急',
     cn: '火势危急，剩余十秒，立即迫降',
     en: 'FIRE CRITICAL, TEN SECONDS, EMERGENCY LANDING',
     cue: 'firebell', cooldown: 30, hold: 5
   },
   fire5: {
-    severity: 'critical', tag: 'MAYDAY · 五秒',
+    severity: 'critical', tag: '紧急迫降',
     cn: '五秒，立即迫降！',
     en: 'FIVE SECONDS, LAND NOW, MAYDAY',
     cue: 'firebell', cooldown: 30, hold: 5
   },
   repair: {
-    severity: 'info', tag: 'SYSTEMS NORMAL · 系统正常',
+    severity: 'info', tag: '系统正常',
     cn: '机体战损已修复，系统恢复正常',
     en: 'AIRCRAFT REPAIRED, ALL SYSTEMS NORMAL',
     cue: 'ok', cooldown: 8, hold: 3.5
   },
   stall: {
-    severity: 'critical', tag: 'STALL · 失速',
+    severity: 'critical', tag: '失速',
     cn: '失速，压低机头，加大油门',
     en: 'STALL, PITCH DOWN AND ADD POWER',
     cue: 'stall', cooldown: 7, hold: 4.5
   },
   nearStall: {
-    severity: 'caution', tag: 'SPEED · 速度过低',
+    severity: 'caution', tag: '速度过低',
     cn: '接近失速，注意空速',
     en: 'APPROACHING STALL, MONITOR AIRSPEED',
     cue: 'warn', cooldown: 12, hold: 4
   },
   terrain: {
-    severity: 'critical', tag: 'PULL UP · 拉起',
+    severity: 'critical', tag: '拉起',
     cn: '拉起，注意地形',
     en: 'PULL UP, TERRAIN AHEAD',
     cue: 'pullup', cooldown: 6, hold: 4
   },
   overspeed: {
-    severity: 'warning', tag: 'OVERSPEED · 超速',
+    severity: 'warning', tag: '超速',
     cn: '超速，收小油门',
     en: 'OVERSPEED, REDUCE THROTTLE',
     cue: 'warn', cooldown: 10, hold: 4
   },
   gear: {
-    severity: 'warning', tag: 'GEAR · 起落架',
+    severity: 'warning', tag: '起落架',
     cn: '起落架未放下',
     en: 'GEAR NOT DOWN',
     cue: 'masterWarn', cooldown: 10, hold: 4
   },
   sink: {
-    severity: 'critical', tag: 'SINK RATE · 下沉率',
+    severity: 'critical', tag: '下沉过快',
     cn: '下沉过快，加油门拉平',
     en: 'SINK RATE HIGH, ADD POWER AND FLARE',
     cue: 'pullup', cooldown: 7, hold: 4
   },
   offstrip: {
-    severity: 'caution', tag: 'TERRAIN · 非跑道',
+    severity: 'caution', tag: '非跑道',
     cn: '前方没有跑道，寻找平坦地面或复飞',
     en: 'NO RUNWAY AHEAD, FIND FLAT GROUND OR GO AROUND',
     cue: 'warn', cooldown: 12, hold: 4.5
   },
   fuel: {
-    severity: 'warning', tag: 'FUEL · 燃油',
+    severity: 'warning', tag: '燃油不足',
     cn: '燃油不足，请尽快降落',
     en: 'FUEL LOW, LAND AS SOON AS POSSIBLE',
     cue: 'warn', cooldown: 25, hold: 4
@@ -162,10 +162,10 @@ export class CockpitAlertSystem {
     el.classList.add(cfg.severity);
     const tag = el.querySelector('.ca-tag');
     const cn = el.querySelector('.ca-cn');
-    const en = el.querySelector('.ca-en');
+    // 画面文案去掉与标签重复的开头，保持简洁；播报仍使用完整 cfg.cn
+    const body = cfg.cn.startsWith(cfg.tag) ? cfg.cn.slice(cfg.tag.length).replace(/^[，,]\s*/, '') : cfg.cn;
     if (tag) tag.textContent = cfg.tag;
-    if (cn) cn.textContent = cfg.cn;
-    if (en) en.textContent = cfg.en;
+    if (cn) cn.textContent = body;
   }
 
   /** 机体战损阶段变化：仅在阶段跃迁时播报，倒计时里程碑由 update() 负责 */
