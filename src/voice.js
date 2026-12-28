@@ -1,5 +1,7 @@
-import { VOICE_CLIPS } from './voice-clips.js';
+import { VOICE_CLIPS, ENGLISH_ALERT_CLIPS } from './voice-clips.js';
+import { COCKPIT_ALERTS } from './alerts.js';
 import { EnglishAlertChannel } from './english-alerts.js';
+import { audioCache } from './audio-cache.js';
 
 /**
  * 语音播报音色库（全量 Kokoro 神经语音，零系统 TTS）：
@@ -37,7 +39,7 @@ export class VoiceGuide {
     this.preset = VOICE_PRESETS[0];
     this.lastText = '';
     this.lastTime = 0;
-    this.minGap = 1500;   // 两次发声最短间隔，避免连串提示打断与反复播报
+    this.minGap = 550;    // 两次发声最短间隔：足够防抖，又不会让手机快速切换出现「哑声」
     this.subtitleEl = document.getElementById('guide-text');
     this.subtitleHost = document.getElementById('hud-top-center');
     this.subtitleTimer = null;
@@ -51,6 +53,7 @@ export class VoiceGuide {
       getVolume: () => this.volume,
       isMuted: () => this.muted || this.volume <= 0
     });
+    audioCache.setUnlockHandler(() => this.unlock());
   }
 
   /** 绑定音效引擎，使英文呼号期间可压低发动机/环境音 */
@@ -75,14 +78,32 @@ export class VoiceGuide {
     this.voiceId = opt ? opt.id : VOICE_PRESETS[0].id;
     this.preset = opt || VOICE_PRESETS[0];
     this.stop();
+    this.prewarmAlerts();
     return this.voiceId;
   }
 
   unlock() {
     try {
       if (!this.audioCtx) this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
-      if (this.audioCtx.state === 'suspended') this.audioCtx.resume();
+      audioCache.attachContext(this.audioCtx);
+      if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
     } catch (_) { /* 忽略不支持的环境 */ }
+  }
+
+  /** 预热当前音色的告警中文 + 全部英文呼号 + 常用飞行短句，消除手机端首播空白 */
+  prewarmAlerts() {
+    const map = VOICE_CLIPS[this.voiceId] || VOICE_CLIPS[VOICE_PRESETS[0].id];
+    const common = [
+      VOICE_SAMPLE, '准备起飞', '收到，请保持注意', '发生碰撞，请重试',
+      '被敌军导弹击落，注意规避，及时释放干扰弹'
+    ];
+    const urls = [
+      ...Object.values(COCKPIT_ALERTS).map(a => map[a.cn]).filter(Boolean),
+      ...Object.values(ENGLISH_ALERT_CLIPS),
+      ...common.map(t => map[t]).filter(Boolean)
+    ];
+    audioCache.prewarm(urls, 4, true); // 告警与呼号双元素轮播，三连播零 seek
+    return urls.length;
   }
 
   /** 仅显示字幕，不发声（用于高频按钮反馈，避免误播报与刷屏） */
@@ -190,17 +211,21 @@ export class VoiceGuide {
     const seq = ++this._seq;
     // 座舱警报提高响度（最高 1.0），普通播报沿用用户音量
     const vol = boost ? Math.min(1, this.volume * 1.5 + 0.15) : Math.min(1, this.volume);
+    // 顺带预热后续片段，避免多段合成文案在手机上出现句间空白
+    if (urls.length > 1) audioCache.prewarm(urls.slice(1), 2);
     const next = (i) => {
       if (seq !== this._seq) return;
       if (i >= urls.length) {
         if (onComplete) onComplete();
         return;
       }
-      const a = new Audio(urls[i]);
-      a.volume = vol;
-      this._audio = a;
-      a.onended = () => { if (seq === this._seq) next(i + 1); };
-      a.play().catch(() => { if (seq === this._seq) next(i + 1); });
+      const url = urls[i];
+      audioCache.play(url, vol, {
+        onNode: (node) => { this._audio = node; },
+        onEnded: () => { if (seq === this._seq) next(i + 1); }
+      }).then((ok) => {
+        if (!ok && seq === this._seq) next(i + 1);
+      });
     };
     next(0);
   }
@@ -229,7 +254,7 @@ export class VoiceGuide {
   stop() {
     this._seq++;
     if (this._audio) {
-      try { this._audio.pause(); } catch (_) {}
+      audioCache.stop(this._audio);
       this._audio = null;
     }
     // 普通中文播报打断了告警中文说明时，关键英文呼号仍由独立声道兑现，避免被吞掉

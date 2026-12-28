@@ -13,6 +13,7 @@ import { createFlightState, stepFlight, activateBoost, getHeadingDeg, toKnots } 
 import { VEHICLES } from './config.js';
 import { Cockpit } from './cockpit.js';
 import { VoiceGuide } from './voice.js';
+import { audioCache } from './audio-cache.js';
 import { SoundEngine } from './audio.js';
 import { Hangar } from './hangar.js';
 import { Explosion } from './explosion.js';
@@ -1156,6 +1157,7 @@ function startMission(spawn = null, planeId = null) {
 
   voice.unlock();
   voice.stopAll();
+  voice.prewarmAlerts(); // 起飞手势后预热告警与英文呼号，消除手机端首播空白
   sfx.start();
   show('pause-modal', false);
   pauseReason = null;
@@ -2268,7 +2270,6 @@ function pauseGame(reason = 'manual') {
   sfx.silence();
   cockpit?.clearHeldInputs();
   if (reason === 'manual') {
-    const ap = world.map.airports[0];
     el('pause-info').textContent =
       `${world.map.name} · ${WEATHER_PRESETS[store.weather]?.name || ''} · ${hourLabel(store.hour)} · 海拔 ${Math.round(flight.pos.y)} m · 速度 ${Math.round(flight.speed * 3.6)} km/h`;
     show('pause-modal', true);
@@ -2277,6 +2278,7 @@ function pauseGame(reason = 'manual') {
 
 function resumeGame() {
   if (phase !== 'paused') return;
+  voice.unlock(); // 手机从后台返回后的点击是解锁 AudioContext 的用户手势
   phase = pauseReturnPhase || 'flying';
   pauseReason = null;
   lastTime = performance.now();
@@ -4246,12 +4248,14 @@ let wasPortrait = false;
 function checkOrientation() {
   const p = portraitPhone();
   if (p && !wasPortrait) {
-    cockpit?.clearHeldInputs();
-    if (phase === 'flying') { phase = 'paused'; voice.stopAll(); sfx.silence(); }
+    // 竖屏只显示旋转提示，把弹窗暂藏；暂停状态仍由 pauseReason 保留
+    if (phase === 'flying' || phase === 'ground' || phase === 'parachute') pauseGame('manual');
     show('pause-modal', false);
     hangar.suspend();
   } else if (!p && wasPortrait) {
     if (phase === 'menu') hangar.resume();
+    // 切回横屏时补显暂停弹窗，避免 phase 停在 paused 却无按钮可继续
+    if (phase === 'paused' && pauseReason === 'manual') show('pause-modal', true);
     syncViewport(true);
   }
   wasPortrait = p;
@@ -4340,6 +4344,19 @@ document.addEventListener('visibilitychange', () => {
     sfx.silence();
     // 切后台自动暂停：避免 iOS 回收 WebGL 或返回时物理时间大跳变；联机时不冻结主机，防止队友卡住
     if (phase === 'flying' && !mp?.active) pauseGame('manual');
+  } else {
+    // 返回前台：重新解锁音频上下文、重置时间步并补显暂停弹窗，避免卡在 paused 无响应
+    voice.unlock();
+    voice.prewarmAlerts();
+    lastTime = performance.now();
+    accumulator = 0;
+    if (phase === 'paused' && pauseReason === 'manual' && !portraitPhone()) {
+      show('pause-modal', true);
+    } else if (phase === 'flying' || phase === 'ground' || phase === 'parachute') {
+      sfx.start();
+    }
+    syncViewport(true);
+    watchViewportSettling();
   }
 });
 
@@ -4351,6 +4368,8 @@ renderer.domElement.addEventListener('webglcontextlost', (e) => {
   syncViewport(true);
 });
 renderer.domElement.addEventListener('webglcontextrestored', () => {
+  lastTime = performance.now();
+  accumulator = 0;
   syncViewport(true);
   watchViewportSettling();
 });
@@ -4784,7 +4803,8 @@ async function init() {
   requestAnimationFrame(tick);
 }
 
-window.addEventListener('pointerdown', () => voice.unlock(), { once: true });
+// 切后台返回后 AudioContext 会再次被挂起：每次首次触摸都兜底解锁，而不只限页面首次
+window.addEventListener('pointerdown', () => { if (!voice.audioCtx || voice.audioCtx.state === 'suspended') voice.unlock(); });
 
 // 调试探针（本地测试用）——仅在开发模式暴露，生产构建自动剔除
 if (__DEV_DEBUG__) {
@@ -5724,9 +5744,15 @@ window.__voiceDebug = () => ({
     const clips = voice.debugResolve(text);
     return clips.length ? clips : voice.debugResolve('收到，请保持注意');
   },
-  english: () => voice.english.debug()
+  english: () => voice.english.debug(),
+  cache: () => audioCache.debug()
 });
 window.__englishDebug = () => voice.english.debug();
+window.__bgDebug = () => ({
+  phase, pauseReason, pauseModalVisible: !el('pause-modal')?.classList.contains('hidden'),
+  hidden: document.hidden, lastTime: Math.round(lastTime), now: Math.round(performance.now()),
+  audioState: voice.audioCtx?.state || null, sfxActive: sfx.active
+});
 window.__sayDebug = (text) => voice.say(text);
 window.__gyroDebug = () => gyro.debugInfo();
 window.__finishDebug = () => {

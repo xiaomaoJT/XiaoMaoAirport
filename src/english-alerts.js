@@ -1,4 +1,5 @@
 import { ENGLISH_ALERT_CLIPS } from './voice-clips.js';
+import { audioCache } from './audio-cache.js';
 
 /**
  * 独立英文座舱呼号声道
@@ -26,7 +27,7 @@ export class EnglishAlertChannel {
     clearTimeout(this._timer);
     this._timer = null;
     if (this._audio) {
-      try { this._audio.pause(); } catch (_) {}
+      audioCache.stop(this._audio);
       this._audio = null;
     }
     this.current = null;
@@ -44,6 +45,8 @@ export class EnglishAlertChannel {
     this.current = { text, repeat: times, played: 0, priority };
     // 呼号期间压低引擎与环境音，结束前不恢复，确保三连播完整清晰
     this.sfx?.duck?.(Math.min(6.0, 1.0 + times * 1.0));
+    // 三连播复用已解码 Audio 双元素池，避免手机端重请求或 seek 造成空白
+    audioCache.prewarm([url], 1, true);
 
     const next = (i) => {
       if (seq !== this._seq) return;
@@ -51,18 +54,23 @@ export class EnglishAlertChannel {
         clearTimeout(this._timer);
         this._timer = null;
         this.current = null;
+        this._audio = null;
         return;
       }
-      const a = new Audio(url);
-      a.volume = vol;
-      this._audio = a;
       if (this.current) this.current.played = i + 1;
-      a.onended = () => {
-        if (seq !== this._seq) return;
-        this._audio = null;
-        this._timer = setTimeout(() => { if (seq === this._seq) next(i + 1); }, 110);
-      };
-      a.play().catch(() => { if (seq === this._seq) next(i + 1); });
+      audioCache.play(url, vol, {
+        onNode: (node) => { this._audio = node; },
+        onEnded: () => {
+          if (seq !== this._seq) return;
+          this._audio = null;
+          this._timer = setTimeout(() => { if (seq === this._seq) next(i + 1); }, 110);
+        }
+      }).then((ok) => {
+        if (!ok && seq === this._seq) {
+          this._audio = null;
+          next(i + 1);
+        }
+      });
     };
     next(0);
     return true;
@@ -71,8 +79,8 @@ export class EnglishAlertChannel {
   debug() {
     return {
       current: this.current ? { ...this.current } : null,
-      playing: !!this._audio && !this._audio.paused,
-      src: this._audio?.src || null,
+      playing: !!this._audio,
+      src: this._audio?.src || this._audio?._url || null,
       volume: this._audio?.volume ?? null,
       clips: Object.keys(ENGLISH_ALERT_CLIPS)
     };
