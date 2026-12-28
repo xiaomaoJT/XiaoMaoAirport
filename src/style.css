@@ -530,6 +530,13 @@ a, [role="button"] { touch-action: manipulation; }
   width: 160px; height: 46px; font-size: 20px; font-family: var(--mono); text-align: center;
   border-radius: 8px; border: 1px solid var(--line); background: rgba(56, 214, 255, 0.08); margin-bottom: 0;
 }
+.setting-row .parent-input { width: 190px; height: 34px; font-size: 13px; font-family: var(--sans); text-align: left; padding: 0 10px; }
+#parent-ok.holding { position: relative; overflow: hidden; border-color: var(--cyan); }
+#parent-ok.holding::after {
+  content: ''; position: absolute; inset: 0; background: rgba(56, 214, 255, 0.28);
+  transform-origin: left; animation: gate-hold 1.2s linear forwards;
+}
+@keyframes gate-hold { from { transform: scaleX(0); } to { transform: scaleX(1); } }
 .parent-controls { text-align: left; margin-bottom: 6px; }
 .parent-controls-actions { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; }
 .setting-row { display: flex; align-items: center; justify-content: space-between; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 14px; }
@@ -928,6 +935,19 @@ body.in-ground #ground-toggle { display: none; }
   display: grid; grid-template-columns: repeat(2, 1fr); gap: 10px;
   margin: 6px 0 20px; text-align: left;
 }
+.logbook-block { margin-top: 6px; padding-top: 12px; border-top: 1px solid var(--line); text-align: left; }
+.logbook-block h3 { font: 700 13px/1.4 var(--sans); color: var(--text); margin: 0 0 8px; }
+.logbook-block h3 span { font: 500 10px/1.4 var(--mono); color: var(--muted); margin-left: 6px; }
+.logbook-list { display: flex; flex-direction: column; gap: 5px; max-height: 160px; overflow-y: auto; }
+.logbook-row {
+  display: flex; align-items: center; gap: 8px; padding: 6px 9px; border-radius: 7px;
+  background: var(--panel-soft); border: 1px solid rgba(56, 214, 255, 0.08);
+  font-size: 11px; color: var(--muted);
+}
+.logbook-row span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.logbook-row b { font: 700 11px/1.3 var(--mono); color: var(--cyan); white-space: nowrap; }
+.logbook-row small { font-size: 10px; white-space: nowrap; }
+.logbook-empty { font-size: 11px; color: var(--muted); padding: 8px 2px; }
 .badge-item {
   display: flex; align-items: center; gap: 10px;
   padding: 10px 12px; border-radius: 9px;
@@ -1558,6 +1578,8 @@ body[data-menu-tab]:not([data-menu-tab="planes"]) #livery-row { display: none; }
 .env-block h2 { font-size: 12px; margin: 0 0 10px; }
 .env-block h2::after { display: none; }
 .env-hint { font-size: 10.5px; line-height: 1.55; color: var(--muted); margin: 10px 0 0; }
+.gyro-help summary { cursor: pointer; color: var(--cyan); }
+.gyro-help[open] { padding: 6px 8px; border-radius: 8px; background: var(--panel-soft); border: 1px solid var(--line); }
 
 /* 底部起飞栏 */
 .menu-launch {
@@ -1869,6 +1891,11 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 }
 .enemy-rules-grid span { font-size: 11.5px; font-weight: 600; color: var(--text); }
 .enemy-rules-grid b { font-size: 10.5px; font-weight: 400; line-height: 1.5; color: var(--muted); }
+.legend-dot {
+  display: inline-block; width: 9px; height: 9px; margin-right: 6px;
+  border-radius: 50%; vertical-align: middle;
+  box-shadow: 0 0 8px currentColor;
+}
 
 /* 中等宽度：小地图缩到 120px，战况面板跟随下移 */
 @media (max-width: 900px) {
@@ -2525,6 +2552,8 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
   color: rgba(190, 224, 250, 0.85);
 }
 .cockpit-alert .ca-cn { font: 700 11.5px/1.35 var(--sans); color: #f2f8ff; }
+.cockpit-alert .ca-en { display: none; font: 700 9.5px/1.25 var(--mono); letter-spacing: 0.4px; color: rgba(190, 224, 250, 0.8); }
+.cockpit-alert.show-en .ca-en { display: block; }
 .cockpit-alert.caution { border-color: rgba(255, 200, 92, 0.6); background: rgba(78, 50, 12, 0.82); }
 .cockpit-alert.caution .ca-tag { color: #ffd27a; }
 .cockpit-alert.warning { border-color: rgba(255, 146, 74, 0.7); background: rgba(92, 42, 14, 0.86); }
@@ -2577,6 +2606,21 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 .result-grade-meta { text-align: left; }
 .result-grade-title { font: 700 18px/1.35 var(--sans); color: var(--text); }
 .result-grade-score { font: 600 12.5px/1.4 var(--mono); color: var(--muted); margin-top: 3px; }
+.result-breakdown {
+  margin: 0 0 10px; padding: 5px 10px; border-radius: 8px;
+  background: rgba(56, 214, 255, 0.05); border: 1px solid rgba(56, 214, 255, 0.18);
+  font: 600 11.5px/1.45 var(--sans); color: var(--muted);
+}
+.result-breakdown summary { cursor: pointer; user-select: none; }
+.result-breakdown summary:hover { color: var(--text); }
+.result-breakdown .rb-list {
+  display: flex; flex-wrap: wrap; gap: 6px 10px; margin-top: 6px;
+  padding-top: 6px; border-top: 1px solid var(--line);
+}
+.result-breakdown .rb-list span { font: 500 11px/1.4 var(--sans); color: var(--muted); }
+.result-breakdown .rb-list b { font: 700 11px/1.4 var(--mono); margin-right: 4px; }
+.result-breakdown .rb-list b.plus { color: #7ef0c2; }
+.result-breakdown .rb-list b.minus { color: #ff9aa8; }
 .result-stats {
   display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px;
   margin: 14px 0 4px; width: 100%;

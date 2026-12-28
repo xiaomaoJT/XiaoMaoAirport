@@ -204,6 +204,7 @@
       <div id="cockpit-alert" class="cockpit-alert hidden" role="status" aria-live="polite">
         <span class="ca-tag">警戒</span>
         <span class="ca-cn"></span>
+        <span class="ca-en"></span>
       </div>
       <div id="repair-guide" class="repair-guide hidden"></div>
       <div id="landing-guide" class="landing-guide hidden"></div>
@@ -243,6 +244,7 @@
             <button id="ap-spd" class="aux-btn">速度</button>
           </div>
           <div id="ap-targets" class="aux-status">自驾 关 · 全手动</div>
+          <div id="wind-readout" class="aux-status">风况 · 静风</div>
           <div id="ils-panel" class="ils-panel hidden">
             <div class="ils-title">ILS · 盲降引导 <span id="ils-dist">—</span></div>
             <div class="ils-row"><span>LOC</span><div class="ils-scale"><i id="ils-loc" class="ils-needle"></i></div><span>航向道</span></div>
@@ -327,10 +329,10 @@
           <span class="sw-title">机枪</span>
           <span id="gun-val" class="sw-val">HOLD</span>
         </button>
-        <button id="btn-bomb" class="sw-btn sw-bomb hidden" aria-label="投放反潜导弹">
+        <button id="btn-bomb" class="sw-btn sw-bomb hidden" aria-label="投放航弹">
           <span class="sw-led"></span>
           <span class="sw-ico" aria-hidden="true">🛢️</span>
-          <span class="sw-title">反潜</span>
+          <span class="sw-title">航弹</span>
           <span id="bomb-val" class="sw-val">READY</span>
         </button>
         <button id="btn-flare" class="sw-btn sw-flare hidden" aria-label="发射干扰弹">
@@ -436,7 +438,7 @@
           <div class="menu-stars-inline">
             <div class="rail-stat"><span class="rail-stat-label">FLIGHT HOURS</span><span class="rail-stat-val">★ <b id="menu-stars">0</b></span></div>
             <div id="menu-growth-chip" class="rail-stat growth-chip hidden"><span class="rail-stat-label">GROWTH</span><span class="rail-stat-val">✨ <b id="menu-points">0</b></span></div>
-            <button id="badge-btn" class="badge-btn">🏅 成就 <span id="badge-count">0/10</span></button>
+            <button id="badge-btn" class="badge-btn">🏅 成就 <span id="badge-count">0/11</span></button>
           </div>
         </aside>
 
@@ -494,12 +496,15 @@
                 <button id="gyro-flip-btn" class="mp-btn ghost" aria-pressed="false">⇄ 左右反向：关</button>
               </div>
               <p id="ctrl-gyro-status" class="env-hint">正在检测陀螺仪环境…</p>
+              <details class="env-hint gyro-help"><summary>iOS 提示「系统拒绝运动与方向」怎么办？</summary>
+                iPhone 首次授权被拒绝后，系统会缓存该决定：请打开「设置 → Safari → 运动与方向」允许；仍无效时到「设置 → Safari → 清除历史记录与网站数据」，重新打开本页面并点「📱 重新授权陀螺仪」，在弹窗中选「允许」。安卓可在「设置 → 应用 → 浏览器 → 权限 → 运动传感器」中开启。
+              </details>
             </div>
             <div class="menu-section">
               <h2>机载攻击装备 <span>WEAPON LOADOUT · 按机型配备</span></h2>
               <div class="enemy-rules-grid">
-                <div><span>🚀 战斗机</span><b>发射导弹 + 机枪扫射 + 反潜导弹（自由落体投放，B 键）+ 干扰弹（F 键）</b></div>
-                <div><span>🛢 运输机</span><b>反潜导弹（自由落体投放，B 键）+ 干扰弹（F 键）</b></div>
+                <div><span>🚀 战斗机</span><b>发射导弹 + 机枪扫射 + 投放航弹（自由落体，B 键）+ 干扰弹（F 键）</b></div>
+                <div><span>🛢 运输机</span><b>投放航弹（自由落体，B 键）+ 干扰弹（F 键）</b></div>
                 <div><span>✨ 客机 / 公务机</span><b>仅配备干扰弹（F 键），可诱骗来袭导弹，数量无限</b></div>
               </div>
             </div>
@@ -520,7 +525,7 @@
                 <div><span>当前任务</span><b id="brief-mission">—</b></div>
                 <div><span>操纵档位</span><b id="brief-mode">—</b></div>
                 <div><span>基础操作</span><b>左摇杆转向 · 右油门 · 长按反推</b></div>
-                <div><span>进阶玩法</span><b>超级加速 · 纵向武器栏 · 自动导航 · 地面探索</b></div>
+                <div><span>进阶玩法</span><b>超级加速 · 右下角攻击按键组 · 自动导航 · 地面探索</b></div>
                 <div><span>弹药补给</span><b id="brief-ammo">—</b></div>
                 <div><span>燃油与加油</span><b id="brief-fuel">—</b></div>
               </div>
@@ -541,6 +546,7 @@
                 <div><span>🕹 摇杆躲避</span><b>看清警告条上的方位，用万向摇杆急转弯甩开导弹</b></div>
                 <div><span>✨ 干扰弹</span><b>数量无限，导弹接近时按「干扰弹」或 F 键诱骗来袭导弹（仅 1 秒冷却）；画面中央小箭头会标出敌机方位与数量</b></div>
                 <div><span>✈ 僚机护航</span><b>开启敌军后僚机自动伴飞护航，被击落后稍等会有僚机补班</b></div>
+                <div><span>🩹 玩家战损</span><b>仅开启敌军演习后生效：本机中弹分四阶段冒烟→起火→坠毁；单机自由飞行撞山或重摔仍会坠毁，不会冒烟扣血</b></div>
               </div>
             </div>
           </div>
@@ -554,10 +560,19 @@
             <div class="menu-section">
               <h2>补给规则 <span>HOW RESUPPLY WORKS</span></h2>
               <div class="enemy-rules-grid">
-                <div><span>∞ 简单</span><b>导弹、反潜导弹、机枪全部无限，放心开火；干扰弹始终无限</b></div>
+                <div><span>∞ 简单</span><b>导弹、航弹、机枪全部无限，放心开火；干扰弹始终无限</b></div>
                 <div><span>🛰 普通</span><b>天空与地面密布补给光环，并按飞行位置在前方刷新；经过即补满，无需减速对准</b></div>
                 <div><span>🛢 困难</span><b>弹药更少且无空中补给；降落机场或低空低速掠过跑道补给点，同步加油补给</b></div>
                 <div><span>✨ 干扰弹</span><b>防御装备，三种模式均无限供应，冷却 1 秒</b></div>
+              </div>
+            </div>
+            <div class="menu-section">
+              <h2>光环与区域图例 <span>MAP LEGEND · 画面 / 小地图通用</span></h2>
+              <div class="enemy-rules-grid">
+                <div><span><i class="legend-dot" style="background:#ffd15a"></i> 金色光环 · 弹药补给</span><b>飞过即补满导弹、航弹与机枪弹药（普通模式空中密集分布）</b></div>
+                <div><span><i class="legend-dot" style="background:#38e8d4"></i> 青绿十字光环 · 维修点</span><b>恢复 1 点机体耐久；受损后前方会动态投放；机场点可全修并加油</b></div>
+                <div><span><i class="legend-dot" style="background:#4ef2a8"></i> 翠绿地面圆环 · 平地降落点</span><b>翼展 ≤46 米且失速速度 ≤58 节的机型可在此安全降落</b></div>
+                <div><span><i class="legend-dot" style="background:#ffb84d"></i> 暖黄区域 · 空投 / 火场</span><b>任务目标区域：低空飞过投放物资或穿越火场航线</b></div>
               </div>
             </div>
           </div>
@@ -596,7 +611,12 @@
             <div class="menu-section">
               <h2>语音播报音色 <span>VOICE TIMBRE · 点击可试听</span></h2>
               <div id="voice-list" class="card-row voice-grid"></div>
-              <p class="env-hint">默认使用 Kokoro 神经语音（亲切女声），离线本地合成；如设备不支持或尚未加载，会自动回退到系统中文音色。点击任意音色卡片可试听一句飞行播报。</p>
+              <p class="env-hint">全部 6 套音色均为 Kokoro-82M 离线神经语音（默认亲切女声「晓晓」），本地合成、不使用系统音色。点击任意音色卡片可试听一句飞行播报。</p>
+              <label class="setting-row setting-switch">显示英文呼号字幕（学习飞行英语，默认关闭）
+                <input id="setting-en-sub" type="checkbox" />
+                <span class="switch-track"></span>
+              </label>
+              <p class="env-hint">开启后座舱告警会在中文下方显示 PULL UP / STALL 等专业呼号；无论开关如何，英文呼号均会由独立声道快速连播三次。</p>
             </div>
           </div>
 
@@ -649,6 +669,21 @@
                 <p id="parent-gate-hint" class="env-hint">答对后可调整档位、全解锁、成长加分与重置进度；切走再回来需重新答题</p>
               </div>
               <div id="parent-controls" class="parent-controls hidden">
+                <label class="setting-row">家长门禁强度
+                  <select id="setting-gate-mode">
+                    <option value="math">算术题（默认）</option>
+                    <option value="hold">长按 1.2 秒 + 算术题</option>
+                    <option value="custom">自定义问题</option>
+                  </select>
+                </label>
+                <div id="parent-custom-gate" class="parent-custom-gate hidden">
+                  <label class="setting-row">自定义问题
+                    <input id="setting-gate-question" class="parent-input" type="text" maxlength="60" placeholder="例如：今天天气如何？" />
+                  </label>
+                  <label class="setting-row">自定义答案
+                    <input id="setting-gate-answer" class="parent-input" type="text" maxlength="40" placeholder="输入答案" />
+                  </label>
+                </div>
                 <label class="setting-row">操作档位
                   <select id="setting-mode">
                     <option value="L1">L1 小小副驾（自动辅助）</option>
@@ -736,10 +771,11 @@
       <div id="result-grade-row" class="result-grade-row">
         <div id="result-grade" class="result-grade">A</div>
         <div class="result-grade-meta">
-          <div id="result-grade-title" class="result-grade-title">飞行评级 · A</div>
+          <div id="result-grade-title" class="result-grade-title">综合飞行评级 · A</div>
           <div id="result-grade-score" class="result-grade-score">综合评分 -- / 100</div>
         </div>
       </div>
+      <details id="result-breakdown" class="result-breakdown"></details>
       <div id="result-summary" class="result-summary"></div>
       <div id="result-stats" class="result-stats"></div>
       <div class="result-actions">
@@ -820,11 +856,11 @@
     <div class="modal-card rest-card">
       <div id="crash-kicker" class="modal-kicker">CRASH · 碰撞提醒</div>
       <h2 id="crash-title">飞机撞到啦</h2>
-      <p>没关系，小机长！每次失败都是练习的一部分。我们再飞一次，这次一定会更稳！</p>
+      <p>没关系，小机长！每次失败都是练习的一部分。将保留当前机型、跑道与天气，从本场跑道重新起飞，这次一定会更稳！</p>
       <div id="crash-summary" class="result-summary"></div>
       <div id="crash-stats" class="result-stats"></div>
       <div class="modal-actions">
-        <button id="crash-retry" class="primary-btn">再飞一次</button>
+        <button id="crash-retry" class="primary-btn">↩ 从本场跑道重飞</button>
         <button id="crash-home" class="secondary-btn">返回机库</button>
       </div>
       <div class="result-extras">
@@ -841,7 +877,7 @@
       <p id="pause-info">正在 XiaoMao 领空巡航</p>
       <div class="modal-actions">
         <button id="pause-resume" class="primary-btn">继续飞行</button>
-        <button id="pause-restart" class="secondary-btn">重新开始</button>
+        <button id="pause-restart" class="secondary-btn">↩ 回到跑道重来</button>
         <button id="pause-home" class="secondary-btn">返回机库</button>
       </div>
     </div>
@@ -850,8 +886,12 @@
   <div id="badge-modal" class="overlay modal hidden">
     <div class="modal-card badge-card">
       <div class="modal-kicker">ACHIEVEMENTS · 小机长成就墙</div>
-      <h2>飞行徽章 <span id="badge-modal-count" class="badge-count">0 / 10</span></h2>
+      <h2>飞行徽章 <span id="badge-modal-count" class="badge-count">0 / 11</span></h2>
       <div id="badge-grid" class="badge-grid"></div>
+      <div class="logbook-block">
+        <h3>最近飞行记录 <span>LOCAL LOGBOOK · 最近 10 次</span></h3>
+        <div id="logbook-list" class="logbook-list"></div>
+      </div>
       <div class="modal-actions">
         <button id="badge-close" class="primary-btn">继续准备</button>
       </div>

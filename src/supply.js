@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 
-/** 维修点中央的绿色十字标记（始终面向镜头，便于远距离辨认） */
+/** 维修点中央的青绿十字标记（始终面向镜头，与翠绿平地降落环区分） */
 function crossTexture() {
   const c = document.createElement('canvas');
   c.width = c.height = 64;
@@ -49,17 +49,17 @@ export class SupplySystem {
       blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
     });
     this.coreMat = new THREE.MeshBasicMaterial({ color: '#fff3b0', toneMapped: false });
-    // 少量机体维修点：绿色光环 + 十字标识，与密集琥珀色弹药环区分
+    // 少量机体维修点：青绿光环 + 醒目十字，与金色弹药环、翠绿平地降落环三者区分
     this.repairRingMat = new THREE.MeshStandardMaterial({
-      color: '#5cffb6', emissive: '#19e58c', emissiveIntensity: 1.65,
+      color: '#38e8d4', emissive: '#12c4b0', emissiveIntensity: 1.65,
       roughness: 0.22, metalness: 0.3
     });
-    this.repairInnerMat = new THREE.MeshBasicMaterial({ color: '#eafff5', toneMapped: false });
+    this.repairInnerMat = new THREE.MeshBasicMaterial({ color: '#eafff9', toneMapped: false });
     this.repairBeamMat = new THREE.MeshBasicMaterial({
-      color: '#4ef2a8', transparent: true, opacity: 0.22,
+      color: '#3ae6d2', transparent: true, opacity: 0.22,
       blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide
     });
-    this.repairCoreMat = new THREE.MeshBasicMaterial({ color: '#b8ffdc', toneMapped: false });
+    this.repairCoreMat = new THREE.MeshBasicMaterial({ color: '#c8fff4', toneMapped: false });
     this.crossTex = crossTexture();
     this.crossMat = new THREE.SpriteMaterial({
       map: this.crossTex, color: '#eafff4', transparent: true,

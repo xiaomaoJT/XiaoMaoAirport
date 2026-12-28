@@ -116,7 +116,17 @@ export class CockpitAlertSystem {
     this.fireMilestone = 0;
     this._rwCacheAt = -1;
     this._rwCache = null;
+    this.showEn = false;      // 默认不显示英文呼号字幕，仅语音播报
     this._hide();
+  }
+
+  /** 可选：在座舱告警中显示英文专业呼号字幕（默认关闭，避免打扰纯中文画面） */
+  setShowEnglish(on) {
+    this.showEn = !!on;
+    if (this.active) {
+      const cfg = COCKPIT_ALERTS[this.active.id];
+      if (cfg) this._render(cfg);
+    }
   }
 
   _hide() {
@@ -166,10 +176,13 @@ export class CockpitAlertSystem {
     el.classList.add(cfg.severity);
     const tag = el.querySelector('.ca-tag');
     const cn = el.querySelector('.ca-cn');
+    const en = el.querySelector('.ca-en');
     // 画面文案去掉与标签重复的开头，保持简洁；播报仍使用完整 cfg.cn
     const body = cfg.cn.startsWith(cfg.tag) ? cfg.cn.slice(cfg.tag.length).replace(/^[，,]\s*/, '') : cfg.cn;
     if (tag) tag.textContent = cfg.tag;
     if (cn) cn.textContent = body;
+    if (en) en.textContent = cfg.enCall || '';
+    el.classList.toggle('show-en', this.showEn);
   }
 
   /** 机体战损阶段变化：仅在阶段跃迁时播报，倒计时里程碑由 update() 负责 */

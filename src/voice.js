@@ -24,9 +24,22 @@ export const VOICE_PRESETS = [
 export const VOICE_SAMPLE = '准备起飞，祝你飞行愉快';
 const GENERIC_FALLBACK = '收到，请保持注意';
 const COMPOSE_PREFIXES = [
-  '击落', '导弹击毁', '手榴弹击毁', '燃烧瓶击毁', '车载机枪击毁', '攻击击毁',
+  '击落', '击毁', '导弹击毁', '手榴弹击毁', '燃烧瓶击毁', '车载机枪击毁', '攻击击毁',
   '撞上', '登上', '获得徽章', '前往'
 ];
+/** 首页高频短句：页面初始化即静默预热，保证首次点击也能立即发声 */
+const MENU_PRIORITY_CLIPS = [
+  '准备起飞', '这架飞机尚未解锁', '已切换机型分类', '已选择涂装', '已切换时间',
+  '已打开机型页面', '已打开汽车页面', '已打开操纵页面', '已打开任务页面',
+  '已打开地图页面', '已打开视角页面', '已打开语音页面', '已打开弹药页面',
+  '已打开敌军页面', '已打开联机页面', '已打开家长页面', '已打开设置页面',
+  '已选择自由飞行', '已选择第一次起飞', '已选择手机陀螺仪', '已选择万向杆',
+  '已选择合作模式', '已选择对抗模式', '敌军演习开启，僚机会跟着你',
+  '敌军演习关闭，自由飞行', '天气：晴', '画质已设为自动', '收到，请保持注意'
+];
+const scheduleIdle = (fn) => (typeof requestIdleCallback === 'function'
+  ? requestIdleCallback(fn, { timeout: 1800 })
+  : setTimeout(fn, 350));
 
 export class VoiceGuide {
   constructor() {
@@ -78,8 +91,26 @@ export class VoiceGuide {
     this.voiceId = opt ? opt.id : VOICE_PRESETS[0].id;
     this.preset = opt || VOICE_PRESETS[0];
     this.stop();
+    this._menuPrewarmed = false;
+    this._allWarmVoice = null;
     this.prewarmAlerts();
+    if (this.audioCtx) {
+      this.prewarmMenu();
+      this._warmAll();
+    }
     return this.voiceId;
+  }
+
+  /** 页面初始化时静默创建 AudioContext 并预热首页核心短句：首次点击无需等待 fetch+decode */
+  prime() {
+    try {
+      if (!this.audioCtx) this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      audioCache.attachContext(this.audioCtx);
+      if (!this._menuPrewarmed) {
+        this._menuPrewarmed = true;
+        this.prewarmMenu();
+      }
+    } catch (_) { /* 忽略不支持的环境 */ }
   }
 
   unlock() {
@@ -87,7 +118,32 @@ export class VoiceGuide {
       if (!this.audioCtx) this.audioCtx = new (window.AudioContext || window.webkitAudioContext)();
       audioCache.attachContext(this.audioCtx);
       if (this.audioCtx.state === 'suspended') this.audioCtx.resume().catch(() => {});
+      if (!this._menuPrewarmed) {
+        this._menuPrewarmed = true;
+        this.prewarmMenu();
+      }
+      this._warmAll();
     } catch (_) { /* 忽略不支持的环境 */ }
+  }
+
+  /** 预热当前音色的首页高频短句：点击时直接命中已解码缓冲，避免首次点击等待 fetch+decode */
+  prewarmMenu() {
+    if (!this.audioCtx) return 0;
+    const map = VOICE_CLIPS[this.voiceId] || VOICE_CLIPS[VOICE_PRESETS[0].id];
+    const urls = MENU_PRIORITY_CLIPS.map(k => map[k]).filter(Boolean);
+    audioCache.prewarm(urls, 6);
+    return urls.length;
+  }
+
+  /** 首次手势后后台预热当前音色全部离线短句，消除动态拼接与后续切换的首播延迟 */
+  _warmAll() {
+    if (this._allWarmVoice === this.voiceId || navigator.connection?.saveData) return;
+    this._allWarmVoice = this.voiceId;
+    scheduleIdle(() => {
+      if (this._allWarmVoice !== this.voiceId || !this.audioCtx) return;
+      const map = VOICE_CLIPS[this.voiceId] || VOICE_CLIPS[VOICE_PRESETS[0].id];
+      audioCache.prewarm(Object.values(map), 2);
+    });
   }
 
   /** 预热当前音色的告警中文 + 全部英文呼号 + 常用飞行短句，消除手机端首播空白 */
@@ -208,11 +264,12 @@ export class VoiceGuide {
 
   _playClips(urls, boost = false, onComplete = null) {
     this.stop();
+    if (this.audioCtx?.state === 'suspended') this.unlock();
     const seq = ++this._seq;
     // 座舱警报提高响度（最高 1.0），普通播报沿用用户音量
     const vol = boost ? Math.min(1, this.volume * 1.5 + 0.15) : Math.min(1, this.volume);
-    // 顺带预热后续片段，避免多段合成文案在手机上出现句间空白
-    if (urls.length > 1) audioCache.prewarm(urls.slice(1), 2);
+    // 预热全部片段（含首段），避免多段合成文案在手机上出现句间空白
+    audioCache.prewarm(urls, 3);
     const next = (i) => {
       if (seq !== this._seq) return;
       if (i >= urls.length) {

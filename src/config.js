@@ -629,14 +629,14 @@ export function planeCategory(p) {
 
 /** 可驾驶的地服车辆（首页「车辆」Tab 直接选择，从驾驶座开局） */
 export const VEHICLES = [
-  { id: 'follow-me', name: '机场引导车', icon: '🚑', sub: '停机坪引导 · 现成 3D 模型', color: '#ffd43b', cabin: '#1b354a', maxSpeed: 24, accel: 14, turnRate: 1.6, speedText: '86 km/h', model: './models/pickup-truck.glb', yawOffset: Math.PI },
-  { id: 'patrol', name: '地勤巡逻车', icon: '🚓', sub: '快速巡检 · 现成 3D 模型', color: '#38d6ff', cabin: '#13324b', maxSpeed: 28, accel: 16, turnRate: 1.8, speedText: '100 km/h', model: './models/police-car.glb', yawOffset: Math.PI },
-  { id: 'tug', name: '飞机牵引车', icon: '🚜', sub: '重型牵引 · 现成 3D 模型', color: '#ff8f43', cabin: '#223246', maxSpeed: 14, accel: 9, turnRate: 1.25, speedText: '50 km/h', model: './models/Scene-aircraft-tow-tug.glb', yawOffset: Math.PI },
-  { id: 'fuel', name: '航空加油车', icon: '🛢', sub: '跑道补给 · 现成 3D 模型', color: '#e8eef5', cabin: '#1d4d7a', maxSpeed: 18, accel: 10, turnRate: 1.35, speedText: '65 km/h', model: './models/Scene-aircraft-fuel-tanker-truck.glb', yawOffset: 0 },
-  { id: 'baggage', name: '行李拖车', icon: '🚚', sub: '行李转运 · 现成 3D 模型', color: '#7fb8ff', cabin: '#17324d', maxSpeed: 16, accel: 10, turnRate: 1.4, speedText: '58 km/h', model: './models/Scene-airport-baggage-cart.glb', yawOffset: Math.PI },
-  { id: 'fire', name: '机场消防车', icon: '🚒', sub: '应急出勤 · 现成 3D 模型', color: '#ff5a5a', cabin: '#232d3b', maxSpeed: 26, accel: 15, turnRate: 1.55, speedText: '94 km/h', model: './models/airport-fire-truck.glb', yawOffset: Math.PI },
-  { id: 'missile-truck', name: '防空导弹车', icon: '🚀', sub: '四联制导导弹 · 可打空中与地面目标', color: '#5b6b45', cabin: '#22301e', maxSpeed: 20, accel: 11, turnRate: 1.25, speedText: '72 km/h', model: './models/missile-truck.glb', yawOffset: Math.PI, weapon: 'missile', weaponName: '发射导弹', weaponCd: 1.15, range: 1800 },
-  { id: 'machinegun-truck', name: '双管机枪车', icon: '🔫', sub: '双管高射机枪 · 可驾驶可扫射', color: '#687252', cabin: '#253024', maxSpeed: 23, accel: 13, turnRate: 1.4, speedText: '82 km/h', model: './models/machinegun-truck.glb', yawOffset: Math.PI, weapon: 'gun', weaponName: '机枪扫射', weaponCd: 0.18, range: 560 }
+  { id: 'follow-me', name: '机场引导车', icon: '🚑', sub: '停机坪引导 · 现成 3D 模型', color: '#ffd43b', cabin: '#1b354a', maxSpeed: 24, accel: 14, turnRate: 1.6, speedText: '86 公里/小时', model: './models/pickup-truck.glb', yawOffset: Math.PI },
+  { id: 'patrol', name: '地勤巡逻车', icon: '🚓', sub: '快速巡检 · 现成 3D 模型', color: '#38d6ff', cabin: '#13324b', maxSpeed: 28, accel: 16, turnRate: 1.8, speedText: '100 公里/小时', model: './models/police-car.glb', yawOffset: Math.PI },
+  { id: 'tug', name: '飞机牵引车', icon: '🚜', sub: '重型牵引 · 现成 3D 模型', color: '#ff8f43', cabin: '#223246', maxSpeed: 14, accel: 9, turnRate: 1.25, speedText: '50 公里/小时', model: './models/Scene-aircraft-tow-tug.glb', yawOffset: Math.PI },
+  { id: 'fuel', name: '航空加油车', icon: '🛢', sub: '跑道补给 · 现成 3D 模型', color: '#e8eef5', cabin: '#1d4d7a', maxSpeed: 18, accel: 10, turnRate: 1.35, speedText: '65 公里/小时', model: './models/Scene-aircraft-fuel-tanker-truck.glb', yawOffset: 0 },
+  { id: 'baggage', name: '行李拖车', icon: '🚚', sub: '行李转运 · 现成 3D 模型', color: '#7fb8ff', cabin: '#17324d', maxSpeed: 16, accel: 10, turnRate: 1.4, speedText: '58 公里/小时', model: './models/Scene-airport-baggage-cart.glb', yawOffset: Math.PI },
+  { id: 'fire', name: '机场消防车', icon: '🚒', sub: '应急出勤 · 现成 3D 模型', color: '#ff5a5a', cabin: '#232d3b', maxSpeed: 26, accel: 15, turnRate: 1.55, speedText: '94 公里/小时', model: './models/airport-fire-truck.glb', yawOffset: Math.PI },
+  { id: 'missile-truck', name: '防空导弹车', icon: '🚀', sub: '四联制导导弹 · 可打空中与地面目标', color: '#5b6b45', cabin: '#22301e', maxSpeed: 20, accel: 11, turnRate: 1.25, speedText: '72 公里/小时', model: './models/missile-truck.glb', yawOffset: Math.PI, weapon: 'missile', weaponName: '发射导弹', weaponCd: 1.15, range: 1800 },
+  { id: 'machinegun-truck', name: '双管机枪车', icon: '🔫', sub: '双管高射机枪 · 可驾驶可扫射', color: '#687252', cabin: '#253024', maxSpeed: 23, accel: 13, turnRate: 1.4, speedText: '82 公里/小时', model: './models/machinegun-truck.glb', yawOffset: Math.PI, weapon: 'gun', weaponName: '机枪扫射', weaponCd: 0.18, range: 560 }
 ];
 
 export const MODES = {
@@ -908,8 +908,8 @@ export function canFlatLand(plane) {
 
 /**
  * 机载攻击装备配置（按机型用途区分）：
- *  - 战斗机：制导导弹 + 机枪 + 自由落体反潜导弹 + 干扰弹
- *  - 运输机（含 An-225 / C-130 / 灭火专机）：自由落体反潜导弹 + 干扰弹
+ *  - 战斗机：制导导弹 + 机枪 + 自由落体投放航弹 + 干扰弹
+ *  - 运输机（含 An-225 / C-130 / 灭火专机）：自由落体投放航弹 + 干扰弹
  *  - 客机 / 公务机 / 其他：仅干扰弹
  */
 export function aircraftLoadout(plane) {
@@ -926,7 +926,7 @@ export function aircraftLoadout(plane) {
 export const AMMO_MODES = {
   easy: {
     id: 'easy', name: '简单 · 无限弹药', short: '简单', icon: '∞',
-    desc: '导弹、反潜导弹、机枪全部无限，放心开火；干扰弹始终无限',
+    desc: '导弹、航弹、机枪全部无限，放心开火；干扰弹始终无限',
     unlimited: true, groundOnly: false, scale: 1
   },
   normal: {

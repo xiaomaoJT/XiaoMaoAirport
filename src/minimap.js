@@ -88,21 +88,21 @@ export class Minimap {
     return this.zoom;
   }
 
-  /** 在雷达上画绿色维修点十字 */
+  /** 在雷达上画青绿维修点十字（与翠绿平地降落环区分） */
   _drawRepairs(ctx, toX, toY, repairs, W, H) {
     if (!Array.isArray(repairs) || !repairs.length) return;
     for (const r of repairs) {
       const px = toX(r.pos.x), py = toY(r.pos.z);
       if (px < -12 || px > W + 12 || py < -12 || py > H + 12) continue;
       const s = r.dynamic ? 4.5 : 3.6;
-      ctx.strokeStyle = r.dynamic ? '#a8ffd8' : '#4ef2a8';
+      ctx.strokeStyle = r.dynamic ? '#9cfff0' : '#38e8d4';
       ctx.lineWidth = r.dynamic ? 2.2 : 1.6;
       ctx.beginPath();
       ctx.moveTo(px - s, py); ctx.lineTo(px + s, py);
       ctx.moveTo(px, py - s); ctx.lineTo(px, py + s);
       ctx.stroke();
       if (r.dynamic) {
-        ctx.strokeStyle = 'rgba(94, 255, 182, 0.45)';
+        ctx.strokeStyle = 'rgba(56, 232, 212, 0.45)';
         ctx.lineWidth = 1;
         ctx.beginPath(); ctx.arc(px, py, s + 3, 0, 6.3); ctx.stroke();
       }

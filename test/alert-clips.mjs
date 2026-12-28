@@ -1,0 +1,73 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { COCKPIT_ALERTS } from '../src/alerts.js';
+import { VOICE_CLIPS, ENGLISH_ALERT_CLIPS } from '../src/voice-clips.js';
+import { EnglishAlertChannel } from '../src/english-alerts.js';
+import { audioCache } from '../src/audio-cache.js';
+
+const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
+const voiceIds = Object.keys(VOICE_CLIPS);
+assert.equal(voiceIds.length, 6, '应保留 6 套 Kokoro 音色');
+assert.ok(Object.keys(COCKPIT_ALERTS).length >= 14, '座舱告警数量不足');
+assert.ok(Object.keys(ENGLISH_ALERT_CLIPS).length >= 13, '英文呼号数量不足');
+
+let checkedClips = 0;
+for (const [id, cfg] of Object.entries(COCKPIT_ALERTS)) {
+  assert.ok(cfg.cn && cfg.tag && cfg.enCall, `${id} 缺少中文/标签/英文呼号`);
+  assert.ok(['critical', 'warning', 'caution', 'info'].includes(cfg.severity), `${id} 级别非法`);
+  assert.ok(cfg.cooldown > 0 && cfg.hold > 0, `${id} 冷却或显示时长非法`);
+  assert.ok(ENGLISH_ALERT_CLIPS[cfg.enCall], `${id} 英文呼号 ${cfg.enCall} 未录制`);
+  assert.ok([1, 3].includes(cfg.enRepeat ?? 3), `${id} 连播次数应为 1 或 3`);
+  for (const voiceId of voiceIds) {
+    const url = VOICE_CLIPS[voiceId][cfg.cn];
+    assert.ok(url, `${id} 的中文文案「${cfg.cn}」在 ${voiceId} 音色中缺失，会退化为兜底句`);
+    const file = path.join(root, 'public', url.replace(/^\.\//, ''));
+    assert.ok(fs.existsSync(file), `音频文件不存在：${file}`);
+    checkedClips++;
+  }
+  const enFile = path.join(root, 'public', ENGLISH_ALERT_CLIPS[cfg.enCall].replace(/^\.\//, ''));
+  assert.ok(fs.existsSync(enFile), `英文呼号文件不存在：${enFile}`);
+}
+
+// 英文独立声道：三连播时序 + 高级别不被低级覆盖
+const origPlay = audioCache.play;
+const origPrewarm = audioCache.prewarm;
+const origStop = audioCache.stop;
+const played = [];
+audioCache.prewarm = () => {};
+audioCache.stop = () => {};
+audioCache.play = (url, vol, opts = {}) => {
+  played.push({ url, vol, at: performance.now() });
+  setTimeout(() => opts.onEnded?.(), 1);
+  return Promise.resolve(true);
+};
+const duckTimes = [];
+const ch = new EnglishAlertChannel({ sfx: { duck: (sec) => duckTimes.push(sec) }, getVolume: () => 0.8 });
+try {
+  assert.equal(ch.play('PULL UP', 3, { priority: true }), true);
+  await new Promise(r => setTimeout(r, 420));
+  assert.equal(played.length, 3, 'PULL UP 应快速连播三次');
+  const gaps = played.slice(1).map((p, i) => p.at - played[i].at);
+  for (const g of gaps) assert.ok(g >= 90 && g <= 240, `连播间隔异常：${g.toFixed(1)}ms`);
+  assert.ok(duckTimes[0] >= 4, '呼号期间应压低引擎环境音');
+
+  played.length = 0;
+  assert.equal(ch.play('STALL', 3, { priority: true }), true);
+  assert.equal(ch.play('FUEL LOW', 3, { priority: false }), false, '低级呼号不应覆盖高级呼号');
+  await new Promise(r => setTimeout(r, 420));
+  assert.equal(played.length, 3, '应只播放高级呼号');
+  assert.equal(played[0].url, ENGLISH_ALERT_CLIPS.STALL);
+
+  ch.stop();
+  played.length = 0;
+  await new Promise(r => setTimeout(r, 200));
+  assert.equal(played.length, 0, 'stop() 后不应继续补播');
+} finally {
+  audioCache.play = origPlay;
+  audioCache.prewarm = origPrewarm;
+  audioCache.stop = origStop;
+}
+
+console.log(`alert-clips OK · ${Object.keys(COCKPIT_ALERTS).length} 条告警 / ${checkedClips} 条中文音频 / ${Object.keys(ENGLISH_ALERT_CLIPS).length} 条英文呼号全部就绪`);

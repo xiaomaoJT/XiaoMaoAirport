@@ -3,8 +3,8 @@ import { applyTargetDamage } from './damage.js';
 import { glowTexture, smokeTexture } from './fx.js';
 
 /**
- * 导弹 / 机枪 / 自由落体反潜导弹 / 干扰弹系统（三阶段打击：冒烟 → 着火 → 爆炸）
- * 按机型装备区分：战斗机（导弹+机枪+反潜导弹+干扰弹）、运输机（反潜导弹+干扰弹）、客机（仅干扰弹）
+ * 导弹 / 机枪 / 自由落体投放航弹 / 干扰弹系统（三阶段打击：冒烟 → 着火 → 爆炸）
+ * 按机型装备区分：战斗机（导弹+机枪+投放航弹+干扰弹）、运输机（投放航弹+干扰弹）、客机（仅干扰弹）
  * 统一锁定 TrafficSystem（空中航班）、WorldLifeSystem（车辆/列车/轮船/行人/地标）
  * 与 EnemySystem（敌军飞机/士兵/油桶）。每次命中扣 1 点，第 3 次命中才击毁。
  */
@@ -290,7 +290,7 @@ export class MissileSystem {
     return true;
   }
 
-  /** 自由落体投放「反潜导弹」（无动力航弹）：继承载机水平速度后受重力下落，触地或近炸产生范围杀伤 */
+  /** 自由落体投放航弹（无动力）：继承载机水平速度后受重力下落，触地或近炸产生范围杀伤 */
   dropBomb(flight) {
     if (!flight || this.bombCooldown > 0 || (!this.unlimited && this.bombAmmo <= 0)) return false;
     this.bombCooldown = 0.55;
@@ -623,7 +623,7 @@ export class MissileSystem {
     if (this.bombCooldown > 0) this.bombCooldown = Math.max(0, this.bombCooldown - dt);
     if (this.flareCooldown > 0) this.flareCooldown = Math.max(0, this.flareCooldown - dt);
 
-    // 自由落体反潜导弹：无动力、受重力下落，近炸/触地爆裂并造成范围伤害
+    // 自由落体投放航弹：无动力、受重力下落，近炸/触地爆裂并造成范围伤害
     for (let i = this.bombs.length - 1; i >= 0; i--) {
       const b = this.bombs[i];
       b.age += dt;
@@ -638,7 +638,7 @@ export class MissileSystem {
       if (b.trailTimer >= 0.045) {
         b.trailTimer = 0;
         const fx = b.fxScale || 1;
-        // 外层灰烟弧线：在追尾视角能清楚看到反潜导弹的下坠轨迹，但不发白
+        // 外层灰烟弧线：在追尾视角能清楚看到投放航弹的下坠轨迹，但不发白
         const puff = new THREE.Sprite(new THREE.SpriteMaterial({
           map: smokeTexture(), color: '#c8d0da', transparent: true, opacity: 0.5, depthWrite: false
         }));

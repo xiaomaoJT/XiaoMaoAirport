@@ -158,9 +158,12 @@ export class AudioCache {
     }
   }
 
-  /** 停止指定音频并清理其回调（不影响缓存） */
+  /**
+   * 停止指定音频并清理其回调（不影响缓存）
+   * 注意：这里不递增全局 _playSeq，否则中文声道 stop() 会连带取消英文告警声道
+   * 正在等待解码/恢复的 play()，破坏双声道独立性。全局取消仅用于 stopAll()。
+   */
   stop(node) {
-    this._playSeq++;
     if (!node) return;
     this._clear(node);
     try {

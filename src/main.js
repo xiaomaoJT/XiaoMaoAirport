@@ -13,6 +13,7 @@ import { createFlightState, stepFlight, activateBoost, getHeadingDeg, toKnots } 
 import { VEHICLES } from './config.js';
 import { Cockpit } from './cockpit.js';
 import { VoiceGuide } from './voice.js';
+import { VOICE_CLIPS } from './voice-clips.js';
 import { audioCache } from './audio-cache.js';
 import { SoundEngine } from './audio.js';
 import { Hangar } from './hangar.js';
@@ -22,6 +23,9 @@ import { NavController, listRunways, getRunwayInfo, nearestRunway } from './nav.
 import { GroundMode } from './ground.js';
 import { ParachuteMode } from './parachute.js';
 import { GyroController } from './gyro.js';
+import { isStandalonePwa, measureVisibleViewport } from './viewport-metrics.js';
+import { WaterDropFX } from './water-fx.js';
+import { AirdropSystem } from './airdrop.js';
 import { QUALITY_PRESET, QUALITY_TIERS, applyQualityTier, IS_PHONE } from './device.js';
 import { applyTargetDamage } from './damage.js';
 import { PlayerDamageSystem, PLAYER_STAGE_LABELS } from './player-damage.js';
@@ -110,6 +114,7 @@ const store = Object.assign({
   vehicle: VEHICLES[0].id,
   controlMode: 'stick',   // 'stick' | 'gyro'：地面驾驶操控方式
   gyroFlipX: false,       // 陀螺仪左右反向兜底开关（特殊机型方向上报异常时手动纠正）
+  showEnglishCall: false, // 座舱告警英文呼号字幕开关（默认关，仅语音三连播）
   enemyEnabled: false,    // 敌军演习开关：开启后有敌机/敌兵进攻，并配僚机护航
   enemyLevel: 'normal',   // 敌军难度：easy / normal / hard
   ammoMode: 'easy',       // 弹药难度：easy 无限 / normal 空中密集补给 / hard 仅机场补给
@@ -117,6 +122,9 @@ const store = Object.assign({
   stats: createStats(),   // 飞行统计（成就依据）
   unlockAll: false,       // 家长控制：全解锁（默认关闭）
   growthEnabled: false,   // 家长控制：成长加分机制（默认关闭）
+  parentGateMode: 'math', // 家长门禁强度：math / hold / custom
+  parentCustomQuestion: '',
+  parentCustomAnswer: '',
   points: 0,              // 当前可用成长积分（家长手动加分）
   totalPoints: 0,         // 累计成长积分（决定成长阶段）
   unlocked: [],           // 家长用积分兑换的条目 key
@@ -130,12 +138,32 @@ if (!AMMO_MODES[store.ammoMode]) store.ammoMode = 'easy';
 if (!PLANE_CATEGORIES.some(c => c.id === store.planeCat)) store.planeCat = 'all';
 voice.volume = store.volume;
 voice.setVoice(store.voiceId);
+voice.prime(); // 与 3D 资源并行静默预热首页核心短句，首次点击播报零等待
 sfx.setVolume(store.volume);
+cockpitAlerts.setShowEnglish(!!store.showEnglishCall);
+(() => {
+  const enSub = document.getElementById('setting-en-sub');
+  if (!enSub) return;
+  enSub.checked = !!store.showEnglishCall;
+  enSub.addEventListener('change', () => {
+    store.showEnglishCall = !!enSub.checked;
+    cockpitAlerts.setShowEnglish(store.showEnglishCall);
+    save(store);
+    sfx.cue('ui');
+  });
+})();
 
-/** 首页切换播报：强制即时发声，与飞行中复用同一套 Kokoro 音色 */
+/** 首页点击播报：只播单条已录 Kokoro 短句（无动态拼接延迟），先解锁音频再即时发声 */
+const MENU_SPOKEN_FALLBACK = '收到，请保持注意';
 function menuSay(text) {
   if (!text || phase !== 'menu') return;
-  voice.say(text, { force: true, priority: true });
+  voice.unlock();
+  const map = VOICE_CLIPS[voice.voiceId] || VOICE_CLIPS['kokoro-xiaoxiao'];
+  const raw = String(text).trim();
+  const spoken = map[raw]
+    ? raw
+    : ([`已选择${raw}`, `已切换到${raw}`, `已打开${raw}页面`].find(k => map[k]) || MENU_SPOKEN_FALLBACK);
+  voice.say(spoken, { force: true, priority: true });
 }
 
 let flight = null;
@@ -163,26 +191,32 @@ function resetFlightStats() {
   };
 }
 
-/** 计算飞行评级（S/A/B/C/D）与综合评分 */
+/** 计算综合飞行评级（S/A/B/C/D）与评分明细，便于结算页透明展示着陆星级的影响 */
 function gradeFlight(summary, crashed = false) {
   const st = flightStats || resetFlightStats();
-  if (crashed) return { grade: 'D', score: Math.min(34, 20 + (st.kills || 0) * 3) };
+  const r1 = v => Math.round(v * 10) / 10;
+  if (crashed) {
+    const kb = Math.min(14, (st.kills || 0) * 3);
+    return { grade: 'D', score: Math.min(34, 20 + kb), breakdown: [['坠毁基础分', 20], ['击落记录', kb]] };
+  }
+  const parts = [['基础分', 46]];
+  const add = (label, val) => { const v = r1(val); parts.push([label, v]); return v; };
   let score = 46;
-  score += Math.min(18, (summary.duration / 60) * 2.4);     // 飞行时长
-  score += Math.min(16, (st.kills || 0) * 4);               // 击落记录
-  score += Math.min(8, (st.rings || 0) * 2.5);              // 航标通过
-  score += Math.min(8, (st.landmarks || 0) * 2);            // 地标打卡
-  score += Math.min(8, summary.distanceKm * 0.5);           // 航程
-  score -= (st.damageTaken || 0) * 6;                       // 机体受创
-  score -= (st.hardLandings || 0) * 10;                     // 重着陆
-  if (summary.stars >= 3) score += 10;
-  if (!st.damageTaken && st.landings > 0) score += 6;       // 无伤完好降落
+  score += add('飞行时长（上限 18）', Math.min(18, (summary.duration / 60) * 2.4));
+  score += add('击落记录（上限 16）', Math.min(16, (st.kills || 0) * 4));
+  score += add('航标通过（上限 8）', Math.min(8, (st.rings || 0) * 2.5));
+  score += add('地标打卡（上限 8）', Math.min(8, (st.landmarks || 0) * 2));
+  score += add('飞行航程（上限 8）', Math.min(8, summary.distanceKm * 0.5));
+  score += add('机体受创', -(st.damageTaken || 0) * 6);
+  score += add('重着陆扣分', -(st.hardLandings || 0) * 10);
+  if (summary.stars >= 3) score += add('着陆三星奖励', 10);
+  if (!st.damageTaken && st.landings > 0) score += add('无伤完好降落', 6);
   score = Math.max(0, Math.min(100, Math.round(score)));
   const grade = score >= 90 ? 'S' : score >= 75 ? 'A' : score >= 55 ? 'B' : score >= 35 ? 'C' : 'D';
-  return { grade, score };
+  return { grade, score, breakdown: parts };
 }
 
-/** 渲染结算统计与评级 */
+/** 渲染结算统计与综合飞行评级（着陆星级单独计入总分，口径与「着陆星级」区分） */
 function renderResultStats(summary, crashed = false) {
   const st = flightStats || resetFlightStats();
   const g = gradeFlight(summary, crashed);
@@ -192,18 +226,25 @@ function renderResultStats(summary, crashed = false) {
     gradeEl.className = `result-grade grade-${g.grade}`;
   }
   const title = el('result-grade-title');
-  if (title) title.textContent = crashed ? '任务中断 · 飞行评级 D' : `飞行评级 · ${g.grade}`;
+  if (title) title.textContent = crashed ? '任务中断 · 综合飞行评级 D' : `综合飞行评级 · ${g.grade}`;
   const scoreEl = el('result-grade-score');
   const verdict = ['S', 'A'].includes(g.grade) ? '表现优异' : ['B', 'C'].includes(g.grade) ? '稳步提升' : '继续练习';
-  if (scoreEl) scoreEl.textContent = `综合评分 ${g.score} / 100 · ${verdict}`;
+  const starPart = crashed ? '' : ` · 着陆 ${summary.stars || 0}★ 已计入`;
+  if (scoreEl) scoreEl.textContent = `综合评分 ${g.score} / 100 · ${verdict}${starPart}`;
+  const bd = el('result-breakdown');
+  if (bd) {
+    bd.innerHTML = `<summary>评分明细 · 着陆星级 ${crashed ? 0 : (summary.stars || 0)}★ 已计入</summary>` +
+      `<div class="rb-list">${g.breakdown.map(([k, v]) =>
+        `<span><b class="${v >= 0 ? 'plus' : 'minus'}">${v >= 0 ? '+' : ''}${v}</b>${k}</span>`).join('')}</div>`;
+  }
   const mins = Math.floor(summary.duration / 60), secs = Math.round(summary.duration % 60);
   const dur = mins > 0 ? `${mins}分${secs}秒` : `${secs}秒`;
   const items = [
     ['飞行时长', dur],
     ['击落记录', `${st.kills || 0} 架`],
-    ['飞行航程', `${summary.distanceKm} km`],
-    ['最高高度', `${summary.maxAlt} m`],
-    ['最高空速', `${summary.maxSpeedKnots} kt`],
+    ['飞行航程', `${summary.distanceKm} 公里`],
+    ['最高高度', `${summary.maxAlt} 米`],
+    ['最高空速', `${summary.maxSpeedKnots} 节`],
     ['航标 / 地标', `${st.rings || 0} / ${st.landmarks || 0}`],
     ['机体维修', `${st.repairs || 0} 次`],
     ['受击次数', `${st.damageTaken || 0} 次`],
@@ -221,12 +262,15 @@ let playerDamage = null;  // 本机多阶段战损（冒烟 → 着火迫降 →
 let lastSupplySig = '';   // 联机动态点同步去重，避免每帧重建对象
 let refuel = null;        // 空中加油机系统
 let nav = null;           // 自动导航 / 掉头 / 降落
+let waterFx = null;       // 森林灭火洒水粒子
+let airdrop = null;       // 空投救援物资包动画
 let ground = null;        // 地面人物步行与车辆驾驶
 let chute = null;         // 飞行中途跳伞模式
 let clearMoveKeys = () => {}; // 切换飞行/地面时清空摇杆键盘按住状态
 let enemy = null;         // 敌军演习系统（EnemySystem）
 let enemyHudSig = '';     // 敌军 HUD 上次渲染特征，避免每帧重排 DOM
 let enemyArrowSig = '';   // 敌机方位箭头节点集合特征，避免每帧重建 DOM
+let enemyArrowsTick = 0;  // 敌机箭头 DOM 位更新限流：每 3 帧一次
 const _arrowCamDir = new THREE.Vector3();
 let threatVoiceAt = 0;
 let threatAlarmAt = 0;
@@ -248,7 +292,9 @@ const el = (id) => document.getElementById(id);
 const gyro = new GyroController();
 let manualMoveUntil = 0; // 手动摇杆/键盘优先，避免陀螺仪与手指抢控制权
 const net = new NetSession();
-const MP_BUILD = 'xm-mp-1';
+const MP_PROTO = 'xm-mp-1'; // 联机协议语义版本
+const BUILD_ID = typeof __BUILD_ID__ === 'string' ? __BUILD_ID__ : 'dev';
+const MP_BUILD = __DEV_DEBUG__ ? `${MP_PROTO}-dev` : `${MP_PROTO}@${BUILD_ID}`;
 let mp = null;
 let mpMode = 'coop';
 let guestLocal = null; // 联机客机本地操纵杆（与主机快照回放隔离，避免油门反馈抖动）
@@ -443,7 +489,7 @@ async function selectHangarPlane(p) {
   const seq = ++hangarLoadSeq;
   store.plane = p.id;
   save(store);
-  menuSay(`已选择${p.name}`);
+  menuSay(p.name);
   renderMenu();
   scrollMenuSelection();
   updateSpecs(p);
@@ -489,8 +535,20 @@ function syncStartModeWithTab() {
   }
 }
 
-function renderMenu() {
-  syncStartModeWithTab();
+/** 菜单面板细粒度渲染：按面板签名跳过无变化的 DOM 重建，减少手机切换卡顿 */
+const _menuPanelSigs = Object.create(null);
+function menuPanelChanged(key, extra) {
+  const sig = JSON.stringify([
+    growthActive(store), store.unlockAll, store.unlocked, store.points, store.totalPoints, store.stars,
+    extra
+  ]);
+  if (_menuPanelSigs[key] === sig) return false;
+  _menuPanelSigs[key] = sig;
+  return true;
+}
+
+function renderPlanePanel() {
+  if (!menuPanelChanged('planes', [store.planeCat, store.plane])) return;
   const pl = el('plane-list');
   const keepScroll = pl.scrollTop;
   const cl = el('plane-cat-list');
@@ -509,7 +567,7 @@ function renderMenu() {
         sfx.cue('ui');
         store.planeCat = c.id;
         save(store);
-        menuSay(`已切换到${c.name}分类`);
+        menuSay('已切换机型分类');
         renderMenu();
       };
       cl.appendChild(b);
@@ -527,7 +585,10 @@ function renderMenu() {
     pl.appendChild(b);
   }
   pl.scrollTop = keepScroll;
+}
 
+function renderMissionPanel() {
+  if (!menuPanelChanged('missions', [store.mission, store.mode])) return;
   const ml = el('mission-list');
   ml.innerHTML = '';
   for (const m of MISSIONS) {
@@ -565,6 +626,10 @@ function renderMenu() {
     };
     modes.appendChild(b);
   }
+}
+
+function renderAmmoPanel() {
+  if (!menuPanelChanged('ammo', [store.ammoMode])) return;
   const al = el('ammo-mode-list');
   if (al) {
     al.innerHTML = '';
@@ -588,6 +653,10 @@ function renderMenu() {
     const ab = el('ammo-brief');
     if (ab) ab.textContent = AMMO_MODES[store.ammoMode].desc;
   }
+}
+
+function renderVehiclePanel() {
+  if (!menuPanelChanged('vehicles', [store.startMode, store.vehicle])) return;
   const vl = el('vehicle-list');
   if (vl) {
     vl.innerHTML = '';
@@ -604,11 +673,19 @@ function renderMenu() {
           renderMenu();
           refreshMenuPreview();
           scrollMenuSelection();
-          menuSay(`已选择${v.name}`);
+          menuSay(v.name);
       };
       vl.appendChild(b);
     }
   }
+}
+
+function renderMenu() {
+  syncStartModeWithTab();
+  renderPlanePanel();
+  renderMissionPanel();
+  renderAmmoPanel();
+  renderVehiclePanel();
 
   // 从「汽车」Tab 直接点开始即坐进驾驶座；点「飞机」Tab 恢复飞行开局
   const startBtn = el('start-btn');
@@ -640,14 +717,13 @@ function renderMenu() {
   document.querySelector('.menu-tab[data-tab="multiplayer"]')?.classList.toggle('locked', !isUnlocked(store, 'features', 'mp'));
 }
 
-/** 未选中飞机/汽车 Tab 时隐藏右下角开始按钮，并提示先选开局类型 */
+/** 开始入口常驻底栏：任意 Tab 配好选项后都能直接起飞，无需退回飞机/汽车页 */
 function updateLaunchStart() {
   syncStartModeWithTab();
-  const canLaunch = activeMenuTab === 'planes' || activeMenuTab === 'vehicles';
   const btn = el('start-btn'), hint = el('launch-hint'), sum = el('launch-summary');
-  if (btn) { btn.classList.toggle('hidden', !canLaunch); btn.disabled = !canLaunch; }
-  if (hint) hint.classList.toggle('hidden', canLaunch);
-  if (sum) sum.classList.toggle('hidden', !canLaunch);
+  if (btn) { btn.classList.remove('hidden'); btn.disabled = false; }
+  if (hint) hint.classList.add('hidden');
+  if (sum) sum.classList.remove('hidden');
 }
 
 /** 起飞栏显示当前飞行配置摘要，避免进入游戏前还要逐个 Tab 核对 */
@@ -751,10 +827,42 @@ function renderLiveryRow() {
       hangar.setLivery(lv.id);
       if (aircraft) applyLivery(aircraft, lv.id);
       renderLiveryRow();
-      menuSay(`已选择${lv.name}涂装`);
+      menuSay('已选择涂装');
     };
     box.appendChild(b);
   }
+}
+
+/* ---------- 本地飞行记录本（最近 10 次，持久化到 localStorage） ---------- */
+const LOGBOOK_KEY = 'xiaomao-airport-logbook-v1';
+function loadLogbook() {
+  try { const a = JSON.parse(localStorage.getItem(LOGBOOK_KEY)); return Array.isArray(a) ? a : []; }
+  catch (_) { return []; }
+}
+function saveLogbook(summary, stars, crashed) {
+  if (!summary) return;
+  const entry = {
+    date: summary.date || new Date().toISOString().slice(0, 10),
+    plane: summary.planeName || '—',
+    mission: summary.missionName || '—',
+    duration: Math.round(summary.duration || 0),
+    distanceKm: summary.distanceKm || 0,
+    stars: crashed ? 0 : stars,
+    grade: crashed ? 'D' : (summary.grade || '—'),
+    crashed: !!crashed
+  };
+  try { localStorage.setItem(LOGBOOK_KEY, JSON.stringify([entry, ...loadLogbook()].slice(0, 10))); }
+  catch (_) {}
+}
+function renderLogbook() {
+  const host = el('logbook-list');
+  if (!host) return;
+  const list = loadLogbook();
+  host.innerHTML = list.length
+    ? list.map(e => `<div class="logbook-row"><span>${String(e.date || '').slice(5)} · ${e.plane} · ${e.mission}</span>` +
+        `<b>${e.crashed ? '坠毁 D' : `${'★'.repeat(e.stars || 0)}${'☆'.repeat(3 - (e.stars || 0))} · ${e.grade}`}</b>` +
+        `<small>${Math.floor((e.duration || 0) / 60)}分${Math.round((e.duration || 0) % 60)}秒 · ${e.distanceKm || 0}公里</small></div>`).join('')
+    : '<div class="logbook-empty">还没有飞行记录，完成一次飞行后会自动记入最近成绩。</div>';
 }
 
 /* ---------- 成就徽章 ---------- */
@@ -776,8 +884,10 @@ function renderBadgeWall() {
     box.appendChild(item);
   }
   updateBadgeCount();
+  renderLogbook();
 }
 
+let badgeVoiceAt = 0;
 function toastBadge(badge) {
   const old = document.querySelector('.badge-toast');
   if (old) old.remove();
@@ -793,7 +903,11 @@ function toastBadge(badge) {
     document.body.appendChild(t);
   }
   setTimeout(() => t.remove(), 3600);
-  voice.say(`获得徽章，${badge.name}`, { priority: true });
+  // 徽章播报排在起飞短句之后，并逐条排队，避免开局语音被立即打断或多枚徽章互相截音
+  const now = performance.now();
+  badgeVoiceAt = Math.max(now + 1100, badgeVoiceAt + 1400);
+  const delay = Math.round(badgeVoiceAt - now);
+  setTimeout(() => voice.say(`获得徽章，${badge.name}`, { priority: true }), delay);
 }
 
 /** 检查并广播新解锁的成就 */
@@ -1042,8 +1156,8 @@ function selectView(id) {
 
 function updateSpecs(p) {
   setPreviewSpecs(['翼展', '机长', '巡航', '起飞速度'], [
-    `${p.wingspan} m`, `${p.length} m`,
-    `${Math.round(p.vCruise * 1.94384)} kt`, `${Math.round(p.vRotate * 1.94384)} kt`
+    `${p.wingspan} 米`, `${p.length} 米`,
+    `${Math.round(p.vCruise * 1.94384)} 节`, `${Math.round(p.vRotate * 1.94384)} 节`
   ]);
 }
 
@@ -1132,7 +1246,7 @@ function refreshMenuPreview(force = false) {
     const w = WEATHER_PRESETS[store.weather] || WEATHER_PRESETS.clear;
     const h = `${String(store.hour).padStart(2, '0')}:00`;
     setPreviewSpecs(['地图', '天气 · 时刻', '机场', '范围'], [
-      m.name, `${w.name} · ${h}`, `${world?.map?.airports?.length || 2} 座`, '64 km'
+      m.name, `${w.name} · ${h}`, `${world?.map?.airports?.length || 2} 座`, '64 公里'
     ], '🗺 环境实时沙盘');
     stageLoading(`正在装载 ${m.name} · ${w.name}…`, hangar.showPreview('maps', {
       map: m, weather: store.weather, hour: store.hour
@@ -1152,11 +1266,6 @@ function refreshMenuPreview(force = false) {
 
 /* ---------- 任务与阶段 ---------- */
 function startMission(spawn = null, planeId = null) {
-  if (phase === 'menu' && !mp?.active && activeMenuTab !== 'planes' && activeMenuTab !== 'vehicles') {
-    updateLaunchStart();
-    showAlert('请先选择「飞机」或「汽车」Tab 再开始', 1800);
-    return;
-  }
   const planeConfig = PLANES.find(p => p.id === (planeId || store.plane)) || PLANES[0];
   const missionConfig = MISSIONS.find(m => m.id === store.mission) || MISSIONS[0];
   const mode = MODES[store.mode] || MODES.L1;
@@ -1334,6 +1443,9 @@ function startMission(spawn = null, planeId = null) {
     rings: [],
     ringIndex: 0,
     delivered: false,
+    fireProgress: 0,
+    fireExtinguished: false,
+    fireWarned: false,
     landedOnce: false,
     touchdownVS: 0,
     autoGearTimer: 0,
@@ -1343,6 +1455,9 @@ function startMission(spawn = null, planeId = null) {
     takeoffSpeed: 0,
     maxAlt: 0
   };
+
+  waterFx?.dispose(); waterFx = null;
+  airdrop?.dispose(); airdrop = null;
 
   // 按任务布置航标
   const ap = home;
@@ -1376,12 +1491,14 @@ function startMission(spawn = null, planeId = null) {
       world.addRing(ap.x + 160, 340, ap.z - 1400, 'turn')
     ];
     world.addDropZone(ap.x + 700, ap.z - 1500);
+    airdrop = new AirdropSystem(scene, () => guideSay('物资包已安全落地', true));
   } else if (missionConfig.kind === 'fire') {
     missionState.rings = [
       world.addRing(ap.x - 70, 320, ap.z - 700, 'climb'),
       world.addRing(ap.x + 160, 340, ap.z - 1400, 'turn')
     ];
     world.addFireZone(ap.x - 700, ap.z - 1600);
+    waterFx = new WaterDropFX(scene);
   } else if (missionConfig.kind === 'crosswind') {
     missionState.rings = [
       world.addRing(ap.x, 300, ap.z - 800, 'climb'),
@@ -1458,12 +1575,8 @@ function startMission(spawn = null, planeId = null) {
     ac.root.add(landingSpot, landingSpot.target);
     setLoading(100, '起飞！');
     setTimeout(() => show('loading', false), 180);
-    const kind = missionConfig.kind;
-    const dest = kind === 'cross' ? world.map.airports[1] : null;
-    const opening = kind === 'cross'
-      ? `${planeConfig.name}，前往${dest.name}`
-      : `${planeConfig.name}，准备起飞`;
-    if (phase === 'flying') voice.say(opening, { priority: true });
+    // 起飞播报只用已预热的单条短句，避免多段拼接带来的首播延迟与句间空白
+    if (phase === 'flying') voice.say('准备起飞', { priority: true });
     if (mp?.active && phase === 'flying') {
       if (mp.role === 'host') mp.setupHost({ planeId: mp.guestPlaneId || store.plane, mode: mpMode });
       else mp.setupGuest({ planeId: store.plane });
@@ -1592,15 +1705,54 @@ function updateMission(dt) {
     return;
   }
 
-  // 空投 / 灭火任务目标
+  // 空投救援：低空经过投放区即投出物资包，物资包开伞飘向目标区并落地
   if (ms.mission.kind === 'rescue' && !ms.delivered) {
     const dz = world.dropZone?.position;
-    if (dz && s.pos.y < 240 && Math.hypot(s.pos.x - dz.x, s.pos.z - dz.z) < 100) {
+    if (dz && s.pos.y - world.groundHeight(s.pos.x, s.pos.z) < 240
+      && Math.hypot(s.pos.x - dz.x, s.pos.z - dz.z) < 100) {
       ms.delivered = true;
+      const heavy = c.role === 'transport';
+      airdrop?.spawn(s.pos, { x: dz.x, y: dz.y, z: dz.z }, heavy);
       world.dropZone.visible = false;
-      guideSay('投送完成，返航降落', true);
-      ms.rings.push(world.addRing(home.x, 210, home.z - 2760, 'approach'));
-      ms.rings.push(world.addRing(home.x, 70, home.z - 1200, 'final'));
+      guideSay(heavy ? '满载物资已投放，返航降落' : '物资已投放，返航降落', true);
+      const homeAirport = world.map.airports[0];
+      ms.rings.push(world.addRing(homeAirport.x, 210, homeAirport.z - 2760, 'approach'));
+      ms.rings.push(world.addRing(homeAirport.x, 70, homeAirport.z - 1200, 'final'));
+    }
+  }
+
+  // 森林灭火：灭火专机 / 运输机低空低速掠过火场持续洒水，扑灭后额外奖励 1 星
+  if (ms.mission.kind === 'fire' && !ms.fireExtinguished) {
+    const fz = world.fireZone?.position;
+    if (fz) {
+      const dist = Math.hypot(s.pos.x - fz.x, s.pos.z - fz.z);
+      const agl = s.pos.y - world.groundHeight(s.pos.x, s.pos.z);
+      if (dist < 150 && agl < 180 && s.speed < 125) {
+        if (c.role !== 'transport') {
+          if (!ms.fireWarned) {
+            ms.fireWarned = true;
+            guideSay('本机型无洒水能力，请换用灭火专机或运输机', true);
+          }
+        } else {
+          const prevStep = Math.floor((ms.fireProgress || 0) / 25);
+          ms.fireProgress = Math.min(100, (ms.fireProgress || 0) + dt * 26);
+          world.setFireIntensity(1 - ms.fireProgress / 100);
+          waterFx?.emit(dt, s.pos, fz);
+          const nextStep = Math.floor(ms.fireProgress / 25);
+          if (nextStep > prevStep) {
+            if (ms.fireProgress >= 100) {
+              ms.fireExtinguished = true;
+              guideSay('火势已扑灭，返航降落', true);
+              showAlert('🔥 火场已扑灭 · 结算额外奖励 1 颗星', 3200);
+              const homeAirport = world.map.airports[0];
+              ms.rings.push(world.addRing(homeAirport.x, 210, homeAirport.z - 2760, 'approach'));
+              ms.rings.push(world.addRing(homeAirport.x, 70, homeAirport.z - 1200, 'final'));
+            } else {
+              guideSay(`洒水中，火势已控制 ${Math.round(ms.fireProgress)}%`, true);
+            }
+          }
+        }
+      }
     }
   }
 
@@ -1718,10 +1870,11 @@ function onLanded(result) {
   if (stars === 3) store.stats.perfect += 1;
   save(store);
   awardAchievements();
+  const vsTxt = `下沉 ${Math.abs(vs).toFixed(1)} 米/秒`;
   const detail = result.hard
-    ? '重着陆，评分一星，请重试'
-    : stars === 3 ? '平稳接地，评级三星'
-      : '安全落地，评级二星';
+    ? `重着陆（${vsTxt}），着陆一星，请重试`
+    : stars === 3 ? `平稳接地（${vsTxt}），着陆三星`
+      : `安全落地（${vsTxt}），着陆二星`;
   guideSay(detail, true);
   voice.chime(result.hard ? 'warn' : 'win');
 }
@@ -1747,12 +1900,13 @@ function triggerCrash(reason = '') {
   if (aircraft) aircraft.root.visible = false;
   lastSummary = logSummary(flightLog, { stars: 0, crashed: true });
   const crashSummary = renderResultStats(lastSummary, true);
+  saveLogbook(crashSummary, 0, true);
   const csEl = el('crash-summary');
   if (csEl) csEl.innerHTML =
     `<span>时长 ${Math.floor(crashSummary.duration / 60)}分${Math.round(crashSummary.duration % 60)}秒</span>` +
-    `<span>最高 ${crashSummary.maxAlt} m</span>` +
-    `<span>航程 ${crashSummary.distanceKm} km</span>` +
-    `<span class="summary-grade">评级 ${crashSummary.grade}</span>`;
+    `<span>最高 ${crashSummary.maxAlt} 米</span>` +
+    `<span>航程 ${crashSummary.distanceKm} 公里</span>` +
+    `<span class="summary-grade">综合评级 ${crashSummary.grade}</span>`;
   const cstEl = el('crash-stats');
   if (cstEl) cstEl.innerHTML = '';
   show('crash-flash', true);
@@ -1810,17 +1964,20 @@ function finishMission() {
   let stars = ms.earnedStars || 2;
   if (ms.mission.kind === 'free') stars = Math.max(1, Math.min(3, Math.ceil((ms.explored || 0) / 4)));
   if (ms.mission.kind === 'rescue' && !ms.delivered) stars = 1;
+  if (ms.mission.kind === 'fire' && ms.fireExtinguished) stars = Math.min(3, stars + 1);
   store.stars = store.stars + stars;
   save(store);
   el('result-title').textContent = stars === 3 ? '太棒了，完美降落！' : '飞行完成！';
   el('result-stars').textContent = '★'.repeat(stars) + '☆'.repeat(3 - stars);
-  el('result-detail').textContent = `本次获得 ${stars} 颗星，累计 ${store.stars} 颗星。解锁更多机型和操作档位吧！`;
+  el('result-detail').textContent = `本次获得 ${stars} 颗星（着陆星级），累计 ${store.stars} 颗星。` +
+    (store.growthEnabled ? '解锁更多机型和操作档位吧！' : '继续练习，冲击更高综合飞行评级！');
   lastSummary = renderResultStats(logSummary(flightLog, { stars, crashed: false }), false);
+  saveLogbook(lastSummary, stars, false);
   el('result-summary').innerHTML =
     `<span>时长 ${Math.floor(lastSummary.duration / 60)}分${Math.round(lastSummary.duration % 60)}秒</span>` +
-    `<span>最高 ${lastSummary.maxAlt} m</span>` +
-    `<span>最快 ${lastSummary.maxSpeedKnots} kt</span>` +
-    `<span>航程 ${lastSummary.distanceKm} km</span>`;
+    `<span>最高 ${lastSummary.maxAlt} 米</span>` +
+    `<span>最快 ${lastSummary.maxSpeedKnots} 节</span>` +
+    `<span>航程 ${lastSummary.distanceKm} 公里</span>`;
   show('result', true);
   renderMenu();
 }
@@ -1974,16 +2131,28 @@ function updateAdvancedHUD() {
     el('ap-alt').classList.toggle('active', ap.on && ap.alt);
     el('ap-spd').classList.toggle('active', ap.on && ap.spd);
     el('ap-targets').textContent = ap.on
-      ? `航向 ${String(Math.round(ap.targetHdg)).padStart(3, '0')}° · 高度 ${Math.round(ap.targetAlt)}m · ${Math.round(ap.targetSpd * 1.94384)}kt`
+      ? `航向 ${String(Math.round(ap.targetHdg)).padStart(3, '0')}° · 高度 ${Math.round(ap.targetAlt)} 米 · ${Math.round(ap.targetSpd * 1.94384)} 节`
       : '自驾 关 · 全手动';
   }
   const ils = flight.ils;
   const panel = el('ils-panel');
   panel.classList.toggle('hidden', !ils?.active);
   if (ils?.active) {
-    el('ils-dist').textContent = `${(ils.dist / 1000).toFixed(1)} km`;
+    el('ils-dist').textContent = `${(ils.dist / 1000).toFixed(1)} 公里`;
     el('ils-loc').style.left = `${(50 + ils.loc * 44).toFixed(1)}%`;
     el('ils-gs').style.left = `${(50 + ils.gs * 44).toFixed(1)}%`;
+  }
+  const wind = flight.wind, windEl = el('wind-readout');
+  if (wind && windEl) {
+    const wspd = Math.hypot(wind.x, wind.z);
+    if (wspd < 0.05) {
+      windEl.textContent = '风况 · 静风';
+    } else {
+      const yaw = flight.yaw || 0;
+      const tail = wind.x * (-Math.sin(yaw)) + wind.z * (-Math.cos(yaw));
+      const cross = wind.x * Math.cos(yaw) + wind.z * (-Math.sin(yaw));
+      windEl.textContent = `风况 ${wspd.toFixed(1)} 米/秒 · ${tail >= 0 ? '顺风' : '逆风'} ${Math.abs(tail).toFixed(1)} · 侧风 ${Math.abs(cross).toFixed(1)} ${cross >= 0 ? '→' : '←'}`;
+    }
   }
 }
 
@@ -2018,20 +2187,51 @@ function toggleAP(axis) {
 let parentQuestion = null;
 
 /** 切到「家长」Tag 或离开时重新上锁：每次展示设置都需先答对算术题 */
+let parentHoldDone = false;
+let parentHoldTimer = null;
+
+/** 家长门禁：算术题（默认）/ 长按 1.2 秒 + 算术 / 自定义问题 */
 function openParentGate() {
-  const a = 3 + Math.floor(Math.random() * 8);
-  const b = 2 + Math.floor(Math.random() * 9);
-  parentQuestion = a + b;
-  el('parent-question').textContent = `请回答：${a} + ${b} = ？`;
-  el('parent-answer').value = '';
-  el('parent-gate-hint').textContent = '答对后可调整档位、全解锁、成长加分与重置进度；切走再回来需重新答题';
+  parentHoldDone = false;
+  const mode = store.parentGateMode || 'math';
+  const input = el('parent-answer');
+  if (mode === 'custom' && store.parentCustomQuestion && store.parentCustomAnswer) {
+    parentQuestion = null;
+    el('parent-question').textContent = store.parentCustomQuestion;
+    input.type = 'text';
+    input.placeholder = '输入答案';
+    el('parent-ok').textContent = '确认答案';
+    el('parent-gate-hint').textContent = '答对后可调整档位、全解锁、成长加分与重置进度；切走再回来需重新答题';
+  } else {
+    const a = 3 + Math.floor(Math.random() * 8);
+    const b = 2 + Math.floor(Math.random() * 9);
+    parentQuestion = a + b;
+    el('parent-question').textContent = `请回答：${a} + ${b} = ？`;
+    input.type = 'number';
+    input.placeholder = '输入答案';
+    el('parent-ok').textContent = mode === 'hold' ? '长按确认答案' : '确认答案';
+    el('parent-gate-hint').textContent = mode === 'hold'
+      ? '本档位需答对算术题并长按「长按确认答案」1.2 秒；切走再回来需重新答题'
+      : '答对后可调整档位、全解锁、成长加分与重置进度；切走再回来需重新答题';
+  }
+  input.value = '';
   el('parent-gate').classList.remove('hidden');
   el('parent-controls').classList.add('hidden');
-  setTimeout(() => el('parent-answer')?.focus(), 80);
+  setTimeout(() => input?.focus(), 80);
 }
 
 el('parent-ok').onclick = () => {
-  if (Number(el('parent-answer').value) === parentQuestion) {
+  if ((store.parentGateMode || 'math') === 'hold' && !parentHoldDone) {
+    showAlert('请按住「长按确认答案」1.2 秒');
+    return;
+  }
+  parentHoldDone = false;
+  const mode = store.parentGateMode || 'math';
+  const raw = String(el('parent-answer').value).trim();
+  const ok = mode === 'custom' && parentQuestion === null
+    ? (raw.length > 0 && raw === String(store.parentCustomAnswer || '').trim())
+    : (raw !== '' && Number(raw) === parentQuestion);
+  if (ok) {
     el('parent-gate').classList.add('hidden');
     el('parent-controls').classList.remove('hidden');
     el('setting-mode').value = store.mode;
@@ -2039,6 +2239,10 @@ el('parent-ok').onclick = () => {
     el('setting-volume').value = String(store.volume);
     el('setting-unlock-all').checked = !!store.unlockAll;
     el('setting-growth').checked = !!store.growthEnabled;
+    el('setting-gate-mode').value = mode;
+    el('setting-gate-question').value = store.parentCustomQuestion || '';
+    el('setting-gate-answer').value = store.parentCustomAnswer || '';
+    el('parent-custom-gate').classList.toggle('hidden', mode !== 'custom');
     disarmReset();
     renderGrowthPanel();
     sfx.cue('ui');
@@ -2049,8 +2253,28 @@ el('parent-ok').onclick = () => {
     el('parent-answer')?.focus();
   }
 };
+el('parent-ok').addEventListener('pointerdown', () => {
+  if ((store.parentGateMode || 'math') !== 'hold') return;
+  clearTimeout(parentHoldTimer);
+  const b = el('parent-ok');
+  b.classList.add('holding');
+  parentHoldTimer = setTimeout(() => {
+    b.classList.remove('holding');
+    parentHoldDone = true;
+    b.click();
+  }, 1200);
+});
+for (const t of ['pointerup', 'pointercancel', 'pointerleave']) {
+  el('parent-ok').addEventListener(t, () => {
+    clearTimeout(parentHoldTimer);
+    el('parent-ok').classList.remove('holding');
+  });
+}
 el('parent-answer').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') el('parent-ok').click();
+  if (e.key === 'Enter' && (store.parentGateMode || 'math') !== 'hold') el('parent-ok').click();
+});
+el('setting-gate-mode')?.addEventListener('change', () => {
+  el('parent-custom-gate')?.classList.toggle('hidden', el('setting-gate-mode').value !== 'custom');
 });
 
 /** 家长成长面板：阶段进度、加分、积分兑换与记录 */
@@ -2128,6 +2352,17 @@ function saveParentSettings() {
   store.volume = Number(el('setting-volume').value);
   store.unlockAll = !!el('setting-unlock-all')?.checked;
   store.growthEnabled = !!el('setting-growth')?.checked;
+  const gateMode = el('setting-gate-mode')?.value || 'math';
+  const q = (el('setting-gate-question')?.value || '').trim();
+  const a = (el('setting-gate-answer')?.value || '').trim();
+  if (gateMode === 'custom' && (!q || !a)) {
+    showAlert('自定义门禁需要同时填写问题与答案，已保留原门禁强度');
+    el('setting-gate-mode').value = store.parentGateMode || 'math';
+  } else {
+    store.parentGateMode = gateMode;
+    store.parentCustomQuestion = q;
+    store.parentCustomAnswer = a;
+  }
   if (growthActive(store)) sanitizeSelection(store);
   voice.volume = store.volume;
   sfx.setVolume(store.volume);
@@ -2285,7 +2520,8 @@ function pauseGame(reason = 'manual') {
   cockpit?.clearHeldInputs();
   if (reason === 'manual') {
     el('pause-info').textContent =
-      `${world.map.name} · ${WEATHER_PRESETS[store.weather]?.name || ''} · ${hourLabel(store.hour)} · 海拔 ${Math.round(flight.pos.y)} m · 速度 ${Math.round(flight.speed * 3.6)} km/h`;
+      `${world.map.name} · ${WEATHER_PRESETS[store.weather]?.name || ''} · ${hourLabel(store.hour)} · 海拔 ${Math.round(flight.pos.y)} 米 · 速度 ${Math.round(flight.speed * 3.6)} 公里/小时` +
+      (mp?.active ? ` · ${net.transport === 'relay' ? '联机中继模式' : '联机直连模式'}` : '');
     show('pause-modal', true);
   }
 }
@@ -2438,7 +2674,7 @@ el('btn-missile').addEventListener('pointerdown', (e) => {
   if (missiles.fire(flight)) {
     sfx.cue('missile');
     voice.subtitle(missiles.lastLock ? '锁定目标 · 导弹发射' : '导弹发射 · 未锁定');
-    if (!missiles.lastLock) showAlert('目标太远，靠近到 1.3 km 内再发射', 1400);
+    if (!missiles.lastLock) showAlert('目标太远，靠近到 1.3 公里内再发射', 1400);
     markEvent(flightLog, flightElapsed, '发射导弹');
     updateBoostMissileHUD();
   } else if (!missiles.unlimited && missiles.ammo <= 0) {
@@ -2477,7 +2713,7 @@ for (const type of ['pointerup', 'pointercancel', 'pointerleave']) {
 }
 window.addEventListener('blur', clearGunHold);
 
-// 反潜导弹：自由落体投放航弹（战斗机 / 运输机配备）
+// 投放航弹：自由落体无动力航弹（战斗机 / 运输机配备）
 el('btn-bomb')?.addEventListener('pointerdown', (e) => {
   e.preventDefault(); e.stopPropagation();
   voice.unlock();
@@ -2485,8 +2721,8 @@ el('btn-bomb')?.addEventListener('pointerdown', (e) => {
   if (phase !== 'flying' || !flight || !missiles || !aircraftLoadout(flight.config).bomb || crashed) return;
   if (missiles.dropBomb(flight)) {
     sfx.cue('throw');
-    voice.subtitle('反潜导弹已投放');
-    markEvent(flightLog, flightElapsed, '投放反潜导弹');
+    voice.subtitle('航弹已投放');
+    markEvent(flightLog, flightElapsed, '投放航弹');
     updateBoostMissileHUD();
   }
 });
@@ -3120,8 +3356,15 @@ function updateEnemyArrows() {
   const root = el('enemy-indicators'), layer = el('enemy-arrow-layer'), chip = el('enemy-count-chip');
   if (!root || !layer || !chip) return;
   const show = !!enemy && (phase === 'flying' || phase === 'ground');
-  root.classList.toggle('hidden', !show);
-  if (!show) { enemyArrowSig = ''; return; }
+  if (!show) {
+    root.classList.add('hidden');
+    enemyArrowSig = '';
+    enemyArrowsTick = 0;
+    return;
+  }
+  // 每 3 帧更新一次箭头坐标与距离文本，隐藏/显示仍立即生效
+  if (enemyArrowsTick++ % 3 !== 0) return;
+  root.classList.remove('hidden');
   const live = enemy.fighters.filter(f => f.alive && f.spawnDelay <= 0);
   const ids = live.map(f => f.id).join(',');
   if (ids !== enemyArrowSig) {
@@ -3167,7 +3410,7 @@ function updateEnemyArrows() {
     const dist = Math.hypot(dx, f.pos.y - cam.y, dz);
     node.classList.toggle('near', dist < 700);
     const dEl = node.querySelector('.ea-dist');
-    const dTxt = dist >= 1000 ? `${(dist / 1000).toFixed(1)}km` : `${Math.round(dist)}m`;
+    const dTxt = dist >= 1000 ? `${(dist / 1000).toFixed(1)}公里` : `${Math.round(dist)}米`;
     if (dEl && dEl.textContent !== dTxt) dEl.textContent = dTxt;
   }
 }
@@ -3228,7 +3471,7 @@ function populateNavSelectors() {
         const o = document.createElement('option');
         o.value = String(i);
         const d = Math.round(Math.hypot(s.x - fp.x, s.z - fp.z));
-        o.textContent = `${s.name} · ${(d / 1000).toFixed(1)}km`;
+        o.textContent = `${s.name} · ${(d / 1000).toFixed(1)}公里`;
         fsSel.appendChild(o);
       });
     }
@@ -3744,8 +3987,8 @@ window.addEventListener('keydown', (e) => {
     if (mp?.active && mp.role === 'guest') mp.queueGuestAction('bomb');
     else if (flight && missiles && aircraftLoadout(flight.config).bomb && missiles.dropBomb(flight)) {
       sfx.cue('throw');
-      voice.subtitle('反潜导弹已投放');
-      markEvent(flightLog, flightElapsed, '投放反潜导弹');
+      voice.subtitle('航弹已投放');
+      markEvent(flightLog, flightElapsed, '投放航弹');
       updateBoostMissileHUD();
     }
     return;
@@ -3944,12 +4187,20 @@ bindTap('gyro-flip-btn', () => {
 });
 
 /* ---------- 双人联机：纯前端 P2P（Trystero）+ 主机权威同步 ---------- */
+let lastMpChannelToast = '';
 function mpSetStatus(text, level = '') {
   const s = el('mp-status');
   if (!s) return;
   s.textContent = text;
   s.classList.toggle('ok', level === 'ok');
   s.classList.toggle('warn', level === 'warn');
+  // 飞行中不再显示联机芯片，仅在通道状态变化时给一条短暂中文提示
+  if ((text === '已通过中继连接队友' || text === '已连接队友') && text !== lastMpChannelToast) {
+    lastMpChannelToast = text;
+    if (phase === 'flying') {
+      showAlert(text === '已通过中继连接队友' ? '中继模式 · 已自动降频保证流畅' : '已直连队友 · 联机就绪', 2600);
+    }
+  }
 }
 
 function mpDisableGyro() {
@@ -4190,6 +4441,7 @@ async function mpStartGame() {
 function mpStop() {
   net.close();
   mp?.reset();
+  lastMpChannelToast = '';
   applyMpRenderBudget(false);
   show('mp-hud', false);
   mpSetStatus('已退出房间，可继续单人飞行');
@@ -4327,35 +4579,6 @@ function updateMenuScale() {
    iOS/Android 旋转与 PWA 独立窗口横屏冷启动时，window.innerWidth/innerHeight、
    visualViewport、resize 事件和 CSS 布局往往不同步；以实际可见表面为准同步
    --full-w/--full-h，让所有全屏层与 WebGL 绘制缓冲、相机宽高比始终一致。 */
-const isStandalonePwa = () =>
-  Boolean(window.matchMedia?.('(display-mode: standalone)').matches ||
-    window.matchMedia?.('(display-mode: fullscreen)').matches ||
-    window.matchMedia?.('(display-mode: minimal-ui)').matches ||
-    navigator.standalone === true);
-
-function measureVisibleViewport() {
-  const root = document.documentElement;
-  const vv = window.visualViewport;
-  // 不能读 #app.clientWidth/Height：它受 --full-w/--full-h 影响，会导致旋转后尺寸粘滞在旧值
-  const layoutW = Math.max(root.clientWidth || 0, window.innerWidth || 0);
-  const layoutH = Math.max(root.clientHeight || 0, window.innerHeight || 0);
-  let w = Math.max(layoutW, vv ? vv.width + Math.max(0, vv.offsetLeft || 0) : 0);
-  let h = Math.max(layoutH, vv ? vv.height + Math.max(0, vv.offsetTop || 0) : 0);
-  // 桌面快捷网页（PWA standalone）：部分 Android/WebView 横屏冷启动时布局视口
-  // 少算底部系统栏高度，而 WebView 表面仍绘制到整屏，菜单下方就露出背景色块。
-  // 仅独立窗口模式以屏幕尺寸兜底，普通浏览器标签页绝不拿 screen 尺寸放大画布。
-  if (isStandalonePwa()) {
-    const sw = screen.width || 0, sh = screen.height || 0;
-    const long = Math.max(sw, sh), short = Math.min(sw, sh);
-    const landscape = w >= h;
-    const targetW = landscape ? long : short;
-    const targetH = landscape ? short : long;
-    if (targetW > w && targetW <= w * 1.5) w = targetW;
-    if (targetH > h && targetH <= h * 1.5) h = targetH;
-  }
-  return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) };
-}
-
 function applyViewportMetrics() {
   const { w, h } = measureVisibleViewport();
   const root = document.documentElement;
@@ -4651,6 +4874,11 @@ function tick(now) {
         awardAchievements();
       }
       updateMission(dt);
+      waterFx?.update(dt);
+      airdrop?.update(dt);
+      if (missionState?.mission?.kind === 'fire' && missionState.fireProgress > 0 && !missionState.fireExtinguished) {
+        el('phase-banner').textContent = `FIRE FIGHTING · 火势已控制 ${Math.round(missionState.fireProgress)}%`;
+      }
       sampleFlight(flightLog, flightElapsed, flight);
       const missionPhase = missionState?.phase;
       if (missionPhase && missionPhase !== flightLog.lastPhase) {
@@ -4909,6 +5137,19 @@ window.__setFlight = (x, y, z, speed = 120) => {
   flight.vel.set(0, 0, -speed);
   return 'ok';
 };
+window.__zoneDebug = () => ({
+  fire: world.fireZone?.position?.toArray?.().map(Math.round) || null,
+  fireIntensity: world.fireZoneState?.intensity ?? null,
+  drop: world.dropZone?.position?.toArray?.().map(Math.round) || null,
+  airdropPacks: airdrop?.packs?.length || 0,
+  waterDrops: waterFx?.drops?.filter(d => d.life > 0).length || 0,
+  mission: missionState ? {
+    kind: missionState.mission?.kind,
+    fireProgress: missionState.fireProgress,
+    fireExtinguished: missionState.fireExtinguished,
+    delivered: missionState.delivered
+  } : null
+});
 window.__flightDebug = () => flight ? {
   phase: missionState?.phase,
   onGround: flight.onGround,

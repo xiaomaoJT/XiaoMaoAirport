@@ -263,6 +263,7 @@ export class World {
     this._citySpecs = [];
     this.dropZone = null;
     this.fireZone = null;
+    this.fireZoneState = null;
     this.explorerRings = [];
     this.loadedScenery = new Set();
     this.supportHolders = [];
@@ -1841,6 +1842,7 @@ export class World {
     this.animated = [];
     if (this.dropZone) { this.root.remove(this.dropZone); this.dropZone = null; }
     if (this.fireZone) { this.root.remove(this.fireZone); this.fireZone = null; }
+    this.fireZoneState = null;
     for (const r of this.explorerRings) this.root.remove(r);
     this.explorerRings = [];
   }
@@ -1917,6 +1919,7 @@ export class World {
   addFireZone(x, z) {
     const g = new THREE.Group();
     g.position.set(x, terrainHeight(x, z), z);
+    const flames = [];
     for (let i = 0; i < 9; i++) {
       const flame = new THREE.Mesh(
         new THREE.ConeGeometry(18 + (i % 3) * 6, 46 + (i % 4) * 14, 7),
@@ -1924,6 +1927,7 @@ export class World {
       );
       flame.position.set((i - 4) * 32, 26, ((i * 53) % 70 - 35));
       g.add(flame);
+      flames.push(flame);
     }
     const smoke = new THREE.Mesh(
       new THREE.CylinderGeometry(10, 34, 180, 14),
@@ -1933,7 +1937,24 @@ export class World {
     g.add(smoke);
     this.root.add(g);
     this.fireZone = g;
+    this.fireZoneState = { x, z, intensity: 1, flames, smoke };
     return g;
+  }
+
+  /** 按洒水进度（1 → 0）实时缩小火苗、淡化烟柱，扑灭后隐藏火场 */
+  setFireIntensity(ratio) {
+    const st = this.fireZoneState;
+    if (!st) return;
+    const v = Math.max(0, Math.min(1, ratio));
+    st.intensity = v;
+    for (const f of st.flames) {
+      f.visible = v > 0.01;
+      f.scale.y = Math.max(0.05, v);
+    }
+    if (st.smoke) {
+      st.smoke.visible = v > 0.01;
+      st.smoke.material.opacity = 0.22 * v;
+    }
   }
 
   /* ---------- 每帧更新 ---------- */

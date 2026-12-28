@@ -125,9 +125,9 @@ export function exportReportPNG(summary) {
   // 四项核心数据
   const stats = [
     ['飞行时长', `${Math.floor(summary.duration / 60)} 分 ${Math.round(summary.duration % 60)} 秒`],
-    ['最高高度', `${summary.maxAlt} m`],
-    ['最高速度', `${summary.maxSpeedKnots} kt`],
-    ['飞行距离', `${summary.distanceKm} km`]
+    ['最高高度', `${summary.maxAlt} 米`],
+    ['最高速度', `${summary.maxSpeedKnots} 节`],
+    ['飞行距离', `${summary.distanceKm} 公里`]
   ];
   stats.forEach(([label, val], i) => {
     const x = 46 + (i % 2) * 440, y = 286 + Math.floor(i / 2) * 82;

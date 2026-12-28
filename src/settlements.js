@@ -6,7 +6,7 @@ import { QUALITY_PRESET } from './device.js';
  *
  * 全部使用 Mint CC0 真实建筑 GLB（Meshopt + WebP 压缩），按「集群」用 InstancedMesh
  * 批量渲染：每个集群 1~4 个 draw call，仅渲染相机附近集群，兼顾精致与流畅。
- * 每栋建筑注册为统一三阶段可打击目标：反潜导弹命中即着火，继续轰炸则塌陷成焦黑残骸。
+ * 每栋建筑注册为统一三阶段可打击目标：投放航弹命中即着火，继续轰炸则塌陷成焦黑残骸。
  */
 const ASSETS = {
   tower: { url: './models/apartment-tower.glb', height: 78 },
