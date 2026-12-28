@@ -109,6 +109,7 @@ const store = Object.assign({
   startMode: 'plane',     // 'plane' | 'vehicle'：首页直接选汽车时从驾驶座开局
   vehicle: VEHICLES[0].id,
   controlMode: 'stick',   // 'stick' | 'gyro'：地面驾驶操控方式
+  gyroFlipX: false,       // 陀螺仪左右反向兜底开关（特殊机型方向上报异常时手动纠正）
   enemyEnabled: false,    // 敌军演习开关：开启后有敌机/敌兵进攻，并配僚机护航
   enemyLevel: 'normal',   // 敌军难度：easy / normal / hard
   ammoMode: 'easy',       // 弹药难度：easy 无限 / normal 空中密集补给 / hard 仅机场补给
@@ -3879,6 +3880,12 @@ function refreshControlModeUI() {
   }
   const authBtn = el('gyro-permission-btn');
   if (authBtn) authBtn.disabled = locked;
+  const flipBtn = el('gyro-flip-btn');
+  if (flipBtn) {
+    flipBtn.classList.toggle('active', !!store.gyroFlipX);
+    flipBtn.setAttribute('aria-pressed', String(!!store.gyroFlipX));
+    flipBtn.textContent = store.gyroFlipX ? '⇄ 左右反向：开' : '⇄ 左右反向：关';
+  }
   const toggle = el('gyro-toggle');
   if (toggle) {
     toggle.classList.toggle('hidden', locked || !((phase === 'ground' || phase === 'flying') && gyro.supported));
@@ -3924,6 +3931,15 @@ bindGestureClick('gyro-permission-btn', () => setControlMode('gyro'));
 bindTap('gyro-calibrate-btn', () => {
   gyro.calibrate();
   showAlert('🎯 已以当前握持姿态校准水平', 1400);
+  voice.chime('ok');
+});
+bindTap('gyro-flip-btn', () => {
+  store.gyroFlipX = !store.gyroFlipX;
+  gyro.setFlipX(store.gyroFlipX);
+  gyro.calibrate();
+  save(store);
+  refreshControlModeUI();
+  showAlert(store.gyroFlipX ? '⇄ 陀螺仪左右已反转' : '⇄ 陀螺仪左右已恢复默认', 1400);
   voice.chime('ok');
 });
 
@@ -4806,6 +4822,7 @@ const nextFrame = () => new Promise(r => {
 });
 
 async function init() {
+  gyro.setFlipX(!!store.gyroFlipX);
   // 陀螺仪存档恢复：Android/桌面可直接启用；iOS 需用户点击首页按钮授权
   if (store.controlMode === 'gyro' && gyro.supported && !gyro.needsPermission) gyro.enable();
   // 资源离线缓存：首次加载后写入 Cache Storage，刷新页面无需重下模型与贴图

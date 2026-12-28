@@ -1,18 +1,18 @@
 import assert from 'node:assert/strict';
 import { GyroController } from '../src/gyro.js';
 
-function setup({ secure = true, protocol = 'https:', permission = 'absent', rejectError = null, response = 'granted' } = {}) {
+function setup({ secure = true, protocol = 'https:', permission = 'absent', rejectError = null, response = 'granted', winOrientation = 0, screenAngle = 0, ua = 'NodeTest' } = {}) {
   const listeners = new Map();
   globalThis.window = {
     isSecureContext: secure,
     matchMedia: () => ({ matches: false }),
-    navigator: {},
+    navigator: { userAgent: ua, maxTouchPoints: 0 },
     addEventListener: (type, fn) => listeners.set(type, fn),
     removeEventListener: (type) => listeners.delete(type),
-    orientation: 0
+    orientation: winOrientation === null ? undefined : winOrientation
   };
   globalThis.location = { protocol };
-  globalThis.screen = { orientation: { angle: 0 } };
+  globalThis.screen = { orientation: { angle: screenAngle } };
   globalThis.DeviceOrientationEvent = class DeviceOrientationEvent {};
   window.DeviceOrientationEvent = globalThis.DeviceOrientationEvent;
   if (permission === 'present') {
@@ -83,6 +83,57 @@ function setup({ secure = true, protocol = 'https:', permission = 'absent', reje
   const g = new GyroController();
   assert.equal(await g.enable(), false);
   assert.match(g.message, /网址已是 HTTPS/);
+  cleanup();
+}
+
+// 6. iOS 16.4+ 横屏向左：screen.orientation.angle 与 window.orientation 相反，优先用 window.orientation
+{
+  const { listeners, cleanup } = setup({ winOrientation: 90, screenAngle: 270, ua: 'iPhone Safari' });
+  const g = new GyroController();
+  await g.enable();
+  listeners.get('deviceorientation')({ beta: 0, gamma: 0 });
+  listeners.get('deviceorientation')({ beta: -20, gamma: 0 });
+  assert.equal(g.angle, 90);
+  assert.ok(g.getInput().dx > 0, '横屏向右倾应向右滚转');
+  cleanup();
+}
+
+// 7. iOS 16.4+ 横屏向右：window.orientation=-90，向右倾仍应向右滚转
+{
+  const { listeners, cleanup } = setup({ winOrientation: -90, screenAngle: 90, ua: 'iPhone Safari' });
+  const g = new GyroController();
+  await g.enable();
+  listeners.get('deviceorientation')({ beta: 0, gamma: 0 });
+  listeners.get('deviceorientation')({ beta: 20, gamma: 0 });
+  assert.equal(g.angle, -90);
+  assert.ok(g.getInput().dx > 0, '横屏向右倾应向右滚转');
+  cleanup();
+}
+
+// 8. iOS 缺失 window.orientation 时，按 iOS 特征翻转 screen.orientation.angle
+{
+  const { listeners, cleanup } = setup({ winOrientation: null, screenAngle: 270, ua: 'iPhone Safari' });
+  const g = new GyroController();
+  await g.enable();
+  listeners.get('deviceorientation')({ beta: 0, gamma: 0 });
+  listeners.get('deviceorientation')({ beta: -20, gamma: 0 });
+  assert.equal(g.angle, 90);
+  assert.ok(g.getInput().dx > 0);
+  cleanup();
+}
+
+// 9. 特殊机型左右反向兜底开关
+{
+  const { listeners, cleanup } = setup({ winOrientation: 90, screenAngle: 270, ua: 'iPhone Safari' });
+  const g = new GyroController();
+  await g.enable();
+  listeners.get('deviceorientation')({ beta: 0, gamma: 0 });
+  listeners.get('deviceorientation')({ beta: -20, gamma: 0 });
+  assert.ok(g.getInput().dx > 0);
+  g.setFlipX(true);
+  assert.ok(g.getInput().dx < 0);
+  g.setFlipX(false);
+  assert.ok(g.getInput().dx > 0);
   cleanup();
 }
 

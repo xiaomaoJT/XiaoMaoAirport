@@ -28,6 +28,8 @@ export class GyroController {
     this.last = { dx: 0, dy: 0 };
     this.hasData = false;
     this.eventCount = 0;
+    this.angle = 0;
+    this.flipX = false;
     this._watchdog = null;
     this._onOrient = this._onOrient.bind(this);
   }
@@ -35,6 +37,29 @@ export class GyroController {
   _checkSecure() {
     if (typeof window === 'undefined') return true;
     return window.isSecureContext === true;
+  }
+
+  /**
+   * 统一横屏角度语义：90 = 设备向左转（逆时针），-90/270 = 设备向右转（顺时针）。
+   * iOS 16.4+ 的 screen.orientation.angle 与 window.orientation 符号相反
+   * （WebKit Bug 254863），优先用各平台一致的 window.orientation；
+   * 缺失时再按 iOS 特征翻转 screen.orientation.angle，避免横屏左右/前后反向。
+   */
+  _screenAngle() {
+    if (typeof window !== 'undefined' && typeof window.orientation === 'number') {
+      return window.orientation;
+    }
+    const a = (typeof screen !== 'undefined' && screen.orientation?.angle) || 0;
+    const nav = (typeof window !== 'undefined' && window.navigator) || (typeof navigator !== 'undefined' ? navigator : null);
+    const ua = nav?.userAgent || '';
+    const ios = /iP(hone|ad|od)/.test(ua)
+      || (nav?.platform === 'MacIntel' && nav?.maxTouchPoints > 1);
+    return ios ? ((360 - a) % 360) : a;
+  }
+
+  /** 特殊机型/系统 WebView 方向上报异常时的左右反转兜底 */
+  setFlipX(flip) {
+    this.flipX = !!flip;
   }
 
   /** 首页操控面板的状态说明：始终如实反映当前 HTTPS / 传感器 / 权限状态 */
@@ -150,8 +175,8 @@ export class GyroController {
       this.message = '📱 陀螺仪已就绪：前倾前进、左右倾斜转向（手触摇杆时自动优先手动）';
     }
     this.eventCount++;
-    const angle = (typeof screen !== 'undefined' && screen.orientation?.angle)
-      || window.orientation || 0;
+    const angle = this._screenAngle();
+    this.angle = angle;
     const beta = e.beta || 0, gamma = e.gamma || 0;
     let pitch, roll;
     if (angle === 90) { pitch = gamma; roll = -beta; }
@@ -174,7 +199,8 @@ export class GyroController {
     if (!this.active || !this.hasData) return { dx: 0, dy: 0 };
     // 低于阈值归零，避免停稳时车辆缓缓爬行
     const clean = (v) => Math.abs(v) < 0.04 ? 0 : v;
-    return { dx: clean(this.smooth.dx), dy: clean(this.smooth.dy) };
+    const dx = clean(this.smooth.dx);
+    return { dx: this.flipX ? -dx : dx, dy: clean(this.smooth.dy) };
   }
 
   debugInfo() {
@@ -183,6 +209,7 @@ export class GyroController {
       secure: this.secure, protocol: this.protocol, standalone: this.standalone,
       needsPermission: this.needsPermission,
       hasData: this.hasData, eventCount: this.eventCount,
+      angle: this.angle, flipX: this.flipX,
       message: this.message, lastError: this.lastError,
       input: this.getInput(), raw: this.last, base: this.base
     };
