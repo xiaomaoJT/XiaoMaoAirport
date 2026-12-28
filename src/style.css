@@ -19,6 +19,10 @@
   --safe-b: env(safe-area-inset-bottom, 0px);
   --safe-l: env(safe-area-inset-left, 0px);
   --safe-r: env(safe-area-inset-right, 0px);
+  /* 实际可见表面尺寸：PWA 独立窗口横屏冷启动时布局视口可能小于 WebView 绘制表面，
+     JS 会用 visualViewport / screen 校正这两个变量，让所有全屏层与 WebGL 画布真正铺满整屏 */
+  --full-w: 100%;
+  --full-h: 100%;
   /* HUD 纵向分层：第一行顶栏(含 76px 姿态仪，底边 88px) / 第二行 ATC 与快捷条 / 第三行统一通知栈 */
   --hud-row2: calc(98px + var(--safe-t));
   --hud-notice-top: calc(136px + var(--safe-t));
@@ -27,7 +31,7 @@
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
 html, body {
-  margin: 0; padding: 0; width: 100%; height: 100%;
+  margin: 0; padding: 0; width: var(--full-w); height: var(--full-h);
   overflow: hidden;
   background: var(--bg);
   color: var(--text);
@@ -41,12 +45,17 @@ html, body {
 /* 只在 3D 画布上禁用浏览器手势；根元素若设 touch-action:none，
    iOS/iPadOS Safari 会连菜单的原生滚动一起吞掉 */
 #app, #app canvas {
-  position: fixed; inset: 0; width: 100%; height: 100%; display: block;
+  position: fixed; inset: 0; width: var(--full-w); height: var(--full-h); display: block;
   touch-action: none;
 }
-/* 画布尺寸始终由 CSS 铺满视口，Three.js 用 setSize(w,h,false) 只更新绘制缓冲，
-   避免横竖屏切换时内联像素尺寸滞后造成黑块 / 显示不完整 */
-#app canvas { width: 100% !important; height: 100% !important; }
+/* 画布尺寸始终由 CSS 铺满实际可见表面，Three.js 用 setSize(w,h,false) 只更新绘制缓冲，
+   避免横竖屏切换或 PWA 布局视口偏小时出现黑块 / 背景色块 */
+#app canvas { width: var(--full-w) !important; height: var(--full-h) !important; }
+/* 所有全屏固定层统一使用校正后的可见表面尺寸，杜绝底部露出背景色带 */
+#boot-splash, .screen-grid, .overlay, .hud, .crash-flash,
+.ground-hud, .chute-hud, .damage-flash, .enemy-indicators {
+  width: var(--full-w); height: var(--full-h);
+}
 .screen-grid {
   position: fixed; inset: 0; z-index: 1; pointer-events: none;
   background-image:

@@ -4281,13 +4281,50 @@ function updateMenuScale() {
 }
 
 /* ---------- 视口与画布同步：横竖屏来回切换不出现黑块 / 显示不完整 ----------
-   iOS/Android 旋转时 window.innerWidth/innerHeight、resize 事件和 CSS 布局
-   往往不同步；以 #app 的实际布局尺寸为准，在每帧与多个事件点做幂等校验，
-   确保绘制缓冲、相机宽高比与 CSS 100% 画布始终一致。 */
+   iOS/Android 旋转与 PWA 独立窗口横屏冷启动时，window.innerWidth/innerHeight、
+   visualViewport、resize 事件和 CSS 布局往往不同步；以实际可见表面为准同步
+   --full-w/--full-h，让所有全屏层与 WebGL 绘制缓冲、相机宽高比始终一致。 */
+const isStandalonePwa = () =>
+  Boolean(window.matchMedia?.('(display-mode: standalone)').matches ||
+    window.matchMedia?.('(display-mode: fullscreen)').matches ||
+    window.matchMedia?.('(display-mode: minimal-ui)').matches ||
+    navigator.standalone === true);
+
+function measureVisibleViewport() {
+  const root = document.documentElement;
+  const vv = window.visualViewport;
+  // 不能读 #app.clientWidth/Height：它受 --full-w/--full-h 影响，会导致旋转后尺寸粘滞在旧值
+  const layoutW = Math.max(root.clientWidth || 0, window.innerWidth || 0);
+  const layoutH = Math.max(root.clientHeight || 0, window.innerHeight || 0);
+  let w = Math.max(layoutW, vv ? vv.width + Math.max(0, vv.offsetLeft || 0) : 0);
+  let h = Math.max(layoutH, vv ? vv.height + Math.max(0, vv.offsetTop || 0) : 0);
+  // 桌面快捷网页（PWA standalone）：部分 Android/WebView 横屏冷启动时布局视口
+  // 少算底部系统栏高度，而 WebView 表面仍绘制到整屏，菜单下方就露出背景色块。
+  // 仅独立窗口模式以屏幕尺寸兜底，普通浏览器标签页绝不拿 screen 尺寸放大画布。
+  if (isStandalonePwa()) {
+    const sw = screen.width || 0, sh = screen.height || 0;
+    const long = Math.max(sw, sh), short = Math.min(sw, sh);
+    const landscape = w >= h;
+    const targetW = landscape ? long : short;
+    const targetH = landscape ? short : long;
+    if (targetW > w && targetW <= w * 1.5) w = targetW;
+    if (targetH > h && targetH <= h * 1.5) h = targetH;
+  }
+  return { w: Math.max(1, Math.round(w)), h: Math.max(1, Math.round(h)) };
+}
+
+function applyViewportMetrics() {
+  const { w, h } = measureVisibleViewport();
+  const root = document.documentElement;
+  const cssW = `${w}px`, cssH = `${h}px`;
+  if (root.style.getPropertyValue('--full-w') !== cssW) root.style.setProperty('--full-w', cssW);
+  if (root.style.getPropertyValue('--full-h') !== cssH) root.style.setProperty('--full-h', cssH);
+  return { w, h };
+}
+
 let lastViewW = 0, lastViewH = 0, lastViewPr = 0;
 function syncViewport(force = false) {
-  const w = Math.max(1, Math.round(app.clientWidth || document.documentElement.clientWidth || window.innerWidth));
-  const h = Math.max(1, Math.round(app.clientHeight || document.documentElement.clientHeight || window.innerHeight));
+  const { w, h } = applyViewportMetrics();
   const pr = Math.min(adaptiveRes.current, window.devicePixelRatio || 1, adaptiveRes.max);
   if (!force && w === lastViewW && h === lastViewH && Math.abs(pr - lastViewPr) < 0.001) return false;
   lastViewW = w; lastViewH = h; lastViewPr = pr;
@@ -4754,6 +4791,10 @@ async function init() {
   adaptiveRes.baseTrafficVis = QUALITY_PRESET.trafficVis;
   adaptiveRes.current = Math.min(window.devicePixelRatio || 1, adaptiveRes.max);
   renderer.setPixelRatio(adaptiveRes.current);
+  // 尽早铺满真实可见表面（含 PWA 冷启动时延迟生效的安全区 / 系统栏）
+  syncViewport(true);
+  watchViewportSettling();
+  for (const ms of [200, 600, 1200, 2000]) setTimeout(() => syncViewport(true), ms);
   renderer.shadowMap.enabled = qKey !== 'low';
   setLoading(6, '正在唤醒 XiaoMao 机场…');
   // 首帧品牌启动屏完成交接：此后由 #loading 接管，彻底消除桌面快捷方式启动白屏
@@ -4809,7 +4850,7 @@ window.addEventListener('pointerdown', () => { if (!voice.audioCtx || voice.audi
 // 调试探针（本地测试用）——仅在开发模式暴露，生产构建自动剔除
 if (__DEV_DEBUG__) {
 // 调试探针（本地测试用）
-window.__vpDebug = () => ({ w: lastViewW, h: lastViewH, pr: lastViewPr, appW: app.clientWidth, appH: app.clientHeight, bufW: renderer.domElement.width, bufH: renderer.domElement.height, phase, portrait: portraitPhone(), hidden: document.hidden });
+window.__vpDebug = () => ({ w: lastViewW, h: lastViewH, pr: lastViewPr, appW: app.clientWidth, appH: app.clientHeight, bufW: renderer.domElement.width, bufH: renderer.domElement.height, fullW: document.documentElement.style.getPropertyValue('--full-w'), fullH: document.documentElement.style.getPropertyValue('--full-h'), standalone: isStandalonePwa(), innerW: window.innerWidth, innerH: window.innerHeight, screenW: screen.width, screenH: screen.height, phase, portrait: portraitPhone(), hidden: document.hidden });
 window.__flightState = () => flight;
 window.__setFlight = (x, y, z, speed = 120) => {
   if (!flight) return 'no flight';
