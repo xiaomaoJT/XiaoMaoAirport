@@ -101,16 +101,16 @@ a, [role="button"] { touch-action: manipulation; }
 .progress-fill { height: 100%; width: 0%; background: var(--cyan); box-shadow: 0 0 12px var(--cyan); transition: width 0.2s; }
 .loading-text { margin-top: 10px; font-size: 12px; font-family: var(--mono); color: var(--cyan); letter-spacing: 1px; }
 
-/* Menu：单一滚动容器（外层 .menu），避免移动端双层嵌套滚动被吞 */
+/* Menu：外层弹窗固定不滚动，仅 .menu-panes 等内容区内部滚动，
+   避免移动端切 Tag 后整窗被顶走、需要滑动才能点到起飞按钮 */
 .menu {
-  align-items: flex-start;
-  overflow-y: auto; -webkit-overflow-scrolling: touch;
-  touch-action: manipulation; overscroll-behavior: contain;
+  align-items: center; justify-content: center;
+  overflow: hidden; touch-action: manipulation; overscroll-behavior: contain;
 }
 /* 主界面按 1220px 设计稿排版，再按视口宽度等比例缩放（--menu-scale 由 JS 计算），
    平板 / 手机横屏不会再出现卡片换行挤压或重叠 */
 .menu-panel {
-  width: 1220px; max-width: none; margin: auto 0;
+  width: 1220px; max-width: none; margin: 0;
   zoom: var(--menu-scale, 1);
   flex: 0 0 auto;
   touch-action: manipulation;
@@ -1469,7 +1469,11 @@ body.in-chute #hud #btn-rev { display: none; }
   flex: 1 1 44%; min-width: 0; min-height: 0;
   display: flex; flex-direction: column; gap: 8px;
 }
-.menu-panes { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; padding-right: 4px; }
+.menu-panes {
+  flex: 1 1 auto; min-width: 0; min-height: 0;
+  overflow-y: auto; padding-right: 4px;
+  -webkit-overflow-scrolling: touch; overscroll-behavior: contain; touch-action: pan-y;
+}
 .menu-panes::-webkit-scrollbar { width: 6px; }
 .menu-panes::-webkit-scrollbar-thumb { background: rgba(56, 214, 255, 0.35); border-radius: 3px; }
 .menu-tab-pane.active { display: flex; flex-direction: column; gap: 18px; }
@@ -1490,10 +1494,11 @@ body.in-chute #hud #btn-rev { display: none; }
   content: ""; flex: 1 1 auto; height: 1px;
   background: linear-gradient(90deg, var(--line), transparent);
 }
-/* 机型 / 汽车单列滚动，横向空间留给中央 3D 模拟展示 */
+/* 机型 / 汽车单列排布，由 .menu-panes 统一滚动，避免移动端嵌套滚动被吞 */
 .plane-grid, #vehicle-list.vehicle-grid {
   flex-direction: column; flex-wrap: nowrap; gap: 8px;
   padding-right: 6px; padding-bottom: 12px;
+  overflow: visible; touch-action: pan-y; overscroll-behavior: contain;
 }
 .plane-card, #vehicle-list .pick-card { min-width: 0; width: 100%; flex: 0 0 auto; }
 #vehicle-list .pick-card { min-height: 66px; padding: 10px 14px; }
@@ -1618,6 +1623,7 @@ body[data-menu-tab]:not([data-menu-tab="planes"]) #livery-row { display: none; }
 .menu-compact .menu-rail {
   flex: 0 0 auto; width: auto; flex-direction: row; align-items: center; gap: 16px;
   padding: 12px 22px; border-right: 0; border-bottom: 1px solid var(--line);
+  overflow: visible;
 }
 .menu-compact .menu-rail .menu-head { padding: 0; margin: 0; border: 0; flex: 0 0 auto; position: static; box-shadow: none; backdrop-filter: none; }
 .menu-compact .menu-brand { gap: 9px; }
@@ -2271,4 +2277,121 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 }
 .livery-btn, .env-pill, .hangar-hint, .badge-btn, .preview-badge {
   flex-shrink: 0; white-space: nowrap; line-height: 1.35;
+}
+
+/* ============================================================
+   14. 右下角攻击武器：大号圆形拇指键，2×2 排布适配横屏右手操作
+   ============================================================ */
+.combat-dock {
+  --dock-size: 68px;
+  --dock-gap: 14px;
+  display: grid;
+  grid-template-columns: repeat(2, var(--dock-size));
+  grid-auto-rows: var(--dock-size);
+  gap: var(--dock-gap);
+  width: max-content;
+  flex: 0 0 auto;
+  margin-left: 16px;
+  align-self: flex-end;
+}
+.combat-dock .sw-btn {
+  width: var(--dock-size);
+  height: var(--dock-size);
+  min-width: var(--dock-size);
+  min-height: var(--dock-size);
+  padding: 6px 4px 5px;
+  border-radius: 50%;
+  gap: 2px;
+  background: radial-gradient(circle at 50% 26%, rgba(30, 62, 90, 0.94), rgba(7, 18, 32, 0.96) 72%);
+  border: 2px solid rgba(56, 214, 255, 0.34);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 6px 18px rgba(0, 8, 20, 0.5), 0 0 0 3px rgba(56, 214, 255, 0.06);
+  transition: border-color 0.14s, background 0.14s, transform 0.08s, box-shadow 0.14s;
+}
+.combat-dock .sw-btn:active { transform: scale(0.94); }
+.combat-dock .sw-ico { display: inline-block; font-size: 20px; line-height: 1.05; }
+.combat-dock .sw-title { font-size: 9px; color: var(--muted); }
+.combat-dock .sw-val { font-size: 10.5px; line-height: 1.1; }
+.combat-dock .sw-led { width: 6px; height: 6px; top: 7px; right: 10px; }
+.combat-dock .sw-missile { border-color: rgba(255, 97, 115, 0.58); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 6px 18px rgba(0, 8, 20, 0.5), 0 0 0 3px rgba(255, 97, 115, 0.08); }
+.combat-dock .sw-bomb { border-color: rgba(255, 181, 77, 0.58); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 6px 18px rgba(0, 8, 20, 0.5), 0 0 0 3px rgba(255, 181, 77, 0.08); }
+.combat-dock .sw-flare { border-color: rgba(78, 242, 168, 0.52); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.1), 0 6px 18px rgba(0, 8, 20, 0.5), 0 0 0 3px rgba(78, 242, 168, 0.08); }
+.combat-dock .sw-btn.active { border-width: 2px; }
+@media (max-width: 1180px), (max-height: 600px) {
+  .combat-dock { --dock-size: 62px; --dock-gap: 11px; margin-left: 14px; }
+  .combat-dock .sw-ico { font-size: 18px; }
+  .combat-dock .sw-title { font-size: 8.5px; }
+}
+@media (max-width: 900px), (max-height: 500px) and (orientation: landscape) {
+  .combat-dock { --dock-size: 60px; --dock-gap: 12px; margin-left: 12px; }
+  .combat-dock .sw-btn { padding: 5px 3px 4px; }
+  .combat-dock .sw-ico { font-size: 17px; }
+  .combat-dock .sw-title { font-size: 8px; }
+  .combat-dock .sw-val { font-size: 10px; }
+  .combat-dock .sw-led { top: 6px; right: 8px; width: 5px; height: 5px; }
+}
+@media (max-width: 780px), (max-height: 400px) and (orientation: landscape) {
+  .combat-dock { --dock-size: 54px; --dock-gap: 10px; margin-left: 10px; }
+  .combat-dock .sw-btn { padding: 4px 2px 3px; gap: 1px; }
+  .combat-dock .sw-ico { font-size: 15px; }
+  .combat-dock .sw-title { font-size: 7.5px; }
+  .combat-dock .sw-val { font-size: 9px; }
+}
+
+/* ============================================================
+   15. 油门：紧凑窄条化，收回侧面刻度与宽反推条，留出右侧视野
+   ============================================================ */
+.throttle {
+  --thr-w: 72px;
+  --thr-track-w: 32px;
+  --thr-handle-w: 48px;
+  width: var(--thr-w);
+  padding: 8px 8px;
+  border-radius: 12px;
+}
+.throttle .panel-caption {
+  text-align: center; font-size: 8px; letter-spacing: 0.6px;
+  margin-bottom: 6px; white-space: nowrap;
+}
+.throttle-body { justify-content: center; gap: 0; }
+/* 刻度收进轨道内部，不再占用独立数字列 */
+.throttle-scale { display: none; }
+.throttle-track {
+  width: var(--thr-track-w);
+  border-radius: 999px;
+}
+.throttle-track::before {
+  content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 1;
+  background: repeating-linear-gradient(to bottom, rgba(56, 214, 255, 0.24) 0 1px, transparent 1px 25%);
+}
+.throttle-fill { border-radius: 999px; }
+.throttle-handle {
+  left: 50%; margin-left: calc(var(--thr-handle-w) / -2);
+  width: var(--thr-handle-w); height: 22px; margin-bottom: -11px;
+  border-radius: 7px;
+}
+.throttle-handle::after {
+  content: ""; position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  width: 16px; height: 8px; opacity: 0.8;
+  background: repeating-linear-gradient(90deg, rgba(56, 214, 255, 0.8) 0 2px, transparent 2px 5px);
+}
+.throttle.reverse .throttle-handle::after {
+  background: repeating-linear-gradient(90deg, rgba(255, 97, 115, 0.85) 0 2px, transparent 2px 5px);
+}
+.rev-btn {
+  margin-top: 8px; padding: 5px 2px; gap: 2px;
+  font-size: 9px; line-height: 1.2; border-left-width: 2px;
+  justify-content: center;
+}
+.rev-btn .sw-led { width: 4px; height: 4px; flex: 0 0 auto; }
+.rev-btn .sw-val { margin-left: 0; font-size: 9px; }
+@media (max-width: 900px), (max-height: 500px) and (orientation: landscape) {
+  .throttle { --thr-w: 62px; --thr-track-w: 26px; --thr-handle-w: 42px; padding: 6px 6px; }
+  .throttle-handle { height: 20px; margin-bottom: -10px; }
+  .rev-btn { margin-top: 6px; padding: 4px 1px; font-size: 8.5px; }
+}
+@media (max-width: 780px), (max-height: 400px) and (orientation: landscape) {
+  .throttle { --thr-w: 56px; --thr-track-w: 24px; --thr-handle-w: 38px; padding: 5px 5px; }
+  .throttle .panel-caption { font-size: 7.5px; margin-bottom: 4px; }
+  .throttle-handle { height: 18px; margin-bottom: -9px; }
+  .rev-btn { margin-top: 5px; padding: 4px 1px; font-size: 8px; gap: 1px; }
 }

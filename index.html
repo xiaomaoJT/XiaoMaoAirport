@@ -288,22 +288,26 @@
           <div id="combat-dock" class="combat-dock" aria-label="机载攻击武器">
             <button id="btn-missile" class="sw-btn sw-missile hidden" aria-label="发射导弹">
               <span class="sw-led"></span>
-              <span class="sw-title">🚀 发射导弹</span>
+              <span class="sw-ico" aria-hidden="true">🚀</span>
+              <span class="sw-title">导弹</span>
               <span id="missile-val" class="sw-val">8</span>
             </button>
             <button id="btn-gun" class="sw-btn sw-missile hidden" aria-label="机枪扫射">
               <span class="sw-led"></span>
-              <span class="sw-title">🔫 机枪扫射</span>
+              <span class="sw-ico" aria-hidden="true">🔫</span>
+              <span class="sw-title">机枪</span>
               <span id="gun-val" class="sw-val">HOLD</span>
             </button>
             <button id="btn-bomb" class="sw-btn sw-bomb hidden" aria-label="投放反潜导弹">
               <span class="sw-led"></span>
-              <span class="sw-title">🛢️ 反潜导弹</span>
+              <span class="sw-ico" aria-hidden="true">🛢️</span>
+              <span class="sw-title">反潜</span>
               <span id="bomb-val" class="sw-val">READY</span>
             </button>
             <button id="btn-flare" class="sw-btn sw-flare hidden" aria-label="发射干扰弹">
               <span class="sw-led"></span>
-              <span class="sw-title">✨ 干扰弹</span>
+              <span class="sw-ico" aria-hidden="true">✨</span>
+              <span class="sw-title">干扰弹</span>
               <span id="flare-val" class="sw-val">∞</span>
             </button>
           </div>
@@ -313,9 +317,9 @@
       <div class="cockpit-right">
         <button id="quick-land" class="quick-land-btn" aria-label="一键就近降落">🛬 一键降落</button>
         <div id="throttle" class="throttle" aria-label="推力杆">
-          <div class="panel-caption">手动油门 · THRUST</div>
+          <div class="panel-caption">THR · 油门</div>
           <div class="throttle-body">
-            <div class="throttle-scale"><span>100</span><span>50</span><span>IDLE</span></div>
+            <div class="throttle-scale" aria-hidden="true"><span>100</span><span>50</span><span>IDLE</span></div>
             <div class="throttle-track">
               <div id="throttle-fill" class="throttle-fill"></div>
               <div id="throttle-handle" class="throttle-handle"></div>
@@ -324,7 +328,7 @@
           <button id="btn-rev" class="rev-btn" aria-label="发动机反推，长按开启">
             <span class="rev-hold" aria-hidden="true"></span>
             <span class="sw-led"></span>
-            <span>长按反推</span>
+            <span class="rev-label">反推</span>
             <span id="reverse-val" class="sw-val">OFF</span>
           </button>
         </div>

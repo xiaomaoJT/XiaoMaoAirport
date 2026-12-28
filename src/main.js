@@ -3047,9 +3047,10 @@ function scrollMenuSelection() {
   const pane = document.querySelector('.menu-tab-pane.active');
   const active = pane?.querySelector('.pick-card.active') || pane?.querySelector('.mode-btn.active');
   if (!active) return;
-  // 机型/汽车列表与 .menu-panes 都可能承担滚动，逐个把选中项居中，确保任何布局下都能看到
+  // 仅滚动 .menu-panel 内部容器，绝不触碰外层 .menu（弹窗整体固定）
+  const panel = document.querySelector('.menu-panel');
   let node = active.parentElement;
-  while (node && node !== document.body) {
+  while (node && node !== document.body && node !== panel) {
     const ov = getComputedStyle(node).overflowY;
     if (/(auto|scroll)/.test(ov) && node.scrollHeight > node.clientHeight + 4) {
       const nr = node.getBoundingClientRect();
@@ -3920,9 +3921,14 @@ function updateMenuScale() {
   const vw = app.clientWidth || window.innerWidth, vh = app.clientHeight || window.innerHeight;
   const compact = vh <= 520 || vw <= 780;
   const designH = compact ? 560 : 720;
-  const sw = (vw - 24) / 1220;
-  const sh = (vh - 24) / designH;
-  const s = Math.min(compact ? 1.05 : 1.08, Math.max(0.42, Math.min(sw, sh)));
+  // 按 .menu 实际内边距（含刘海屏安全区）计算可用区域，保证缩放后的整窗始终落在视口内、外层无需滚动
+  const menuEl = document.getElementById('menu');
+  const cs = menuEl ? getComputedStyle(menuEl) : null;
+  const padX = cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : 24;
+  const padY = cs ? (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0) : 24;
+  const sw = Math.max(120, vw - padX) / 1220;
+  const sh = Math.max(120, vh - padY) / designH;
+  const s = Math.min(compact ? 1.05 : 1.08, Math.max(0.30, Math.min(sw, sh)));
   document.documentElement.style.setProperty('--menu-scale', s.toFixed(4));
   document.documentElement.style.setProperty('--menu-design-h', `${designH}px`);
   document.documentElement.classList.toggle('menu-compact', compact);
