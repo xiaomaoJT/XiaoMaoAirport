@@ -2823,8 +2823,18 @@ body.in-race .ground-stick { pointer-events: auto; }
   background: rgba(38, 24, 20, 0.85); border: 1px solid rgba(255, 140, 90, 0.6);
   color: #ffd7c4; font-size: 12px; font-weight: 700;
 }
+.race-reset {
+  pointer-events: auto; cursor: pointer; padding: 5px 10px; border-radius: 8px;
+  background: rgba(16, 34, 52, 0.88); border: 1px solid rgba(126, 230, 255, 0.65);
+  color: #c8f2ff; font-size: 12px; font-weight: 700; touch-action: manipulation;
+}
+.race-reset span {
+  margin-left: 3px; padding: 0 4px; border-radius: 4px;
+  background: rgba(126, 230, 255, 0.18); font-family: var(--mono); font-size: 10px;
+}
+.race-reset:active { transform: scale(.94); }
 .race-tip {
-  position: absolute; top: calc(108px + var(--safe-t)); left: 50%; transform: translateX(-50%) translateY(-6px);
+  position: absolute; top: calc(138px + var(--safe-t)); left: 50%; transform: translateX(-50%) translateY(-6px);
   padding: 7px 16px; border-radius: 10px; opacity: 0; transition: opacity .2s, transform .2s;
   background: rgba(28, 20, 6, 0.86); border: 1px solid rgba(255, 184, 77, 0.7);
   color: #ffe2a0; font-size: 14px; font-weight: 700; white-space: nowrap;
@@ -2936,7 +2946,7 @@ body.in-race .ground-stick { pointer-events: auto; }
 @media (max-height: 560px) and (orientation: landscape) {
   .race-top { top: calc(46px + var(--safe-t)); gap: 4px; }
   .race-chip { padding: 3px 8px; font-size: 10px; }
-  .race-tip { top: calc(84px + var(--safe-t)); font-size: 12px; padding: 4px 10px; }
+  .race-tip { top: calc(126px + var(--safe-t)); font-size: 12px; padding: 4px 10px; }
   .race-nitro-dock { bottom: calc(10px + var(--safe-b)); width: min(240px, 30vw); }
   .race-nitro-bar { height: 10px; }
   #race-nitro-text { font-size: 10px; }

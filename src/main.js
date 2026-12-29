@@ -746,7 +746,7 @@ function renderVehiclePanel() {
       ? `赛道内有 ${track.shortcuts.length} 条橙金窄道近道（入口绿色箭头），可省 100 米以上，弯急需减速或漂移切入；`
       : '';
     hint.textContent = store.startMode === 'race'
-      ? `🏁 已选「${track.name}」（${track.desc}），位于 XM 机场东侧平坦草地。开局即坐进赛车：万向摇杆 / 陀螺仪前进转向，空格手刹漂移集气，R 键三段氮气喷射；${scNote}自由试驾跑完一圈后可从终点右侧出口驶入开放世界。`
+      ? `🏁 已选「${track.name}」（${track.desc}），位于 XM 机场东侧平坦草地。开局即坐进赛车：万向摇杆 / 陀螺仪前进转向，空格手刹漂移集气，E 键三段氮气喷射，R 键或右上角「复位」回到赛道；${scNote}自由试驾跑完一圈后可从终点右侧出口驶入开放世界。`
       : '选择汽车并开始后，会直接坐进驾驶座；用万向摇杆或手机陀螺仪前进转向，随时可下车走向停放飞机并登机起飞。操纵方式可在「🕹 操纵」Tab 切换。';
   }
 }
@@ -1374,6 +1374,7 @@ function ensureRaceHud() {
     root: el('race-hud'),
     onNitro: () => race?.triggerNitro?.(),
     onDrift: (held) => { if (race) race.input.handbrake = held; },
+    onReset: () => race?.resetToTrack?.(),
     onRestart: () => startRace(store.raceMode || 'time-trial'),
     onExit: (toMenu) => {
       if (toMenu) backToMenu();
@@ -1483,7 +1484,7 @@ function startRace(mode = store.raceMode || 'time-trial') {
   showAlert(mode === 'time-trial'
     ? `🏁 ${raceTrack?.name || '赛道'} · 3 圈计时赛开始，漂移集气，氮气加速！`
     : `🏁 ${raceTrack?.name || '赛道'} · 自由试驾，跑完一圈后终点右侧出口开放`, 2400);
-  raceHud?.tip('🧊 空格 / 漂移键起漂 · 出弯自动小喷/双喷 · 🔥 R 键三段氮气', 3400);
+  raceHud?.tip('🧊 空格 / 漂移键起漂 · 出弯小喷/双喷 · 🔥 E 键三段氮气 · ↺ R 键复位', 3400);
   return true;
 }
 
@@ -4363,7 +4364,8 @@ window.addEventListener('keydown', (e) => {
   }
   if (phase === 'ground' && race?.active) {
     if (k === ' ' || k === 'shift') { e.preventDefault(); race.input.handbrake = true; return; }
-    if (k === 'r' || k === 'n') { race.triggerNitro?.(); return; }
+    if (k === 'e' || k === 'n') { race.triggerNitro?.(); return; }
+    if (k === 'r') { race.resetToTrack?.(); return; }
     return;
   }
   if (phase === 'ground' && ground?.active && ground.mode === 'vehicle') {
@@ -6860,6 +6862,7 @@ window.__extDebug = () => ({
     return window.__extDebug().race;
   },
   raceNitro: () => race?.triggerNitro?.(),
+  raceReset: () => race?.resetToTrack?.(),
   raceAddNitro: (v) => { if (race) race.nitro = Math.max(0, Math.min(100, v)); },
   raceStep: (steps, input) => {
     if (!race?.active) return null;

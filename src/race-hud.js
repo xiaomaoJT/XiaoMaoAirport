@@ -1,8 +1,8 @@
 /** 竞速 HUD：独立挂载，不占用飞行 HUD / 地勤 HUD 的按钮槽位 */
 export class RaceHUD {
-  constructor({ root, onNitro, onDrift, onRestart, onExit }) {
+  constructor({ root, onNitro, onDrift, onReset, onRestart, onExit }) {
     this.root = root;
-    this.callbacks = { onNitro, onDrift, onRestart, onExit };
+    this.callbacks = { onNitro, onDrift, onReset, onRestart, onExit };
     this._driftHeld = false;
     this._build();
   }
@@ -16,6 +16,7 @@ export class RaceHUD {
         <span class="race-chip race-best hidden" id="race-best">最佳 --:--.-</span>
         <span class="race-chip race-rank hidden" id="race-rank">第 1 / 4 名</span>
         <span class="race-chip race-drift hidden" id="race-drift-score">漂移 0 分</span>
+        <button class="race-reset" id="race-reset" aria-label="复位赛车">↺ 复位 <span>R</span></button>
         <button class="race-exit" id="race-exit" aria-label="结束竞速">🚶 结束</button>
       </div>
       <div class="race-tip" id="race-tip"></div>
@@ -30,7 +31,7 @@ export class RaceHUD {
           <span class="rb-hint">空格</span><span class="rb-ico">🧊</span><span class="rb-label">漂移</span>
         </button>
         <button id="race-nitro-btn" class="race-btn nitro-btn" aria-label="氮气喷射">
-          <span class="rb-hint">R</span><span class="rb-ico">🔥</span><span class="rb-label">氮气</span>
+          <span class="rb-hint">E</span><span class="rb-ico">🔥</span><span class="rb-label">氮气</span>
         </button>
       </div>
       <div class="race-result hidden" id="race-result">
@@ -46,6 +47,9 @@ export class RaceHUD {
       </div>
     `;
     this.el = (id) => this.root.querySelector(`#${id}`);
+    this.el('race-reset')?.addEventListener('pointerdown', e => {
+      e.preventDefault(); e.stopPropagation(); this.callbacks.onReset?.();
+    });
     this.el('race-exit')?.addEventListener('click', () => this.callbacks.onExit?.());
     this.el('race-retry')?.addEventListener('click', () => this.callbacks.onRestart?.());
     this.el('race-to-menu')?.addEventListener('click', () => this.callbacks.onExit?.(true));
@@ -123,7 +127,7 @@ export class RaceHUD {
     if (nt) nt.textContent = mini
       ? `💨 ${state.miniBoostTier >= 2 ? '双喷' : '小喷'}加速！`
       : (state.nitroTimer > 0 ? `🔥 ${state.nitroTier} 段喷射！`
-        : (state.nitro >= 100 ? '🔥 三段就绪 · 按 R' : `集气 ${Math.round(state.nitro || 0)}%`));
+        : (state.nitro >= 100 ? '🔥 三段就绪 · 按 E' : `集气 ${Math.round(state.nitro || 0)}%`));
     const tip = this.el('race-nitro-tier-tip');
     if (tip) tip.textContent = (state.combo || 0) >= 2 ? `连漂 ×${state.combo}` : '25 / 60 / 100 三段';
     this.el('race-nitro-dock')?.classList.toggle('boosting', mini || (state.nitroTimer || 0) > 0);

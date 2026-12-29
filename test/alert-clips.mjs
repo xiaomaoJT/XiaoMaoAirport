@@ -42,6 +42,28 @@ for (const car of RACE_CARS) {
   }
 }
 
+// MP3 帧头一致性：Kokoro 正片均为 MPEG2 Layer3 / 64kbps / 24kHz / 单声道。
+// 若误把 float32 PCM 直接交给 lameenc，生成的是 48kbps 的白噪声「沙沙声」，必须拦截。
+const walkMp3 = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap(e => {
+  const p = path.join(dir, e.name);
+  return e.isDirectory() ? walkMp3(p) : (e.name.endsWith('.mp3') ? [p] : []);
+});
+let checkedMp3 = 0;
+for (const file of walkMp3(path.join(root, 'public', 'voice'))) {
+  const fd = fs.openSync(file, 'r');
+  const head = Buffer.alloc(4);
+  fs.readSync(fd, head, 0, 4, 0);
+  fs.closeSync(fd);
+  assert.equal(head[0], 0xff, `MP3 同步头异常：${file}`);
+  assert.equal((head[1] >> 3) & 3, 2, `MP3 版本异常：${file}`);
+  assert.equal((head[1] >> 1) & 3, 1, `MP3 层异常：${file}`);
+  assert.equal(head[2] >> 4, 8, `MP3 码率异常（疑似噪声音频）：${file}`);
+  assert.equal((head[2] >> 2) & 3, 1, `MP3 采样率异常：${file}`);
+  assert.equal((head[3] >> 6) & 3, 3, `MP3 声道异常：${file}`);
+  checkedMp3++;
+}
+assert.ok(checkedMp3 >= 1400, `语音文件数量异常：${checkedMp3}`);
+
 // 英文独立声道：三连播时序 + 高级别不被低级覆盖
 const origPlay = audioCache.play;
 const origPrewarm = audioCache.prewarm;

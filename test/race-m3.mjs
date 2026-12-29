@@ -174,10 +174,12 @@ assert.equal(track.boostPads[0].cd, 0);
   assert.equal(cf.start({ car: new THREE.Group(), config: cfg, mode: 'free' }), true);
   assert.equal(cf.ai.length, 0, '自由模式不应生成 AI');
   assert.equal(cf.freeExitOpen, false);
-  // 未跑完一圈：试图从出口冲出仍会被护栏挡回
-  const nearGap = { ...sampleAt(40 / L), s: 40, dist: 20, lateral: 20 };
+  // 未跑完一圈：试图从出口冲出仍会被护栏挡回（碰撞按车体实际位置计算）
+  const gapP = sampleAt(40 / L), gapNx = Math.cos(gapP.heading), gapNz = -Math.sin(gapP.heading);
+  cf.car.position.set(gapP.x + gapNx * 20, 0, gapP.z + gapNz * 20);
+  const nearGap = { ...gapP, s: 40, dist: 20, lateral: 20 };
   cf._collideWalls(nearGap, 1 / 60);
-  assert.equal(nearGap.dist, 12, '一圈未完成时出口应仍受护栏约束');
+  assert.ok(Math.abs(nearGap.dist - 11.65) < 0.02, '一圈未完成时出口应仍受护栏约束');
   // 顺序通过 12 个检查点完成一圈
   cf.prevS = 0;
   const p = sampleAt(0);
@@ -191,16 +193,19 @@ assert.equal(track.boostPads[0].cd, 0);
   assert.equal(cf.finished, false, '自由模式不应触发计时结算');
   assert.ok(events.includes('freeExit'), '未发出出口开放事件');
   // 出口开放后从缺口右侧开出
-  const out1 = { ...sampleAt(40 / L), s: 40, dist: 14, lateral: 14 };
+  cf.car.position.set(gapP.x + gapNx * 14, 0, gapP.z + gapNz * 14);
+  const out1 = { ...gapP, s: 40, dist: 14, lateral: 14 };
   cf._collideWalls(out1, 1 / 60);
   assert.equal(out1.dist, 14, '出口开放后不应把车拉回赛道');
   assert.equal(cf.freeRoam, false);
-  const out2 = { ...sampleAt(40 / L), s: 40, dist: 25, lateral: 25 };
+  cf.car.position.set(gapP.x + gapNx * 25, 0, gapP.z + gapNz * 25);
+  const out2 = { ...gapP, s: 40, dist: 25, lateral: 25 };
   cf._collideWalls(out2, 1 / 60);
   assert.equal(cf.freeRoam, true, '驶出足够距离后应进入自由世界');
   assert.ok(events.includes('freeRoam'), '未发出自由世界事件');
   // 自由世界中远离赛道也不再受约束
   const far = { ...sampleAt(0.5), s: 600, dist: 200, lateral: 200 };
+  cf.car.position.set(far.x, 0, far.z);
   cf._collideWalls(far, 1 / 60);
   assert.equal(far.dist, 200, '自由世界不应把车拉回赛道');
   cf.stop();

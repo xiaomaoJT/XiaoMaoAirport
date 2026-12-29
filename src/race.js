@@ -417,6 +417,15 @@ export class RaceTrack {
     };
   }
 
+  /** 候选护栏点是否落在任一近道通行带内：重叠处不立主道护栏，避免立柱挡住近道 */
+  _railInShortcut(x, z, margin = 3.4) {
+    for (const sc of this.shortcuts) {
+      const r = this._projectOpen(sc.points, x, z);
+      if (r && r.dist < sc.width / 2 + margin) return true;
+    }
+    return false;
+  }
+
   /** 近道路面/护栏缺口表：主道在近道分出与汇入侧永久留出开口 */
   _railGap(s, side) {
     for (const g of this.railGaps) {
@@ -477,8 +486,8 @@ export class RaceTrack {
         boostPad: pts[Math.floor(count / 2)]
       };
       this.shortcuts.push(sc);
-      this.railGaps.push({ from: entryS - 20, to: entryS + 16, side: entrySide });
-      this.railGaps.push({ from: exitS - 16, to: exitS + 20, side: exitSide });
+      this.railGaps.push({ from: entryS - 28, to: entryS + 28, side: entrySide });
+      this.railGaps.push({ from: exitS - 28, to: exitS + 28, side: exitSide });
     }
   }
 
@@ -534,11 +543,13 @@ export class RaceTrack {
             curbB
           );
         }
-        // 护栏：首尾 20m 留开口与主道无缝连通
-        if (p.s >= 20 && p.s <= sc.totalLength - 20) {
+        // 护栏：首尾 22m 留开口与主道无缝连通；落在主道路面内的段不重复立栏
+        if (p.s >= 22 && p.s <= sc.totalLength - 22) {
           for (const side of [-1, 1]) {
             const x = p.x + nx * (half + 2.6) * side, z = p.z + nz * (half + 2.6) * side;
             const qx = qp.x + qnx * (half + 2.6) * side, qz = qp.z + qnz * (half + 2.6) * side;
+            const main = this.nearestMain(x, z);
+            if (!main.shortcut && main.dist < this.width / 2 + 3.4) continue;
             const a = [x, p.y + 0.85, z], b = [x, p.y + 1.18, z];
             const c = [qx, qp.y + 1.18, qz], d = [qx, qp.y + 0.85, qz];
             pushRail(a, b, c, d);
@@ -629,15 +640,16 @@ export class RaceTrack {
     const quat = new THREE.Quaternion();
     for (let i = 0; i < n; i += 2) {
       const p = pts[i], p2 = pts[(i + 2) % n];
-      const nx = Math.cos(p.heading), nz = -Math.sin(p.heading);
-      const qnx = Math.cos(p2.heading), qnz = -Math.sin(p2.heading);
-      for (const side of [-1, 1]) {
-        const isExit = side === this.exitGap.side && p.s >= this.exitGap.start && p.s <= this.exitGap.end;
-        const x = p.x + nx * half * side, z = p.z + nz * half * side;
-        // 横梁带（高 0.35m，位于 0.9~1.25m）
-        const a = [x, p.y + 0.90, z], b = [x, p.y + 1.25, z];
-        const c = [p2.x + qnx * half * side, p2.y + 1.25, p2.z + qnz * half * side];
-        const d = [p2.x + qnx * half * side, p2.y + 0.90, p2.z + qnz * half * side];
+        const nx = Math.cos(p.heading), nz = -Math.sin(p.heading);
+        const qnx = Math.cos(p2.heading), qnz = -Math.sin(p2.heading);
+        for (const side of [-1, 1]) {
+          const isExit = side === this.exitGap.side && p.s >= this.exitGap.start && p.s <= this.exitGap.end;
+          const x = p.x + nx * half * side, z = p.z + nz * half * side;
+          const qx = p2.x + qnx * half * side, qz = p2.z + qnz * half * side;
+          // 横梁带（高 0.35m，位于 0.9~1.25m）
+          const a = [x, p.y + 0.90, z], b = [x, p.y + 1.25, z];
+          const c = [qx, p2.y + 1.25, qz];
+          const d = [qx, p2.y + 0.90, qz];
         if (isExit) {
           // 出口栏默认闭合，自由模式跑完一圈后收起，视觉与碰撞保持一致
           const post = new THREE.Mesh(postGeo, postMat);
@@ -650,8 +662,10 @@ export class RaceTrack {
           exitGate.add(new THREE.Mesh(gGeo, barMat));
           continue;
         }
-        // 近道分出 / 汇入口永久留缺口
-        if (this._railGap(p.s, side)) continue;
+        // 近道分出 / 汇入口永久留缺口；几何重叠处同样不立护栏，防止立柱/横梁挡住近道
+        if (this._railGap(p.s, side) ||
+            this._railInShortcut(x, z) || this._railInShortcut(qx, qz) ||
+            this._railInShortcut((x + qx) / 2, (z + qz) / 2)) continue;
         m.compose(new THREE.Vector3(x, p.y + 0.72, z), quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.heading), s);
         if (pi < postCount) posts.setMatrixAt(pi++, m);
         const base = barPos.length / 3;
@@ -804,8 +818,8 @@ export class RaceTrack {
     };
   }
 
-  /** 最近赛道投影：返回横向距离、弧长、左右符号与切线朝向 */
-  nearestOnTrack(x, z, hint = -1) {
+  /** 仅主道最近投影：返回横向距离、弧长、左右符号与切线朝向（用于护栏并集与复位） */
+  nearestMain(x, z, hint = -1) {
     const pts = this.points, n = pts.length;
     let bestD2 = Infinity, bestIdx = 0, bestF = 0;
     const scan = (i) => {
@@ -834,14 +848,19 @@ export class RaceTrack {
       x: px, z: pz, y: a.y + (b.y - a.y) * bestF,
       width: this.width, shortcut: null, scS: 0
     };
-    // 近道投影：映射回主道弧长，检查点/名次/计时照常；碰撞宽度使用近道自身宽度
+    return main;
+  }
+
+  /** 最近赛道投影：近道在分叉/汇合区优先，映射回主道弧长供检查点/名次/计时使用 */
+  nearestOnTrack(x, z, hint = -1) {
+    const main = this.nearestMain(x, z, hint);
     let scBest = null;
     for (const sc of this.shortcuts) {
       const r = this._projectOpen(sc.points, x, z);
       if (!r || r.dist >= sc.width / 2 + 12 || r.dist >= main.dist + 3) continue;
       if (scBest && r.dist >= scBest.dist) continue;
       scBest = {
-        ...r, idx: bestIdx,
+        ...r, idx: main.idx,
         s: sc.entryS + (r.s / sc.totalLength) * (sc.exitS - sc.entryS),
         width: sc.width, shortcut: sc.id, scS: r.s
       };
@@ -1219,14 +1238,22 @@ export class RaceController {
     return hit;
   }
 
-  /** 护栏碰撞：把车体约束在赛道宽度内，撞墙减速回正并冒烟提示，绝不穿出赛道 */
+  /**
+   * 护栏碰撞：主道 + 近道取「可通行区域并集」，避免分叉/汇合处两套投影互相弹车导致卡死。
+   * 只要车仍在任一路面内就不弹不减速；只有完全离开所有路面才贴到最近边界并回正。
+   */
   _collideWalls(near, dt) {
     // 自由模式跑完一圈后，从终点右侧缺口驶出即进入开放世界，不再受赛道约束
     if (this.mode === 'free' && this.freeRoam) return;
+    this.wallCooldown = Math.max(0, (this.wallCooldown || 0) - dt);
+    const p = this.car.position;
+    const main = this.track.nearestMain
+      ? this.track.nearestMain(p.x, p.z, this.trackHint)
+      : this.track.nearestOnTrack(p.x, p.z, this.trackHint);
     if (this.mode === 'free' && this.freeExitOpen) {
       const gap = this.track.exitGap;
-      if (near.s >= gap.start - 8 && near.s <= gap.end + 8 && (near.lateral || 0) > 0) {
-        if (near.dist > this.track.width / 2 + 8) {
+      if (main.s >= gap.start - 8 && main.s <= gap.end + 8 && (main.lateral || 0) > 0) {
+        if (main.dist > this.track.width / 2 + 8) {
           this.freeRoam = true;
           this.onEvent?.('tip', { text: '🌍 已进入自由世界！可自由探索，返回机库可结束', ms: 3200 });
           this.onEvent?.('freeRoam', {});
@@ -1234,32 +1261,81 @@ export class RaceController {
         return;
       }
     }
-    this.wallCooldown = Math.max(0, (this.wallCooldown || 0) - dt);
-    // 近道更窄（11~12m），首尾 18m 与主道汇合处放宽约束，避免切换路面时被弹回
-    const sc = near.shortcut ? this.track.shortcuts?.find(s => s.id === near.shortcut) : null;
-    const junction = sc && (near.scS < 18 || near.scS > sc.totalLength - 18);
-    const width = junction ? Math.max(near.width || this.track.width, this.track.width) : (near.width || this.track.width);
-    const limit = width / 2 + 2.0; // 护栏位于 half+3.1，车身半宽约 1.8m
-    const lat = near.lateral || 0;
-    if (Math.abs(lat) <= limit) return;
-    const sign = Math.sign(lat), nx = Math.cos(near.heading), nz = -Math.sin(near.heading);
-    const p = this.car.position;
-    p.x = near.x + nx * sign * limit;
-    p.z = near.z + nz * sign * limit;
+    const candidates = [{
+      x: main.x, z: main.z, heading: main.heading, limit: this.track.width / 2 + 2.0
+    }];
+    for (const sc of this.track.shortcuts || []) {
+      const r = this.track._projectOpen(sc.points, p.x, p.z);
+      if (!r || r.dist > sc.width / 2 + 14) continue;
+      candidates.push({ x: r.x, z: r.z, heading: r.heading, limit: sc.width / 2 + 2.0 });
+    }
+    let best = null, bestExcess = Infinity, bestLat = 0;
+    for (const c of candidates) {
+      const nx = Math.cos(c.heading), nz = -Math.sin(c.heading);
+      const lat = (p.x - c.x) * nx + (p.z - c.z) * nz;
+      const excess = Math.abs(lat) - c.limit;
+      if (excess < bestExcess) { bestExcess = excess; best = c; bestLat = lat; }
+    }
+    if (!best || bestExcess <= 0) return;
+    const sign = Math.sign(bestLat) || 1, nx = Math.cos(best.heading), nz = -Math.sin(best.heading);
+    // 贴护栏留 0.35m 余量，下一帧即回到合法区域，不再每帧反复乘 0.55 卡成 0 km/h
+    const clampDist = best.limit - 0.35;
+    p.x = best.x + nx * sign * clampDist;
+    p.z = best.z + nz * sign * clampDist;
     p.y = this.world.groundHeight(p.x, p.z) + 0.16;
-    near.dist = limit;
-    this.speed *= 0.55;
-    this.slip *= 0.25;
-    this.yaw = near.heading + wrapPi(this.yaw - near.heading) * 0.55;
+    near.dist = clampDist;
+    this.yaw = best.heading + wrapPi(this.yaw - best.heading) * 0.35;
     this.velYaw = wrapPi(this.yaw + this.slip);
     this.car.rotation.y = this.yaw;
     if (this.wallCooldown <= 0) {
-      this.wallCooldown = 1.1;
+      this.speed *= 0.6;
+      this.slip *= 0.25;
+      this.wallCooldown = 0.65;
       this.onEvent?.('tip', { text: '🛡 撞到护栏，已减速回正', ms: 1100 });
       for (const s of [-1, 1]) {
         this._spawnFx(this.fx.smoke, new THREE.Vector3(p.x + nx * s, p.y + 0.6, p.z + nz * s), 0.45, 0, 0.9);
       }
     }
+  }
+
+  /** 一键复位：把赛车放回最近所在路面（主道或近道）中心并回正朝向，清除速度/漂移/氮气状态 */
+  resetToTrack() {
+    if (!this.active || !this.car || !this.track?.built) return false;
+    const p = this.car.position;
+    const main = this.track.nearestMain
+      ? this.track.nearestMain(p.x, p.z, this.trackHint)
+      : this.track.nearestOnTrack(p.x, p.z, this.trackHint);
+    let target = main;
+    for (const sc of this.track.shortcuts || []) {
+      const r = this.track._projectOpen(sc.points, p.x, p.z);
+      if (r && r.dist < main.dist && r.dist < 40) {
+        target = r;
+        break;
+      }
+    }
+    p.x = target.x;
+    p.z = target.z;
+    p.y = this.world.groundHeight(p.x, p.z) + 0.16;
+    this.yaw = target.heading;
+    this.velYaw = target.heading;
+    this.slip = 0;
+    this.speed = 0;
+    this.drifting = false;
+    this.driftTime = 0;
+    this.nitroTimer = 0;
+    this.nitroTier = 0;
+    this.miniBoostTimer = 0;
+    this.padBoostTimer = 0;
+    this.wallCooldown = 0.8;
+    this.carCooldown = 0.8;
+    this.car.rotation.set(0, this.yaw, 0);
+    this.trackHint = main.idx;
+    this.camPos.set(p.x + Math.sin(this.yaw) * 17, p.y + 7.2, p.z + Math.cos(this.yaw) * 17);
+    this.camLook.set(p.x - Math.sin(this.yaw) * 7, p.y + 1.9, p.z - Math.cos(this.yaw) * 7);
+    this.camera.position.copy(this.camPos);
+    this.camera.lookAt(this.camLook);
+    this.onEvent?.('tip', { text: '↺ 已复位到赛道', ms: 1400 });
+    return true;
   }
 
   _updateBoostPads(dt) {

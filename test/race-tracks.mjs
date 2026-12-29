@@ -121,6 +121,23 @@ assert.ok(hair.group.getObjectByName('race-shortcut-rails'), '缺少近道护栏
 assert.ok(hair.group.getObjectByName('race-shortcut-posts'), '缺少近道立柱');
 assert.ok(hair.shortcuts.some(s => s.id === 'sc-hairpin' && hair.group.getObjectByName(`race-shortcut-sign-${s.id}`)), '缺少近道入口标识');
 
+// 主道护栏绝不立在近道通行带内（否则立柱/横梁会挡住近道入口导致卡死）
+{
+  const posts = hair.group.getObjectByName('race-posts');
+  const mats = new THREE.Matrix4(), pv = new THREE.Vector3(), qv = new THREE.Quaternion(), sv = new THREE.Vector3();
+  for (let i = 0; i < posts.count; i++) {
+    posts.getMatrixAt(i, mats);
+    mats.decompose(pv, qv, sv);
+    assert.equal(hair._railInShortcut(pv.x, pv.z), false, `主道护栏立柱 #${i} 落入近道`);
+  }
+  const barPos = hair.group.getObjectByName('race-rails').geometry.getAttribute('position');
+  for (let i = 0; i < barPos.count; i += 4) {
+    const mx = (barPos.getX(i) + barPos.getX(i + 2)) / 2;
+    const mz = (barPos.getZ(i) + barPos.getZ(i + 2)) / 2;
+    assert.equal(hair._railInShortcut(mx, mz), false, `主道护栏横梁 #${i} 落入近道`);
+  }
+}
+
 // 两条赛道间距充足，互不干扰
 let minGap = Infinity;
 for (const a of loop.points) for (const b of hair.points) {
@@ -156,6 +173,37 @@ for (const sc of hair.shortcuts) {
   assert.ok(maxPush < 1.0, `${sc.id} 中心线被护栏弹开 ${maxPush.toFixed(2)}m`);
   assert.ok(padHit, `${sc.id} 加速带未触发`);
   assert.ok(ctrl.cpIndex > 0, `${sc.id} 通过后检查点未推进`);
+}
+// 近道与主道并集碰撞：在旧版立柱冲突点（sc-chicane 39m）不应被弹回或反复减速卡死
+{
+  const sc = hair.shortcuts.find(s => s.id === 'sc-chicane');
+  const p = sc.points.find(q => q.s > 36 && q.s < 42);
+  const nx = Math.cos(p.heading), nz = -Math.sin(p.heading);
+  ctrl.speed = 32;
+  ctrl.wallCooldown = 0;
+  let maxPush = 0;
+  for (let k = 0; k < 12; k++) {
+    ctrl.car.position.set(p.x + nx * 5, 0.16, p.z + nz * 5);
+    const near = hair.nearestOnTrack(ctrl.car.position.x, ctrl.car.position.z, ctrl.trackHint);
+    ctrl._collideWalls(near, 1 / 60);
+    maxPush = Math.max(maxPush, Math.hypot(ctrl.car.position.x - (p.x + nx * 5), ctrl.car.position.z - (p.z + nz * 5)));
+  }
+  assert.ok(maxPush < 0.01, `分叉/汇合处被护栏弹开 ${maxPush.toFixed(2)}m`);
+  assert.ok(ctrl.speed > 28, `分叉处被反复减速至卡死 (${ctrl.speed.toFixed(1)}m/s)`);
+}
+// 一键复位：车在草地/偏离赛道时回到最近路面中心并回正朝向、清零速度
+{
+  const sc = hair.shortcuts.find(s => s.id === 'sc-hairpin');
+  const p = sc.points[Math.floor(sc.points.length / 2)];
+  ctrl.speed = 40; ctrl.slip = 0.3; ctrl.drifting = true; ctrl.nitroTimer = 2;
+  const snx = Math.cos(p.heading), snz = -Math.sin(p.heading);
+  ctrl.car.position.set(p.x + snx * 9, 0.16, p.z + snz * 9);
+  assert.equal(ctrl.resetToTrack(), true);
+  assert.ok(Math.hypot(ctrl.car.position.x - p.x, ctrl.car.position.z - p.z) < 1.0, '复位未回到近道中心');
+  assert.equal(ctrl.speed, 0);
+  assert.equal(ctrl.drifting, false);
+  assert.equal(ctrl.nitroTimer, 0);
+  assert.ok(Math.abs(wrap(ctrl.yaw - p.heading)) < 0.02, '复位朝向未回正');
 }
 ctrl.stop();
 
