@@ -678,7 +678,7 @@ const VEHICLE_CATS = [
 ];
 
 function renderVehiclePanel() {
-  if (!menuPanelChanged('vehicles', [store.startMode, store.vehicle, store.vehicleCat])) return;
+  if (!menuPanelChanged('vehicles', [store.startMode, store.vehicle, store.vehicleCat, store.raceMode])) return;
   const cl = el('vehicle-cat-list');
   if (cl) {
     cl.innerHTML = '';
@@ -810,7 +810,8 @@ function updateLaunchSummary() {
   const hour = `${String(store.hour).padStart(2, '0')}:00`;
   const vehicle = getVehicleById(store.vehicle).name;
   const items = store.startMode === 'race'
-    ? [['赛车', vehicle], ['赛道', 'XM 机场东侧环道'], ['天气', `${weather} ${hour}`], ['玩法', '漂移集气 · 氮气喷射']]
+    ? [['赛车', vehicle], ['赛道', 'XM 机场东侧环道'], ['天气', `${weather} ${hour}`],
+      ['玩法', store.raceMode === 'time-trial' ? '3 圈计时赛 · 漂移集气' : '自由试驾 · 漂移集气']]
     : store.startMode === 'vehicle'
       ? [['车辆', vehicle], ['地图', map], ['天气', `${weather} ${hour}`], ['玩法', '驾驶开局 · 可下车登机']]
       : [['机型', plane], ['任务', mission], ['地图', map], ['天气', `${weather} ${hour}`]];
@@ -1449,6 +1450,7 @@ function startRace(mode = store.raceMode || 'time-trial') {
   if (!ok) { raceStop(); return false; }
   voice.subtitle('赛车就位，出发吧');
   showAlert(mode === 'time-trial' ? '🏁 3 圈计时赛开始 · 漂移集气，氮气加速！' : '🏁 自由试驾 · 在 XM 机场东侧赛道尽情驰骋', 2400);
+  raceHud?.tip('🧊 空格 / 漂移键手刹集气 · 🔥 R 键三段氮气', 3200);
   return true;
 }
 
@@ -4418,7 +4420,7 @@ window.addEventListener('blur', stopVehicleFire);
     if (phase === 'flying') {
       e.preventDefault();
       cockpit?.setKey(e.code, down);
-    } else if (phase === 'ground' && ground?.active) {
+    } else if (phase === 'ground' && (ground?.active || race?.active)) {
       e.preventDefault();
       if (down) keys.add(e.code); else keys.delete(e.code);
       applyKeys();
@@ -4436,6 +4438,7 @@ window.addEventListener('blur', stopVehicleFire);
   window.addEventListener('blur', () => {
     keys.clear();
     cockpit?.keys?.clear();
+    if (race) race.input.handbrake = false;
     if (activeId === null) setStick(0, 0);
     cockpit?._applyKeyboard?.();
   });
@@ -6836,10 +6839,13 @@ window.__extDebug = () => ({
     nitro: +(race?.nitro || 0).toFixed(1), nitroTier: race?.nitroTier || 0,
     nitroTimer: +(race?.nitroTimer || 0).toFixed(2), nitroCount: race?.nitroCount || 0,
     driftScore: +(race?.driftScore || 0).toFixed(1), drifting: !!race?.drifting,
+    handbrake: !!race?.input?.handbrake,
     lap: race?.lap || 0, cpIndex: race?.cpIndex || 0, finished: !!race?.finished,
     position: race?.position || 1, racers: race?.racers || 1,
     aiCount: race?.ai?.length || 0, ghostActive: !!race?.ghostMesh?.visible,
     padBoostTimer: +(race?.padBoostTimer || 0).toFixed(2),
+    offCenter: race?.car && raceTrack ? +raceTrack.nearestOnTrack(race.car.position.x, race.car.position.z).dist.toFixed(1) : 0,
+    wallLimit: raceTrack ? raceTrack.width / 2 + 2 : 0,
     boostPads: raceTrack?.boostPads?.length || 0,
     padPos: raceTrack?.boostPads?.map(p => [+p.x.toFixed(1), +p.z.toFixed(1)]) || [],
     remoteKarts: Object.values(remoteKarts).filter(k => k.visible).length,

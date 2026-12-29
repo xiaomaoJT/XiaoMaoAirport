@@ -543,6 +543,7 @@ export class RaceController {
     this.offTrackWarn = 0;
     this.startS = 0;
     this.padBoostTimer = 0;
+    this.wallCooldown = 0;
     this.ai = [];
     this.ghostMesh = null;
     this.ghostData = null;
@@ -738,6 +739,32 @@ export class RaceController {
     }
   }
 
+  /** 护栏碰撞：把车体约束在赛道宽度内，撞墙减速回正并冒烟提示，绝不穿出赛道 */
+  _collideWalls(near, dt) {
+    this.wallCooldown = Math.max(0, (this.wallCooldown || 0) - dt);
+    const limit = this.track.width / 2 + 2.0; // 护栏位于 half+3.1，车身半宽约 1.8m
+    const lat = near.lateral || 0;
+    if (Math.abs(lat) <= limit) return;
+    const sign = Math.sign(lat), nx = Math.cos(near.heading), nz = -Math.sin(near.heading);
+    const p = this.car.position;
+    p.x = near.x + nx * sign * limit;
+    p.z = near.z + nz * sign * limit;
+    p.y = this.world.groundHeight(p.x, p.z) + 0.16;
+    near.dist = limit;
+    this.speed *= 0.55;
+    this.slip *= 0.25;
+    this.yaw = near.heading + wrapPi(this.yaw - near.heading) * 0.55;
+    this.velYaw = wrapPi(this.yaw + this.slip);
+    this.car.rotation.y = this.yaw;
+    if (this.wallCooldown <= 0) {
+      this.wallCooldown = 1.1;
+      this.onEvent?.('tip', { text: '🛡 撞到护栏，已减速回正', ms: 1100 });
+      for (const s of [-1, 1]) {
+        this._spawnFx(this.fx.smoke, new THREE.Vector3(p.x + nx * s, p.y + 0.6, p.z + nz * s), 0.45, 0, 0.9);
+      }
+    }
+  }
+
   _updateBoostPads(dt) {
     this.padBoostTimer = Math.max(0, this.padBoostTimer - dt);
     for (const pad of this.track.boostPads || []) {
@@ -793,6 +820,7 @@ export class RaceController {
     this.prevS = this.track.nearestOnTrack(start.x, start.z).s;
     this.startS = this.prevS;
     this.padBoostTimer = 0;
+    this.wallCooldown = 0;
     this.ghostSamples = [];
     this.ghostTick = 0;
     this._initAi();
@@ -810,6 +838,7 @@ export class RaceController {
     this.car = null;
     this.speed = 0;
     this.padBoostTimer = 0;
+    this.wallCooldown = 0;
     this.ghostSamples = [];
     this.ghostTick = 0;
     this.position = 1;
@@ -955,6 +984,7 @@ export class RaceController {
     this.car.rotation.z = clamp(-this.slip * 0.16 - this.input.dx * 0.03, -0.14, 0.14);
     const near = this.track.nearestOnTrack(p.x, p.z, this.trackHint);
     this.trackHint = near.idx;
+    this._collideWalls(near, dt);
     if (this.mode === 'time-trial') this._updateProgress(dt, near);
     this._updateAi(dt);
     this._updateBoostPads(dt);

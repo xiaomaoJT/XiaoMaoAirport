@@ -14,7 +14,8 @@ const L = 1200, R = 100;
 const sampleAt = (t) => {
   const a = (((t % 1) + 1) % 1) * L;
   const th = a / L * Math.PI * 2;
-  return { x: Math.cos(th) * R, z: Math.sin(th) * R, y: 0, heading: th + Math.PI / 2, s: a };
+  // 前进方向 (-sin heading, -cos heading) = 圆切线 (-sin th, cos th)
+  return { x: Math.cos(th) * R, z: Math.sin(th) * R, y: 0, heading: Math.PI - th, s: a };
 };
 const track = {
   built: true, totalLength: L, width: 20,
@@ -23,9 +24,13 @@ const track = {
   points: [],
   sample: sampleAt,
   nearestOnTrack(x, z) {
-    const th = Math.atan2(z, x);
-    const a = ((th / (Math.PI * 2)) % 1 + 1) % 1 * L;
-    return { s: a, dist: 0, lateral: 0, idx: 0, heading: a / L * Math.PI * 2 + Math.PI / 2, x, z, y: 0 };
+    const th = ((Math.atan2(z, x) / (Math.PI * 2)) % 1 + 1) % 1 * Math.PI * 2;
+    const px = Math.cos(th) * R, pz = Math.sin(th) * R, heading = Math.PI - th;
+    const nx = Math.cos(heading), nz = -Math.sin(heading);
+    return {
+      s: th / (Math.PI * 2) * L, dist: Math.abs(Math.hypot(x, z) - R),
+      lateral: (x - px) * nx + (z - pz) * nz, idx: 0, heading, x: px, z: pz, y: 0
+    };
   },
   getGridSlot(slot = 0) {
     return { ...sampleAt(1 - (18 + slot * 13) / L), y: 0 };
@@ -106,10 +111,25 @@ assert.equal(summary.board.filter(r => r.self).length, 1);
 assert.equal(summary.position, 1);
 assert.ok(summary.history.length >= 1, '历史成绩未写入');
 
-// 6. stop 清理：AI / 幽灵网格移除，加速带冷却复位
+// 6. 护栏碰撞：即使从边缘冲出，也必须被约束在赛道宽度内并减速
+{
+  const tips = [];
+  const cc = new RaceController({ scene, world, camera, track, onEvent: (t, d) => { if (t === 'tip') tips.push(d.text); } });
+  cc.start({ car: new THREE.Group(), config: cfg, mode: 'free' });
+  cc.speed = 60;
+  cc.car.position.set(R + 40, 0, 0); // 强行放在赛道外 40m
+  cc.update(1 / 60);
+  const near = track.nearestOnTrack(cc.car.position.x, cc.car.position.z);
+  assert.ok(Math.abs(near.lateral) <= track.width / 2 + 2.01, `撞墙后仍在赛道外 ${near.lateral}`);
+  assert.ok(cc.speed < 40, `撞墙未减速 ${cc.speed}`);
+  assert.ok(tips.some(t => t.includes('护栏')), '撞墙未提示');
+  cc.stop();
+}
+
+// 7. stop 清理：AI / 幽灵网格移除，加速带冷却复位
 c3.stop();
 assert.equal(c3.ai.length, 0);
 assert.equal(c3.ghostMesh, null);
 assert.equal(track.boostPads[0].cd, 0);
 
-console.log('RACE M3 TEST PASS · AI 推进/名次/加速带/幽灵轨迹/排行榜/清理全部通过');
+console.log('RACE M3 TEST PASS · AI 推进/名次/加速带/护栏碰撞/幽灵轨迹/排行榜/清理全部通过');

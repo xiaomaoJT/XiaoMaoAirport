@@ -66,10 +66,11 @@ export class RaceHUD {
   show(mode = 'free') {
     this.root.classList.remove('hidden');
     this.el('race-result')?.classList.add('hidden');
-    this.el('race-pad')?.classList.toggle('hidden', mode !== 'time-trial');
-    for (const id of ['race-best', 'race-rank', 'race-drift-score']) {
-      this.el(id)?.classList.toggle('hidden', mode !== 'time-trial');
-    }
+    // 自由试驾也开放漂移与氮气，只有圈数/最佳圈/名次属于计时赛
+    this.el('race-pad')?.classList.remove('hidden');
+    this.el('race-best')?.classList.toggle('hidden', mode !== 'time-trial');
+    this.el('race-rank')?.classList.toggle('hidden', mode !== 'time-trial');
+    this.el('race-drift-score')?.classList.remove('hidden');
     this.el('race-lap').textContent = mode === 'time-trial' ? '🏁 第 1 / 3 圈' : '🏁 自由试驾';
   }
 
@@ -108,18 +109,18 @@ export class RaceHUD {
       if (best) best.textContent = `最佳 ${RaceHUD.formatTime(state.bestLap)}`;
       const rank = this.el('race-rank');
       if (rank) rank.textContent = `第 ${state.position || 1} / ${state.racers || 4} 名`;
-      const ds = this.el('race-drift-score');
-      if (ds) ds.textContent = `漂移 ${Math.round(state.driftScore || 0)} 分`;
-      const fill = this.el('race-nitro-fill');
-      if (fill) fill.style.width = `${Math.round(clamp01((state.nitro || 0) / 100) * 100)}%`;
-      const nt = this.el('race-nitro-text');
-      if (nt) nt.textContent = state.nitroTimer > 0
-        ? `🔥 ${state.nitroTier} 段喷射！`
-        : (state.nitro >= 100 ? '🔥 三段就绪 · 按 R' : `集气 ${Math.round(state.nitro || 0)}%`);
-      this.el('race-nitro-btn')?.classList.toggle('ready', (state.nitro || 0) >= 25);
-      this.el('race-nitro-btn')?.classList.toggle('firing', (state.nitroTimer || 0) > 0);
-      this.el('race-drift-btn')?.classList.toggle('active', !!state.drifting || this._driftHeld);
     }
+    const ds = this.el('race-drift-score');
+    if (ds) ds.textContent = `漂移 ${Math.round(state.driftScore || 0)} 分`;
+    const fill = this.el('race-nitro-fill');
+    if (fill) fill.style.width = `${Math.round(clamp01((state.nitro || 0) / 100) * 100)}%`;
+    const nt = this.el('race-nitro-text');
+    if (nt) nt.textContent = state.nitroTimer > 0
+      ? `🔥 ${state.nitroTier} 段喷射！`
+      : (state.nitro >= 100 ? '🔥 三段就绪 · 按 R' : `集气 ${Math.round(state.nitro || 0)}%`);
+    this.el('race-nitro-btn')?.classList.toggle('ready', (state.nitro || 0) >= 25);
+    this.el('race-nitro-btn')?.classList.toggle('firing', (state.nitroTimer || 0) > 0);
+    this.el('race-drift-btn')?.classList.toggle('active', !!state.drifting || this._driftHeld);
   }
 
   showResult(data) {

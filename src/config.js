@@ -651,7 +651,7 @@ export const RACE_CARS = [
     id: 'race-f1', name: '红纹 F1 飞车', icon: '🏁', sub: 'CC0 一级方程式 · 极速直线',
     color: '#e04b3a', cabin: '#1b1f26', maxSpeed: 82, accel: 36, turnRate: 1.75,
     grip: 0.88, driftPower: 1.0, nitroPower: 1.45, speedText: '295 公里/小时',
-    model: './models/race-f1.glb', yawOffset: 0, race: true
+    model: './models/race-f1.glb', yawOffset: Math.PI, race: true
   },
   {
     id: 'race-sports', name: '条纹跑车', icon: '🚘', sub: 'CC0 双门赛车 · 稳健抓地',
