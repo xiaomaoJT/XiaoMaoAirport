@@ -16,7 +16,7 @@ const formatTime = (sec) => {
   return `${String(m).padStart(2, '0')}:${s.toFixed(1).padStart(4, '0')}`;
 };
 
-/** M3 AI 对手：不同速度、走线与涂装，沿赛道样条巡航，不互相碰撞避免卡死 */
+/** M3 AI 对手：不同速度、走线与涂装，沿赛道样条巡航；车车软碰撞 + AI 避让，避免叠车与卡死 */
 const AI_DEFS = [
   { name: '蓝焰号', color: '#38d6ff', cabin: '#10324a', speedFactor: 0.86, lane: -4.2, kartStyle: 'neon' },
   { name: '闪电号', color: '#ffd24d', cabin: '#3a2a08', speedFactor: 0.80, lane: 4.2, kartStyle: 'cute' },
@@ -544,6 +544,8 @@ export class RaceController {
     this.startS = 0;
     this.padBoostTimer = 0;
     this.wallCooldown = 0;
+    this.carCooldown = 0;
+    this.carHitCount = 0;
     this.ai = [];
     this.ghostMesh = null;
     this.ghostData = null;
@@ -641,7 +643,8 @@ export class RaceController {
       this.scene.add(mesh);
       this.ai.push({
         ...def, mesh, unwrapped: -((i + 1) * 13), s: 0,
-        lap: 1, totalTime: 0, finishTime: Infinity, padBoost: 0, speed: 0
+        lap: 1, totalTime: 0, finishTime: Infinity, padBoost: 0, speed: 0,
+        laneOffset: 0, hitSlow: 0, avoidSlow: 0
       });
     });
     this._updateAi(0); // 起跑即刻摆放到发车位，避免首帧堆在原点
@@ -703,32 +706,62 @@ export class RaceController {
     ]);
   }
 
+  /** 将 AI 摆回赛道样条：lane + laneOffset 为横向偏移，避免被顶出护栏 */
+  _placeAi(a) {
+    const L = this.track.totalLength;
+    a.s = ((this.startS + a.unwrapped) % L + L) % L;
+    const q = this.track.sample(a.s / L);
+    const nx = Math.cos(q.heading), nz = -Math.sin(q.heading);
+    const lane = clamp(a.lane + a.laneOffset, -7.8, 7.8);
+    a.mesh.position.set(q.x + nx * lane, q.y + 0.16, q.z + nz * lane);
+    a.mesh.rotation.y = q.heading + Math.sin(a.unwrapped * 0.02) * 0.03;
+  }
+
   _updateAi(dt) {
     if (!this.ai.length) return;
     const L = this.track.totalLength, cfg = this.config || RACE_CARS[0];
+    // 临时避让偏移与减速自然衰减，AI 会缓慢回到自己的基准走线
+    for (const a of this.ai) {
+      a.laneOffset *= Math.max(0, 1 - dt * 1.4);
+      a.hitSlow = Math.max(0, (a.hitSlow || 0) - dt);
+      a.avoidSlow = Math.max(0, (a.avoidSlow || 0) - dt);
+      a.padBoost = Math.max(0, a.padBoost - dt);
+    }
+    // AI 之间软避让：后车微调车道并短暂降速，不硬碰以免顶死
+    for (let i = 0; i < this.ai.length; i++) {
+      for (let j = i + 1; j < this.ai.length; j++) {
+        const a = this.ai[i], b = this.ai[j];
+        if (a.finishTime < Infinity || b.finishTime < Infinity) continue;
+        if (Math.abs(a.unwrapped - b.unwrapped) > 9) continue;
+        if (Math.abs((a.lane + a.laneOffset) - (b.lane + b.laneOffset)) > 3.4) continue;
+        const back = a.unwrapped < b.unwrapped ? a : b;
+        const front = back === a ? b : a;
+        const side = (back.lane + back.laneOffset) >= (front.lane + front.laneOffset) ? 1 : -1;
+        back.laneOffset = clamp(back.laneOffset + side * 2.2 * Math.min(1, dt * 10), -4.5, 4.5);
+        back.avoidSlow = 0.55;
+      }
+    }
     for (const a of this.ai) {
       if (a.finishTime < Infinity) continue;
       const s0 = ((this.startS + a.unwrapped) % L + L) % L;
       const t = s0 / L;
       const p = this.track.sample(t), ahead = this.track.sample((t + 36 / L) % 1);
       const curve = Math.abs(wrapPi(ahead.heading - p.heading));
-      a.padBoost = Math.max(0, a.padBoost - dt);
       const speed = (cfg.maxSpeed || 70) * a.speedFactor *
-        (1 - clamp(curve / 0.75, 0, 0.30)) * (a.padBoost > 0 ? 1.22 : 1);
+        (1 - clamp(curve / 0.75, 0, 0.30)) *
+        (a.padBoost > 0 ? 1.22 : 1) *
+        (a.hitSlow > 0 ? 0.72 : 1) *
+        (a.avoidSlow > 0 ? 0.85 : 1);
       a.speed = speed;
       a.unwrapped += speed * dt;
       a.totalTime += dt;
-      a.s = ((this.startS + a.unwrapped) % L + L) % L;
       a.lap = clamp(Math.floor(a.unwrapped / L) + 1, 1, this.totalLaps);
       if (a.unwrapped >= this.totalLaps * L) {
         a.finishTime = a.totalTime;
         a.mesh.visible = false;
         continue;
       }
-      const q = this.track.sample(a.s / L);
-      const nx = Math.cos(q.heading), nz = -Math.sin(q.heading);
-      a.mesh.position.set(q.x + nx * a.lane, q.y + 0.16, q.z + nz * a.lane);
-      a.mesh.rotation.y = q.heading + Math.sin(a.unwrapped * 0.02) * 0.03;
+      this._placeAi(a);
       if (a.padBoost <= 0) {
         for (const pad of this.track.boostPads) {
           if (Math.hypot(a.mesh.position.x - pad.x, a.mesh.position.z - pad.z) < 10) {
@@ -737,6 +770,43 @@ export class RaceController {
         }
       }
     }
+  }
+
+  /** 玩家 ↔ AI 软碰撞：沿连心线分离、双方减速让位、冒火花提示，再由护栏兜底 */
+  _collideCars(dt) {
+    if (!this.car || !this.ai.length) return false;
+    this.carCooldown = Math.max(0, this.carCooldown - dt);
+    const p = this.car.position, minDist = 3.6;
+    let hit = false;
+    for (const a of this.ai) {
+      if (a.finishTime < Infinity || !a.mesh.visible) continue;
+      let dx = p.x - a.mesh.position.x, dz = p.z - a.mesh.position.z;
+      let d = Math.hypot(dx, dz);
+      if (d >= minDist) continue;
+      hit = true;
+      if (d < 0.001) { dx = 1; dz = 0; d = 1; }
+      const ux = dx / d, uz = dz / d, overlap = minDist - d;
+      // 玩家退开 60%，AI 让出横向车道并略微回退一点进度
+      p.x += ux * overlap * 0.6;
+      p.z += uz * overlap * 0.6;
+      p.y = this.world.groundHeight(p.x, p.z) + 0.16;
+      const q = this.track.sample(a.s / this.track.totalLength);
+      const nx = Math.cos(q.heading), nz = -Math.sin(q.heading);
+      a.laneOffset = clamp(a.laneOffset - (ux * nx + uz * nz) * overlap * 0.9, -4.5, 4.5);
+      a.unwrapped -= overlap * 0.35;
+      a.hitSlow = 0.4;
+      this._placeAi(a);
+      if (this.carCooldown <= 0) {
+        this.carCooldown = 0.6;
+        this.carHitCount++;
+        this.speed *= 0.72;
+        this.slip *= 0.4;
+        this.onEvent?.('tip', { text: `💥 碰到 ${a.name}，已减速让位`, ms: 1100 });
+        const spark = new THREE.Vector3((p.x + a.mesh.position.x) / 2, p.y + 0.7, (p.z + a.mesh.position.z) / 2);
+        for (let k = 0; k < 4; k++) this._spawnFx(this.fx.flame, spark, 0.28, this.yaw, 0.5);
+      }
+    }
+    return hit;
   }
 
   /** 护栏碰撞：把车体约束在赛道宽度内，撞墙减速回正并冒烟提示，绝不穿出赛道 */
@@ -821,6 +891,8 @@ export class RaceController {
     this.startS = this.prevS;
     this.padBoostTimer = 0;
     this.wallCooldown = 0;
+    this.carCooldown = 0;
+    this.carHitCount = 0;
     this.ghostSamples = [];
     this.ghostTick = 0;
     this._initAi();
@@ -839,6 +911,7 @@ export class RaceController {
     this.speed = 0;
     this.padBoostTimer = 0;
     this.wallCooldown = 0;
+    this.carCooldown = 0;
     this.ghostSamples = [];
     this.ghostTick = 0;
     this.position = 1;
@@ -982,11 +1055,17 @@ export class RaceController {
     this.car.rotation.y = this.yaw;
     // 车身侧倾：漂移与转向时给一点视觉反馈
     this.car.rotation.z = clamp(-this.slip * 0.16 - this.input.dx * 0.03, -0.14, 0.14);
-    const near = this.track.nearestOnTrack(p.x, p.z, this.trackHint);
+    let near = this.track.nearestOnTrack(p.x, p.z, this.trackHint);
     this.trackHint = near.idx;
     this._collideWalls(near, dt);
-    if (this.mode === 'time-trial') this._updateProgress(dt, near);
     this._updateAi(dt);
+    if (this._collideCars(dt)) {
+      // 被对手顶开后重新投影并用护栏兜底，任何车都不会被挤出赛道
+      near = this.track.nearestOnTrack(p.x, p.z, this.trackHint);
+      this.trackHint = near.idx;
+      this._collideWalls(near, dt);
+    }
+    if (this.mode === 'time-trial') this._updateProgress(dt, near);
     this._updateBoostPads(dt);
     if (this.active) {
       this._updateRank(near);

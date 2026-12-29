@@ -132,4 +132,38 @@ assert.equal(c3.ai.length, 0);
 assert.equal(c3.ghostMesh, null);
 assert.equal(track.boostPads[0].cd, 0);
 
-console.log('RACE M3 TEST PASS · AI 推进/名次/加速带/护栏碰撞/幽灵轨迹/排行榜/清理全部通过');
+// 8. 车车软碰撞：玩家与 AI 重叠时被分离并减速提示，冷却内不重复刷提示
+{
+  const tips = [];
+  const cc = new RaceController({ scene, world, camera, track, onEvent: (t, d) => { if (t === 'tip') tips.push(d.text); } });
+  cc.start({ car: new THREE.Group(), config: cfg, mode: 'time-trial' });
+  cc.speed = 60;
+  const a = cc.ai[0];
+  cc.car.position.set(a.mesh.position.x + 1.2, 0, a.mesh.position.z + 0.6);
+  assert.equal(cc._collideCars(1 / 60), true, '未检测到与 AI 的碰撞');
+  const dist = Math.hypot(cc.car.position.x - a.mesh.position.x, cc.car.position.z - a.mesh.position.z);
+  assert.ok(dist >= 3.59, `碰撞后未分离，间距 ${dist}`);
+  assert.equal(cc.carHitCount, 1);
+  assert.ok(cc.speed < 60, '碰撞未减速');
+  assert.ok(tips.some(t => t.includes('碰到')), '碰撞未提示');
+  assert.ok(Math.abs(a.laneOffset) > 0.01, 'AI 未横向让位');
+  cc.car.position.set(a.mesh.position.x + 1.0, 0, a.mesh.position.z);
+  cc._collideCars(1 / 60);
+  assert.equal(cc.carHitCount, 1, '冷却期内不应重复计数/提示');
+  cc.stop();
+}
+
+// 9. AI 之间软避让：贴近时后车横向偏移并降速，且始终保持在赛道内
+{
+  const cc = new RaceController({ scene, world, camera, track, onEvent: () => {} });
+  cc.start({ car: new THREE.Group(), config: cfg, mode: 'time-trial' });
+  cc.ai[0].unwrapped = 40; cc.ai[0].laneOffset = 0; cc.ai[0].lane = 0;
+  cc.ai[1].unwrapped = 41; cc.ai[1].laneOffset = 0; cc.ai[1].lane = 0;
+  for (let i = 0; i < 10; i++) cc._updateAi(1 / 60);
+  assert.ok(Math.abs(cc.ai[0].laneOffset) > 0.2, 'AI 后车未横向避让');
+  assert.ok(cc.ai[0].avoidSlow > 0, 'AI 后车未减速让位');
+  assert.ok(cc.ai.every(x => Math.abs(x.lane + x.laneOffset) <= 7.81), 'AI 避让超出护栏安全范围');
+  cc.stop();
+}
+
+console.log('RACE M3 TEST PASS · AI 推进/名次/加速带/护栏/车车碰撞/AI 避让/幽灵轨迹/排行榜/清理全部通过');
