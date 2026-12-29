@@ -167,6 +167,20 @@
     <div id="minimap-panel" class="minimap-panel hidden">
       <canvas id="minimap-canvas" width="220" height="220"></canvas>
       <div class="minimap-caption" id="minimap-caption">XiaoMao 领空</div>
+      <div id="flightplan-bar" class="fp-bar hidden">
+        <button id="fp-mode" class="fp-btn">✎ 规划航线</button>
+        <button id="fp-start" class="fp-btn hidden">▶ 开始航线</button>
+        <button id="fp-clear" class="fp-btn hidden">✕ 清空</button>
+      </div>
+    </div>
+
+    <div id="checklist-panel" class="checklist-panel hidden"></div>
+    <div id="training-panel" class="training-panel hidden"></div>
+
+    <div id="squad-bar" class="squad-bar hidden" aria-label="双人联机编队指令">
+      <button class="squad-btn" data-cmd="follow">🤝 跟随我</button>
+      <button class="squad-btn" data-cmd="rally">📍 编队集合</button>
+      <button class="squad-btn" data-cmd="split">⚔ 分工攻击</button>
     </div>
 
     <!-- 敌军演习战况面板：战损比 / 机体 / 兵力 / 干扰弹 -->
@@ -340,6 +354,12 @@
           <span class="sw-ico" aria-hidden="true">✨</span>
           <span class="sw-title">干扰弹</span>
           <span id="flare-val" class="sw-val">∞</span>
+        </button>
+        <button id="btn-water" class="sw-btn sw-water hidden" aria-label="开启或关闭洒水灭火">
+          <span class="sw-led"></span>
+          <span class="sw-ico" aria-hidden="true">💧</span>
+          <span class="sw-title">洒水灭火</span>
+          <span id="water-val" class="sw-val">ON</span>
         </button>
       </div>
     </div>
@@ -776,6 +796,11 @@
         </div>
       </div>
       <details id="result-breakdown" class="result-breakdown"></details>
+      <details id="result-track" class="result-track">
+        <summary>🗺 2D 航迹复盘 · 高度 / 速度</summary>
+        <canvas id="track-canvas" width="480" height="280"></canvas>
+        <div class="track-note">颜色 = 飞行高度 · 橙点 = 关键事件 · S 起点 / ▲ 最高点 / E 终点</div>
+      </details>
       <div id="result-summary" class="result-summary"></div>
       <div id="result-stats" class="result-stats"></div>
       <div class="result-actions">

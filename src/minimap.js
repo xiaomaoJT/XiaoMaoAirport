@@ -21,7 +21,52 @@ export class Minimap {
     this.base = null;
     this.zoom = 0;        // 0 = 全图，1 = 最近
     this.range = 24000;    // 当前显示半径（米）
+    this.route = [];       // 自定义航线航点 [{x,z}]
+    this.routeActive = 0;  // 当前目标航点索引
     this.buildBase();
+  }
+
+  setRoute(points = [], activeIdx = 0) {
+    this.route = points;
+    this.routeActive = activeIdx;
+  }
+
+  /** 小地图画布坐标 → 世界坐标（与当前 zoom 映射严格互逆） */
+  worldFromCanvas(px, py, flight = null) {
+    const W = this.canvas.width, H = this.canvas.height;
+    const half = this.world.map.size / 2;
+    if (this.zoom < 0.5) {
+      const sc = W / this.world.map.size;
+      return { x: (px - W / 2) / sc, z: (py - H / 2) / sc };
+    }
+    const sc = W / (this.range * 2);
+    const cx = flight ? flight.pos.x : 0, cz = flight ? flight.pos.z : 0;
+    return { x: cx + (px - W / 2) / sc, z: cz + (py - H / 2) / sc };
+  }
+
+  _drawRoute(ctx, toX, toY) {
+    const pts = this.route;
+    if (!pts || pts.length < 2) return;
+    ctx.save();
+    ctx.beginPath();
+    pts.forEach((p, i) => {
+      const x = toX(p.x), y = toY(p.z);
+      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+    });
+    ctx.strokeStyle = 'rgba(126, 230, 255, 0.85)';
+    ctx.lineWidth = 1.8;
+    ctx.setLineDash([5, 4]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    pts.forEach((p, i) => {
+      const x = toX(p.x), y = toY(p.z);
+      const active = i === this.routeActive;
+      ctx.beginPath(); ctx.arc(x, y, active ? 5 : 3.5, 0, 6.3);
+      ctx.fillStyle = active ? '#ffc857' : '#7ee6ff'; ctx.fill();
+      ctx.fillStyle = '#071320'; ctx.font = 'bold 8px monospace';
+      ctx.fillText(String(i + 1), x - 2.5, y + 2.5);
+    });
+    ctx.restore();
   }
 
   /** 生成地形底图：把高度场渲染成俯视配色图 */
@@ -148,6 +193,7 @@ export class Minimap {
         ctx.beginPath(); ctx.arc(px, py, 2.6, 0, 6.3); ctx.fill();
       }
       this._drawRepairs(ctx, toX, toY, repairs, W, H);
+      this._drawRoute(ctx, toX, toY);
 
       // 飞机
       if (flight) {
@@ -190,6 +236,7 @@ export class Minimap {
         ctx.beginPath(); ctx.arc(px, py, 3.2, 0, 6.3); ctx.fill();
       }
       this._drawRepairs(ctx, toX, toY, repairs, W, H);
+      this._drawRoute(ctx, toX, toY);
       if (flight) {
         const px = W / 2, py = H / 2;
         ctx.save();

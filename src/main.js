@@ -26,6 +26,8 @@ import { GyroController } from './gyro.js';
 import { isStandalonePwa, measureVisibleViewport } from './viewport-metrics.js';
 import { WaterDropFX } from './water-fx.js';
 import { AirdropSystem } from './airdrop.js';
+import { FlightChecklist } from './checklist.js';
+import { drawTrackMap } from './track-map.js';
 import { QUALITY_PRESET, QUALITY_TIERS, applyQualityTier, IS_PHONE } from './device.js';
 import { applyTargetDamage } from './damage.js';
 import { PlayerDamageSystem, PLAYER_STAGE_LABELS } from './player-damage.js';
@@ -88,6 +90,9 @@ const cockpitAlerts = new CockpitAlertSystem({
   hudEl: document.getElementById('cockpit-alert'),
   getAirports: () => world?.map?.airports || [],
   getLandingSpot: () => landingSpot
+});
+const checklist = new FlightChecklist(document.getElementById('checklist-panel'), {
+  onToast: (text) => showAlert(text, 2200)
 });
 const hangar = new Hangar(document.getElementById('hangar-canvas'));
 const camDir = new CameraDirector(camera);
@@ -187,7 +192,7 @@ let flightStats = null;   // 本次飞行统计（击落/航标/维修/受击等
 function resetFlightStats() {
   flightStats = {
     kills: 0, hits: 0, rings: 0, landmarks: 0, repairs: 0,
-    damageTaken: 0, flares: 0, hardLandings: 0, landings: 0, emergencyLandings: 0
+    damageTaken: 0, flares: 0, hardLandings: 0, landings: 0, emergencyLandings: 0, training: 0
   };
 }
 
@@ -207,6 +212,7 @@ function gradeFlight(summary, crashed = false) {
   score += add('航标通过（上限 8）', Math.min(8, (st.rings || 0) * 2.5));
   score += add('地标打卡（上限 8）', Math.min(8, (st.landmarks || 0) * 2));
   score += add('飞行航程（上限 8）', Math.min(8, summary.distanceKm * 0.5));
+  if (st.training > 0) score += add(`训练场得分（${st.training}分）`, Math.min(12, st.training * 0.12));
   score += add('机体受创', -(st.damageTaken || 0) * 6);
   score += add('重着陆扣分', -(st.hardLandings || 0) * 10);
   if (summary.stars >= 3) score += add('着陆三星奖励', 10);
@@ -237,6 +243,7 @@ function renderResultStats(summary, crashed = false) {
       `<div class="rb-list">${g.breakdown.map(([k, v]) =>
         `<span><b class="${v >= 0 ? 'plus' : 'minus'}">${v >= 0 ? '+' : ''}${v}</b>${k}</span>`).join('')}</div>`;
   }
+  drawTrackMap(el('track-canvas'), flightLog);
   const mins = Math.floor(summary.duration / 60), secs = Math.round(summary.duration % 60);
   const dur = mins > 0 ? `${mins}分${secs}秒` : `${secs}秒`;
   const items = [
@@ -250,6 +257,7 @@ function renderResultStats(summary, crashed = false) {
     ['受击次数', `${st.damageTaken || 0} 次`],
     ['干扰弹', `${st.flares || 0} 次`]
   ];
+  if ((st.training || 0) > 0) items.push(['训练得分', `${st.training} 分`]);
   const host = el('result-stats');
   if (host) host.innerHTML = items.map(([label, val]) =>
     `<div class="result-stat"><b>${val}</b><span>${label}</span></div>`).join('');
@@ -600,7 +608,7 @@ function renderMissionPanel() {
       if (!open) return lockedAlert('missions', m.id);
       store.mission = m.id;
       save(store);
-      menuSay(`已选择${m.name}`);
+      menuSay(m.kind === 'train' ? '已打开任务页面' : m.name);
       renderMenu();
       scrollMenuSelection();
     };
@@ -1446,6 +1454,8 @@ function startMission(spawn = null, planeId = null) {
     fireProgress: 0,
     fireExtinguished: false,
     fireWarned: false,
+    waterSpray: true,
+    waterOffWarned: false,
     landedOnce: false,
     touchdownVS: 0,
     autoGearTimer: 0,
@@ -1458,6 +1468,8 @@ function startMission(spawn = null, planeId = null) {
 
   waterFx?.dispose(); waterFx = null;
   airdrop?.dispose(); airdrop = null;
+  checklist.reset(store.mode);
+  stopFlightPlan();
 
   // 按任务布置航标
   const ap = home;
@@ -1506,7 +1518,38 @@ function startMission(spawn = null, planeId = null) {
       world.addRing(ap.x, 190, ap.z - 2700, 'approach'),
       world.addRing(ap.x, 60, ap.z - 1200, 'final')
     ];
+  } else if (missionConfig.kind === 'train') {
+    const tt = missionConfig.trainType;
+    missionState.train = {
+      type: tt, t0: flightElapsed, passed: false, score: 0,
+      stallEntered: false, stallAlt: 0, airborne: false, ringTotal: 0, msg: ''
+    };
+    if (tt === 'stall') {
+      missionState.rings = [
+        world.addRing(ap.x - 80, 350, ap.z - 900, 'climb'),
+        world.addRing(ap.x + 60, 1100, ap.z - 2600, 'climb')
+      ];
+      missionState.train.msg = '爬升至 900 米以上，收油门进入失速，再压低机头改出';
+    } else if (tt === 'short') {
+      missionState.rings = [
+        world.addRing(ap.x - 60, 120, ap.z - 600, 'climb'),
+        world.addRing(ap.x + 260, 60, ap.z - 780, 'final')
+      ];
+      missionState.train.target = { x: ap.x + 260, z: ap.z - 780 };
+      missionState.train.msg = '短场起飞后绕行，在标记为终点的区域内柔和接地';
+    } else if (tt === 'rings') {
+      missionState.rings = [];
+      for (let i = 0; i < 6; i++) {
+        const ang = i * 0.72, r = 900 + i * 220;
+        missionState.rings.push(world.addRing(
+          ap.x + Math.sin(ang) * r, 240 + i * 45, ap.z - 1100 - Math.cos(ang) * r, 'train'
+        ));
+      }
+      missionState.train.ringTotal = 6;
+      missionState.train.msg = '限时 150 秒，依次穿过 6 个特技光环';
+    }
   }
+  el('training-panel')?.classList.toggle('hidden', missionConfig.kind !== 'train');
 
   phase = 'flying';
   crashed = false;
@@ -1517,6 +1560,7 @@ function startMission(spawn = null, planeId = null) {
   show('menu', false);
   show('result', false);
   show('hud', true);
+  el('squad-bar')?.classList.toggle('hidden', !(mp?.active && phase === 'flying'));
   // 地面探索/跳伞会隐藏底部操作面板，重新开局必须恢复，避免「进入游戏没有操作按钮」
   show('cockpit', true);
   document.body.classList.remove('in-ground', 'in-chute');
@@ -1615,6 +1659,52 @@ function currentTargetRing() {
   const ms = missionState;
   if (!ms || ms.ringIndex >= ms.rings.length) return null;
   return ms.rings[ms.ringIndex];
+}
+
+/** 训练场与自由特技：失速改出 / 短场起降 / 穿环竞速，复用告警与评分体系单项打分 */
+function updateTraining(dt, ms, s) {
+  const t = ms.train;
+  const panel = el('training-panel');
+  if (!t || !panel) return;
+  let extra = '';
+  const pass = (score, text) => {
+    if (t.passed) return;
+    t.passed = true;
+    t.score = Math.max(0, Math.min(100, Math.round(score)));
+    if (flightStats) flightStats.training = Math.max(flightStats.training || 0, t.score);
+    markEvent(flightLog, flightElapsed, `训练通过 ${t.score}分`);
+    showAlert(`🎓 ${text} · ${t.score} 分`, 3200);
+    voice.subtitle(`${text}，${t.score} 分`);
+    voice.chime('ok');
+  };
+  if (t.type === 'stall') {
+    if (s.stall && s.pos.y > 700 && !t.stallEntered) {
+      t.stallEntered = true; t.stallAlt = s.pos.y;
+      showAlert('⚠ 失速已触发！压低机头 + 加大油门改出', 2600);
+      guideSay('失速，压低机头，加大油门', true);
+    }
+    if (t.stallEntered && !s.stall && (s.stallMargin || 1) > 1.15 && s.pos.y > 180) {
+      pass(100 - Math.max(0, t.stallAlt - s.pos.y) * 0.12, '失速改出成功');
+    }
+    extra = t.stallEntered ? ` · 失速高度 ${Math.round(t.stallAlt)} 米` : ' · 待进入失速';
+  } else if (t.type === 'short') {
+    if (!s.onGround && s.pos.y > 25) t.airborne = true;
+    if (t.airborne && s.onGround && t.target) {
+      const d = Math.hypot(s.pos.x - t.target.x, s.pos.z - t.target.z);
+      if (d < 160) pass(100 - d * 0.15 - Math.abs(s.verticalSpeed || 0) * 5, '短场柔和接地成功');
+    }
+    extra = t.airborne ? ' · 已离地，飞向终点区域降落' : ' · 待起飞';
+  } else if (t.type === 'rings') {
+    const left = Math.max(0, 150 - (flightElapsed - t.t0));
+    if (ms.ringIndex >= t.ringTotal) pass(40 + left * 0.4, '穿环特技完成');
+    else if (left <= 0 && !t.passed) {
+      t.passed = true; t.score = 0;
+      showAlert('⏱ 穿环超时，可再试一次', 2400);
+    }
+    extra = ` · 航标 ${ms.ringIndex} / ${t.ringTotal} · 剩余 ${Math.ceil(left)} 秒`;
+  }
+  panel.innerHTML = `<div>${t.passed ? '✅ 训练通过' : '🎓 训练场'} <b>${t.score || 0} 分</b></div>` +
+    `<div>${t.msg}${extra}</div>`;
 }
 
 function updateMission(dt) {
@@ -1736,6 +1826,12 @@ function updateMission(dt) {
             ms.fireWarned = true;
             guideSay('本机型无洒水能力，请换用灭火专机或运输机', true);
           }
+        } else if (ms.waterSpray === false) {
+          if (!ms.waterOffWarned) {
+            ms.waterOffWarned = true;
+            showAlert('💧 点击右下角「洒水灭火」按钮开启洒水', 2200);
+            voice.subtitle('请先开启洒水灭火');
+          }
         } else {
           const prevStep = Math.floor((ms.fireProgress || 0) / 25);
           ms.fireProgress = Math.min(100, (ms.fireProgress || 0) + dt * 26);
@@ -1758,6 +1854,8 @@ function updateMission(dt) {
       }
     }
   }
+
+  if (ms.mission.kind === 'train') updateTraining(dt, ms, s);
 
   // 阶段推进与语音引导
   if (ms.phase === 'ready') {
@@ -2462,6 +2560,7 @@ bindTap('minimap-toggle', () => {
   minimap.toggleZoom();
   const panel = el('minimap-panel');
   panel.classList.toggle('hidden');
+  el('flightplan-bar')?.classList.toggle('hidden', panel.classList.contains('hidden'));
   refreshEnvChips();
   keepEnvDrawerOpen();
 });
@@ -2738,6 +2837,19 @@ el('btn-flare')?.addEventListener('pointerdown', (e) => {
   fireFlares();
 });
 
+// 洒水灭火：森林灭火任务专用开关，低空低速掠过火场时按开关状态持续洒水
+el('btn-water')?.addEventListener('pointerdown', (e) => {
+  e.preventDefault(); e.stopPropagation();
+  voice.unlock();
+  if (phase !== 'flying' || !missionState || missionState.mission.kind !== 'fire' || crashed) return;
+  missionState.waterSpray = !missionState.waterSpray;
+  if (missionState.waterSpray) missionState.waterOffWarned = false;
+  const on = missionState.waterSpray;
+  showAlert(on ? '💧 洒水已开启 · 低空低速掠过火场灭火' : '💧 已关闭洒水', 1800);
+  voice.subtitle(on ? '洒水已开启' : '洒水已关闭');
+  updateBoostMissileHUD();
+});
+
 /** 本机战损阶段变化：冒烟 / 起火迫降 / 修复完成 */
 function handlePlayerDamageStage(stage, info = {}) {
   // 中英文座舱告警统一由 CockpitAlertSystem 播报（中文随所选音色，英文为固定 ATC 音色）
@@ -2967,6 +3079,17 @@ function updateBoostMissileHUD() {
       fv.textContent = cd > 0 ? 'CD' : '∞';
       fb.classList.toggle('active', cd <= 0);
       fb.classList.toggle('warn', cd > 0);
+    }
+    const wb = el('btn-water'), wv = el('water-val');
+    const showWater = flying && missionState?.mission?.kind === 'fire'
+      && (flight?.config?.role === 'transport') && !missionState.fireExtinguished;
+    wb?.classList.toggle('hidden', !showWater);
+    if (showWater) {
+      const on = missionState.waterSpray !== false;
+      const pct = Math.round(missionState.fireProgress || 0);
+      if (wv) wv.textContent = on ? `${pct}%` : 'OFF';
+      wb.classList.toggle('active', on);
+      wb.classList.toggle('warn', !on);
     }
   }
 }
@@ -4214,6 +4337,41 @@ function mpDisableGyro() {
   refreshControlModeUI();
 }
 
+/* ---------- 双人联机编队指令 ---------- */
+const SQUAD_LABELS = { follow: '跟随我', rally: '编队集合', split: '分工攻击' };
+function removeTempRing(r) {
+  if (!r || !world) return;
+  world.root?.remove(r);
+  const i = world.markers?.indexOf(r);
+  if (i >= 0) world.markers.splice(i, 1);
+  if (Array.isArray(world.animated)) world.animated = world.animated.filter(a => a.obj !== r.children[0]);
+}
+function handleSquadCommand(cmd, from) {
+  const label = SQUAD_LABELS[cmd];
+  if (!label) return;
+  const who = from === 'host' ? '房主' : '队友';
+  showAlert(`🤝 ${who}指令：${label}`, 2200);
+  voice.subtitle(`${who}指令：${label}`);
+  sfx.cue('decoy');
+  if (cmd === 'rally' && flight?.pos) {
+    const r = world.addRing(flight.pos.x, Math.max(60, flight.pos.y), flight.pos.z, 'rally');
+    setTimeout(() => removeTempRing(r), 20000);
+  }
+}
+function sendSquadCommand(cmd) {
+  if (!mp?.active || !SQUAD_LABELS[cmd]) return;
+  voice.unlock();
+  showAlert(`📢 已下达编队指令：${SQUAD_LABELS[cmd]}`, 1800);
+  voice.subtitle(`编队指令：${SQUAD_LABELS[cmd]}`);
+  net.sendEvent({ type: 'squad', cmd, from: net.role });
+}
+document.querySelectorAll('.squad-btn').forEach(btn => {
+  btn.addEventListener('pointerdown', (e) => {
+    e.preventDefault(); e.stopPropagation();
+    sendSquadCommand(btn.dataset.cmd);
+  });
+});
+
 function mpEnsureSession() {
   if (mp) return mp;
   mp = new MultiplayerSession({
@@ -4321,6 +4479,7 @@ function mpEnsureSession() {
   });
 
   net.on('status', ({ text, level }) => mpSetStatus(text, level));
+  net.on('event', (data) => { if (data?.type === 'squad') handleSquadCommand(data.cmd, data.from); });
   net.on('control', (data) => mp?.onControl(data));
   net.on('input', (data) => mp?.onGuestInput(data));
   net.on('snapshot', (data) => {
@@ -4361,6 +4520,7 @@ function refreshMpUI() {
   }
   refreshControlModeUI();
   mpUpdateHud();
+  el('squad-bar')?.classList.toggle('hidden', !(mp?.active && phase === 'flying'));
   if (phase === 'menu' && activeMenuTab === 'multiplayer' && hangar?.renderer) {
     lastPreviewKey = '';
     refreshMenuPreview(true);
@@ -4829,6 +4989,8 @@ function tick(now) {
   }
 
   if (phase === 'flying' && flight) {
+    checklist.update(flight, phase);
+    updateFlightPlan();
     flightElapsed += dt;
     if (store.restMinutes > 0 && flightElapsed > store.restMinutes * 60) {
       pauseGame('rest');
@@ -5057,6 +5219,107 @@ function tick(now) {
   renderer.render(scene, camera);
 }
 
+/* ---------- 自定义航线 / 飞行计划 ---------- */
+const ROUTE_KEY = 'xiaomao-airport-route-v1';
+const flightPlan = { points: [], active: 0, running: false, ring: null, planning: false, tick: 0 };
+function loadFlightPlan() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(ROUTE_KEY) || '[]');
+    if (Array.isArray(arr)) flightPlan.points = arr.filter(p =>
+      Number.isFinite(p?.x) && Number.isFinite(p?.z)).slice(0, 8);
+  } catch (_) { flightPlan.points = []; }
+}
+function saveFlightPlan() {
+  try { localStorage.setItem(ROUTE_KEY, JSON.stringify(flightPlan.points)); } catch (_) {}
+}
+function stopFlightPlan(clearRing = true) {
+  flightPlan.running = false;
+  if (clearRing) removeTempRing(flightPlan.ring);
+  flightPlan.ring = null;
+  minimap?.setRoute(flightPlan.points, flightPlan.active);
+  const startBtn = el('fp-start');
+  if (startBtn) startBtn.textContent = '▶ 开始航线';
+}
+function syncFlightPlanUI() {
+  const modeBtn = el('fp-mode'), startBtn = el('fp-start'), clearBtn = el('fp-clear');
+  modeBtn?.classList.toggle('active', flightPlan.planning);
+  if (modeBtn) modeBtn.textContent = flightPlan.planning ? '✓ 完成规划' : '✎ 规划航线';
+  if (startBtn) {
+    startBtn.classList.toggle('hidden', flightPlan.points.length < 2);
+    startBtn.textContent = flightPlan.running ? '⏹ 停止航线' : '▶ 开始航线';
+  }
+  clearBtn?.classList.toggle('hidden', flightPlan.points.length === 0);
+  minimap?.setRoute(flightPlan.points, flightPlan.active);
+}
+function spawnPlanRing() {
+  removeTempRing(flightPlan.ring);
+  const p = flightPlan.points[flightPlan.active];
+  if (!p || !world) { flightPlan.ring = null; return; }
+  const y = world.groundHeight(p.x, p.z) + 180;
+  flightPlan.ring = world.addRing(p.x, y, p.z, 'flightplan');
+  minimap?.setRoute(flightPlan.points, flightPlan.active);
+}
+function updateFlightPlan() {
+  if (!flightPlan.running || phase !== 'flying' || !flight?.pos) return;
+  if (++flightPlan.tick % 8 !== 0) return; // 约每 0.13 秒检查一次
+  const p = flightPlan.points[flightPlan.active];
+  if (!p) { stopFlightPlan(); return; }
+  const dist = Math.hypot(flight.pos.x - p.x, flight.pos.z - p.z);
+  if (dist > 130) return;
+  flightPlan.active++;
+  if (flightPlan.active >= flightPlan.points.length) {
+    showAlert('🗺 自定义航线全部完成！', 2400);
+    voice.subtitle('自定义航线完成');
+    stopFlightPlan();
+    flightPlan.active = 0;
+    syncFlightPlanUI();
+    return;
+  }
+  spawnPlanRing();
+  showAlert(`🗺 航点 ${flightPlan.active} / ${flightPlan.points.length} 已通过，前往下一航点`, 1600);
+  syncFlightPlanUI();
+}
+loadFlightPlan();
+el('fp-mode')?.addEventListener('click', () => {
+  flightPlan.planning = !flightPlan.planning;
+  if (flightPlan.planning && minimap?.zoom > 0.5) minimap.toggleZoom();
+  showAlert(flightPlan.planning ? '🗺 点击小地图添加航点（最多 8 个）' : '🗺 航线规划已结束', 1800);
+  syncFlightPlanUI();
+});
+el('fp-clear')?.addEventListener('click', () => {
+  flightPlan.points = [];
+  flightPlan.active = 0;
+  stopFlightPlan();
+  saveFlightPlan();
+  syncFlightPlanUI();
+});
+el('fp-start')?.addEventListener('click', () => {
+  if (flightPlan.running) { stopFlightPlan(); syncFlightPlanUI(); return; }
+  if (flightPlan.points.length < 2) return;
+  flightPlan.active = 0;
+  flightPlan.running = true;
+  spawnPlanRing();
+  syncFlightPlanUI();
+  showAlert('🗺 自定义航线已接通，跟随橙色航标飞行', 2200);
+});
+el('minimap-canvas')?.addEventListener('pointerdown', (e) => {
+  if (!flightPlan.planning || !minimap) return;
+  e.preventDefault(); e.stopPropagation();
+  const cv = e.currentTarget, rect = cv.getBoundingClientRect();
+  const px = (e.clientX - rect.left) * cv.width / rect.width;
+  const py = (e.clientY - rect.top) * cv.height / rect.height;
+  const p = minimap.worldFromCanvas(px, py, flight);
+  if (flightPlan.points.length >= 8) {
+    showAlert('🗺 最多规划 8 个航点，请先清空或开始航线', 1800);
+    return;
+  }
+  flightPlan.points.push({ x: Math.round(p.x), z: Math.round(p.z) });
+  saveFlightPlan();
+  syncFlightPlanUI();
+  showAlert(`🗺 已添加航点 ${flightPlan.points.length}`, 1200);
+});
+syncFlightPlanUI();
+
 /* ---------- 启动 ---------- */
 // 后台标签页 rAF 会被浏览器冻结，加超时兜底避免初始化卡在「正在唤醒」
 const nextFrame = () => new Promise(r => {
@@ -5169,6 +5432,7 @@ window.__zoneDebug = () => ({
     kind: missionState.mission?.kind,
     fireProgress: missionState.fireProgress,
     fireExtinguished: missionState.fireExtinguished,
+    waterSpray: missionState.waterSpray,
     delivered: missionState.delivered
   } : null
 });
@@ -6163,3 +6427,12 @@ window.__riverDebug = () => {
   }
   return { count: world?.riverPaths?.length || 0, points: path.length, maxTurnDeg: +maxTurn.toFixed(2) };
 };
+window.__extDebug = () => ({
+  checklist: { visible: checklist.visible, done: checklist.done, mode: checklist.mode },
+  flightPlan: { points: flightPlan.points.length, active: flightPlan.active, running: flightPlan.running, planning: flightPlan.planning },
+  training: missionState?.train ? { ...missionState.train, target: undefined } : null,
+  squadVisible: !el('squad-bar')?.classList.contains('hidden'),
+  waterVisible: !el('btn-water')?.classList.contains('hidden'),
+  waterSpray: missionState?.waterSpray
+});
+window.__squadTest = (cmd, from) => handleSquadCommand(cmd, from);

@@ -1812,6 +1812,12 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 .sw-flare.active .sw-val { color: #ffd24a; }
 .sw-flare.warn { border-color: rgba(255, 97, 115, 0.6); }
 .sw-flare.warn .sw-val { color: var(--red); }
+/* 森林灭火洒水按钮：青蓝色水滴主题，与青绿维修环/翠绿降落环区分 */
+.sw-water.active { border-color: rgba(56, 214, 255, 0.78); background: rgba(56, 214, 255, 0.14); }
+.sw-water.active .sw-led { background: #38d6ff; box-shadow: 0 0 8px #38d6ff; }
+.sw-water.active .sw-val { color: #7ce6ff; }
+.sw-water.warn { border-color: rgba(255, 181, 77, 0.65); background: rgba(255, 181, 77, 0.1); }
+.sw-water.warn .sw-val { color: var(--amber); }
 
 /* 地面人物体力 + 动作按钮 */
 .ground-vitals {
@@ -2679,4 +2685,65 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
   .result-stat b { font-size: 15px; }
   .result-stat span { font-size: 10.5px; }
   .result-extras { margin-top: 6px; padding-top: 6px; }
+}
+
+/* ============================================================
+   第四批扩展：起飞检查单 / 双人编队指令 / 2D 航迹复盘 / 自定义航线 / 训练场
+   ============================================================ */
+.checklist-panel {
+  position: absolute; top: calc(126px + var(--safe-t)); left: calc(12px + var(--safe-l));
+  width: 186px; z-index: 9; padding: 8px 10px; border-radius: 10px;
+  background: linear-gradient(165deg, rgba(12, 32, 50, 0.92), rgba(7, 19, 32, 0.94));
+  border: 1px solid rgba(56, 214, 255, 0.28);
+  box-shadow: 0 6px 22px rgba(0, 8, 20, 0.45);
+  color: var(--text); font: 500 11px/1.4 var(--sans);
+}
+.cl-head { display: flex; align-items: center; justify-content: space-between; font-weight: 700; color: var(--cyan); margin-bottom: 6px; }
+.cl-close { border: 0; background: none; color: var(--muted); cursor: pointer; font-size: 12px; padding: 0 2px; }
+.cl-items { display: flex; flex-direction: column; gap: 3px; }
+.cl-item { display: flex; align-items: center; gap: 6px; color: #c9ddef; }
+.cl-item.ok { color: #8ff5ce; }
+.cl-tick { font: 700 11px var(--mono); width: 12px; text-align: center; color: var(--muted); }
+.cl-item.ok .cl-tick { color: #4ef2a8; }
+.cl-foot { display: flex; align-items: center; justify-content: space-between; margin-top: 7px; padding-top: 6px; border-top: 1px solid rgba(56, 214, 255, 0.14); }
+#cl-count { font: 700 10px var(--mono); color: var(--cyan); }
+.cl-confirm { border: 1px solid rgba(78, 242, 168, 0.5); background: rgba(78, 242, 168, 0.12); color: #9effd2; border-radius: 6px; font: 600 10px var(--sans); padding: 3px 7px; cursor: pointer; }
+
+.squad-bar {
+  position: absolute; top: calc(84px + var(--safe-t)); left: calc(12px + var(--safe-l));
+  z-index: 9; display: flex; gap: 5px; flex-wrap: wrap; max-width: 260px;
+}
+.squad-btn {
+  border: 1px solid rgba(56, 214, 255, 0.35); border-radius: 7px;
+  background: rgba(10, 28, 46, 0.88); color: #dceeff;
+  font: 600 10px/1.3 var(--sans); padding: 5px 8px; cursor: pointer;
+  touch-action: manipulation;
+}
+.squad-btn:active { background: rgba(56, 214, 255, 0.24); }
+
+.result-track { margin: 8px 0; border: 1px solid rgba(56, 214, 255, 0.22); border-radius: 8px; background: rgba(7, 19, 32, 0.6); overflow: hidden; }
+.result-track summary { cursor: pointer; padding: 6px 12px; font: 600 12px var(--sans); color: var(--cyan); }
+.result-track canvas { display: block; width: 100%; max-height: 210px; object-fit: contain; background: #071320; }
+.track-note { padding: 4px 10px 6px; font: 400 10px var(--sans); color: var(--muted); }
+
+.fp-bar { display: flex; gap: 5px; margin-top: 6px; flex-wrap: wrap; }
+.fp-btn {
+  border: 1px solid rgba(56, 214, 255, 0.4); background: rgba(10, 28, 46, 0.9);
+  color: #dceeff; border-radius: 6px; font: 600 10px var(--sans); padding: 4px 7px; cursor: pointer;
+}
+.fp-btn.active { border-color: #38d6ff; background: rgba(56, 214, 255, 0.22); color: #fff; }
+
+.training-panel {
+  position: absolute; top: calc(84px + var(--safe-t)); left: 50%; transform: translateX(-50%);
+  z-index: 9; min-width: 210px; max-width: 320px; padding: 7px 12px; border-radius: 9px;
+  background: rgba(9, 26, 44, 0.9); border: 1px solid rgba(255, 200, 87, 0.45);
+  color: #eaf6ff; font: 600 11px/1.45 var(--sans); text-align: center;
+  box-shadow: 0 6px 20px rgba(0, 8, 20, 0.4);
+}
+.training-panel b { color: #ffc857; }
+@media (max-height: 560px) and (orientation: landscape) {
+  .checklist-panel { top: calc(96px + var(--safe-t)); width: 165px; padding: 5px 8px; font-size: 10px; }
+  .squad-bar { top: calc(70px + var(--safe-t)); }
+  .squad-btn { padding: 3px 6px; font-size: 9px; }
+  .result-track canvas { max-height: 140px; }
 }

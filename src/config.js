@@ -732,6 +732,33 @@ export const MISSIONS = [
     icon: '06',
     kind: 'crosswind',
     unlockStars: 10
+  },
+  {
+    id: 'train-stall',
+    name: '训练 · 失速改出',
+    sub: '高空进入失速后压低机头、加大油门恢复速度',
+    icon: 'T1',
+    kind: 'train',
+    trainType: 'stall',
+    unlockStars: 0
+  },
+  {
+    id: 'train-short',
+    name: '训练 · 短场起降',
+    sub: '在紧凑起降区内完成起飞与柔和接地',
+    icon: 'T2',
+    kind: 'train',
+    trainType: 'short',
+    unlockStars: 0
+  },
+  {
+    id: 'train-rings',
+    name: '训练 · 穿环特技',
+    sub: '限时依次穿过 6 个特技光环',
+    icon: 'T3',
+    kind: 'train',
+    trainType: 'rings',
+    unlockStars: 0
   }
 ];
 
