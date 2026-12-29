@@ -2961,3 +2961,8 @@ body.in-race .ground-stick { pointer-events: auto; }
   background: linear-gradient(135deg, rgba(255, 143, 67, .92), rgba(255, 190, 80, .92));
   border-color: #ffd28a; color: #251506; box-shadow: 0 4px 14px rgba(255, 143, 67, .28);
 }
+.race-track-row { margin-top: 6px; }
+.race-track-btn.active {
+  background: linear-gradient(135deg, rgba(56, 214, 255, .9), rgba(126, 230, 255, .9));
+  border-color: #b7f1ff; color: #082536; box-shadow: 0 4px 14px rgba(56, 214, 255, .25);
+}

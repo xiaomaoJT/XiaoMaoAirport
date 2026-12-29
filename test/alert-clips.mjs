@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { COCKPIT_ALERTS } from '../src/alerts.js';
+import { RACE_CARS } from '../src/config.js';
 import { VOICE_CLIPS, ENGLISH_ALERT_CLIPS } from '../src/voice-clips.js';
 import { EnglishAlertChannel } from '../src/english-alerts.js';
 import { audioCache } from '../src/audio-cache.js';
@@ -29,6 +30,16 @@ for (const [id, cfg] of Object.entries(COCKPIT_ALERTS)) {
   }
   const enFile = path.join(root, 'public', ENGLISH_ALERT_CLIPS[cfg.enCall].replace(/^\.\//, ''));
   assert.ok(fs.existsSync(enFile), `英文呼号文件不存在：${enFile}`);
+}
+
+// 首页选择每款赛车时，6 套音色都必须命中已录短句，不能退化到「收到，请保持注意」
+for (const car of RACE_CARS) {
+  for (const voiceId of voiceIds) {
+    const url = VOICE_CLIPS[voiceId][car.name];
+    assert.ok(url, `赛车「${car.name}」在 ${voiceId} 音色中缺失，会退化为兜底句`);
+    assert.ok(fs.existsSync(path.join(root, 'public', url.replace(/^\.\//, ''))), `赛车音频不存在：${url}`);
+    checkedClips++;
+  }
 }
 
 // 英文独立声道：三连播时序 + 高级别不被低级覆盖

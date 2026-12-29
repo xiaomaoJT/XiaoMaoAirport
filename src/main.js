@@ -21,7 +21,7 @@ import { Explosion } from './explosion.js';
 import { MissileSystem, LOCK_RANGE, LOCK_COS, GUN_RANGE, GUN_COS } from './missiles.js';
 import { NavController, listRunways, getRunwayInfo, nearestRunway } from './nav.js';
 import { GroundMode } from './ground.js';
-import { RaceTrack, RaceController, loadRaceCarModel } from './race.js';
+import { TRACKS, RaceTrack, RaceController, loadRaceCarModel } from './race.js';
 import { buildKartMesh } from './kart-mesh.js';
 import { RaceHUD } from './race-hud.js';
 import { ParachuteMode } from './parachute.js';
@@ -125,6 +125,7 @@ const store = Object.assign({
   vehicle: VEHICLES[0].id,
   vehicleCat: 'all',      // 首页车辆分类：all | ground | race
   raceMode: 'time-trial', // 赛车玩法：time-trial 3 圈计时赛 | free 自由试驾
+  raceTrack: 'xm-loop',   // 赛道：xm-loop 环道 | xm-hairpin 双 U 型弯发夹道
   controlMode: 'stick',   // 'stick' | 'gyro'：地面驾驶操控方式
   gyroFlipX: false,       // 陀螺仪左右反向兜底开关（特殊机型方向上报异常时手动纠正）
   showEnglishCall: false, // 座舱告警英文呼号字幕开关（默认关，仅语音三连播）
@@ -176,6 +177,7 @@ function menuSay(text) {
   const spoken = map[raw]
     ? raw
     : ([`已选择${raw}`, `已切换到${raw}`, `已打开${raw}页面`].find(k => map[k]) || MENU_SPOKEN_FALLBACK);
+  window.__lastMenuSpoken = spoken;
   voice.say(spoken, { force: true, priority: true });
 }
 
@@ -678,7 +680,7 @@ const VEHICLE_CATS = [
 ];
 
 function renderVehiclePanel() {
-  if (!menuPanelChanged('vehicles', [store.startMode, store.vehicle, store.vehicleCat, store.raceMode])) return;
+  if (!menuPanelChanged('vehicles', [store.startMode, store.vehicle, store.vehicleCat, store.raceMode, store.raceTrack])) return;
   const cl = el('vehicle-cat-list');
   if (cl) {
     cl.innerHTML = '';
@@ -729,23 +731,39 @@ function renderVehiclePanel() {
   }
   const modeRow = el('race-mode-row');
   if (modeRow) modeRow.classList.toggle('hidden', store.startMode !== 'race');
-  for (const b of document.querySelectorAll('.race-mode-btn')) {
+  const trackRow = el('race-track-row');
+  if (trackRow) trackRow.classList.toggle('hidden', store.startMode !== 'race');
+  for (const b of document.querySelectorAll('.race-mode-btn[data-race-mode]')) {
     b.classList.toggle('active', b.dataset.raceMode === store.raceMode);
+  }
+  for (const b of document.querySelectorAll('.race-track-btn[data-race-track]')) {
+    b.classList.toggle('active', b.dataset.raceTrack === store.raceTrack);
   }
   const hint = el('vehicle-hint');
   if (hint) {
+    const track = TRACKS[store.raceTrack] || TRACKS['xm-loop'];
     hint.textContent = store.startMode === 'race'
-      ? '🏁 赛道位于 XM 机场东侧平坦草地。开局即坐进赛车：万向摇杆 / 陀螺仪前进转向，空格手刹漂移集气，R 键三段氮气喷射，完成后可自由试驾或返回机库。'
+      ? `🏁 已选「${track.name}」（${track.desc}），位于 XM 机场东侧平坦草地。开局即坐进赛车：万向摇杆 / 陀螺仪前进转向，空格手刹漂移集气，R 键三段氮气喷射；自由试驾跑完一圈后可从终点右侧出口驶入开放世界。`
       : '选择汽车并开始后，会直接坐进驾驶座；用万向摇杆或手机陀螺仪前进转向，随时可下车走向停放飞机并登机起飞。操纵方式可在「🕹 操纵」Tab 切换。';
   }
 }
 
 el('race-mode-row')?.addEventListener('click', (e) => {
-  const b = e.target.closest('.race-mode-btn');
+  const b = e.target.closest('.race-mode-btn[data-race-mode]');
   if (!b) return;
   sfx.cue('ui');
   store.raceMode = b.dataset.raceMode;
   save(store);
+  renderMenu();
+});
+
+el('race-track-row')?.addEventListener('click', (e) => {
+  const b = e.target.closest('.race-track-btn[data-race-track]');
+  if (!b || !TRACKS[b.dataset.raceTrack]) return;
+  sfx.cue('ui');
+  store.raceTrack = b.dataset.raceTrack;
+  save(store);
+  menuSay('地图已就绪');
   renderMenu();
 });
 
@@ -810,7 +828,7 @@ function updateLaunchSummary() {
   const hour = `${String(store.hour).padStart(2, '0')}:00`;
   const vehicle = getVehicleById(store.vehicle).name;
   const items = store.startMode === 'race'
-    ? [['赛车', vehicle], ['赛道', 'XM 机场东侧环道'], ['天气', `${weather} ${hour}`],
+    ? [['赛车', vehicle], ['赛道', (TRACKS[store.raceTrack] || TRACKS['xm-loop']).name], ['天气', `${weather} ${hour}`],
       ['玩法', store.raceMode === 'time-trial' ? '3 圈计时赛 · 漂移集气' : '自由试驾 · 漂移集气']]
     : store.startMode === 'vehicle'
       ? [['车辆', vehicle], ['地图', map], ['天气', `${weather} ${hour}`], ['玩法', '驾驶开局 · 可下车登机']]
@@ -1403,12 +1421,20 @@ function startRace(mode = store.raceMode || 'time-trial') {
   const cfg = getVehicleById(store.vehicle);
   if (!cfg.race) return false;
   if (!world) return false;
-  // 赛道固定落在 XM 机场东侧，其他地图退化为自由试驾，绝不破坏原地图
-  if (world.map?.airports?.[0]?.id !== 'xm') mode = 'free';
-  if (!raceTrack && world.map?.airports?.[0]?.id === 'xm') {
-    raceTrack = new RaceTrack(world);
-    raceTrack.build();
-    world.root.add(raceTrack.group);
+  // 赛道固定在 XM 机场东侧，其他地图退化为自由试驾，绝不破坏原地图
+  const isXm = world.map?.airports?.[0]?.id === 'xm';
+  if (!isXm) mode = 'free';
+  const wantTrack = TRACKS[store.raceTrack] ? store.raceTrack : 'xm-loop';
+  if (isXm) {
+    if (raceTrack?.id !== wantTrack) {
+      raceTrack?.dispose();
+      raceTrack = null;
+    }
+    if (!raceTrack) {
+      raceTrack = new RaceTrack(world, wantTrack);
+      raceTrack.build();
+      world.root.add(raceTrack.group);
+    }
   }
   const holder = new THREE.Group();
   holder.name = 'PlayerRaceCar';
@@ -1451,7 +1477,9 @@ function startRace(mode = store.raceMode || 'time-trial') {
   const ok = race.start({ car: holder, config: cfg, mode, slot: 0 });
   if (!ok) { raceStop(); return false; }
   voice.subtitle('赛车就位，出发吧');
-  showAlert(mode === 'time-trial' ? '🏁 3 圈计时赛开始 · 漂移集气，氮气加速！' : '🏁 自由试驾 · 在 XM 机场东侧赛道尽情驰骋', 2400);
+  showAlert(mode === 'time-trial'
+    ? `🏁 ${raceTrack?.name || '赛道'} · 3 圈计时赛开始，漂移集气，氮气加速！`
+    : `🏁 ${raceTrack?.name || '赛道'} · 自由试驾，跑完一圈后终点右侧出口开放`, 2400);
   raceHud?.tip('🧊 空格 / 漂移键起漂 · 出弯自动小喷/双喷 · 🔥 R 键三段氮气', 3400);
   return true;
 }
@@ -6818,6 +6846,16 @@ window.__extDebug = () => ({
     })()
   },
   raceFinish: () => race?.finish?.(),
+  raceTeleport: (t, lateral = 0, yawDelta = 0) => {
+    if (!race?.active || !raceTrack || !race.car) return null;
+    const p = raceTrack.sample(t);
+    const nx = Math.cos(p.heading), nz = -Math.sin(p.heading);
+    race.car.position.set(p.x + nx * lateral, p.y + 0.16, p.z + nz * lateral);
+    race.yaw = race.velYaw = p.heading + yawDelta;
+    race.car.rotation.y = race.yaw;
+    race.trackHint = -1;
+    return window.__extDebug().race;
+  },
   raceNitro: () => race?.triggerNitro?.(),
   raceAddNitro: (v) => { if (race) race.nitro = Math.max(0, Math.min(100, v)); },
   raceStep: (steps, input) => {
@@ -6863,6 +6901,11 @@ window.__extDebug = () => ({
     cam: [+camera.position.x.toFixed(1), +camera.position.y.toFixed(1), +camera.position.z.toFixed(1)],
     trackLen: +(raceTrack?.totalLength || 0).toFixed(1),
     trackBuilt: !!raceTrack?.built,
+    trackId: raceTrack?.id, trackName: raceTrack?.name,
+    exitGap: raceTrack?.exitGap,
+    freeExitOpen: !!race?.freeExitOpen, freeRoam: !!race?.freeRoam,
+    exitSignVisible: !!raceTrack?.exitSign?.visible,
+    exitGateVisible: !!raceTrack?.exitGate?.visible,
     hudVisible: !!el('race-hud') && !el('race-hud').classList.contains('hidden')
   }
 });

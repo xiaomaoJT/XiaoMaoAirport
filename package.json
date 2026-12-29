@@ -6,7 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1 --port 5173",
     "build": "node test/alert-clips.mjs && vite build",
-    "test": "node --check src/*.js && node test/physics-sim.mjs && node test/mp-interp.mjs && node test/mp-perf.mjs && node test/gyro.mjs && node test/viewport.mjs && node test/alert-clips.mjs && node test/race-sim.mjs && node test/race-m3.mjs",
+    "test": "node --check src/*.js && node test/physics-sim.mjs && node test/mp-interp.mjs && node test/mp-perf.mjs && node test/gyro.mjs && node test/viewport.mjs && node test/alert-clips.mjs && node test/race-sim.mjs && node test/race-m3.mjs && node test/race-tracks.mjs",
     "preview": "vite preview --host 127.0.0.1 --port 4173"
   },
   "dependencies": {

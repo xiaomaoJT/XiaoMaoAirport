@@ -18,7 +18,8 @@ const sampleAt = (t) => {
   return { x: Math.cos(th) * R, z: Math.sin(th) * R, y: 0, heading: Math.PI - th, s: a };
 };
 const track = {
-  built: true, totalLength: L, width: 20,
+  id: 'xm-loop', built: true, totalLength: L, width: 20,
+  exitGap: { start: 12, end: 78, side: 1 },
   checkpoints: Array.from({ length: 12 }, (_, i) => ({ index: i, s: i / 12 * L })),
   boostPads: [{ t: 0.14, s: 0.14 * L, ...sampleAt(0.14), cd: 0 }],
   points: [],
@@ -166,4 +167,58 @@ assert.equal(track.boostPads[0].cd, 0);
   cc.stop();
 }
 
-console.log('RACE M3 TEST PASS · AI 推进/名次/加速带/护栏/车车碰撞/AI 避让/幽灵轨迹/排行榜/清理全部通过');
+// 7. 自由模式：顺序跑完一圈开放终点右侧出口，驶出后进入自由世界不再受护栏约束
+{
+  const events = [];
+  const cf = new RaceController({ scene, world, camera, track, onEvent: (t) => events.push(t) });
+  assert.equal(cf.start({ car: new THREE.Group(), config: cfg, mode: 'free' }), true);
+  assert.equal(cf.ai.length, 0, '自由模式不应生成 AI');
+  assert.equal(cf.freeExitOpen, false);
+  // 未跑完一圈：试图从出口冲出仍会被护栏挡回
+  const nearGap = { ...sampleAt(40 / L), s: 40, dist: 20, lateral: 20 };
+  cf._collideWalls(nearGap, 1 / 60);
+  assert.equal(nearGap.dist, 12, '一圈未完成时出口应仍受护栏约束');
+  // 顺序通过 12 个检查点完成一圈
+  cf.prevS = 0;
+  const p = sampleAt(0);
+  cf.car.position.set(p.x, 0, p.z);
+  for (let k = 1; k <= 12; k++) {
+    const q = sampleAt(k / 12);
+    cf._updateProgress(1 / 60, { s: (k / 12) * L, dist: 0, lateral: 0 });
+    cf.prevS = (k / 12) * L;
+  }
+  assert.equal(cf.freeExitOpen, true, '自由模式一圈后应开放出口');
+  assert.equal(cf.finished, false, '自由模式不应触发计时结算');
+  assert.ok(events.includes('freeExit'), '未发出出口开放事件');
+  // 出口开放后从缺口右侧开出
+  const out1 = { ...sampleAt(40 / L), s: 40, dist: 14, lateral: 14 };
+  cf._collideWalls(out1, 1 / 60);
+  assert.equal(out1.dist, 14, '出口开放后不应把车拉回赛道');
+  assert.equal(cf.freeRoam, false);
+  const out2 = { ...sampleAt(40 / L), s: 40, dist: 25, lateral: 25 };
+  cf._collideWalls(out2, 1 / 60);
+  assert.equal(cf.freeRoam, true, '驶出足够距离后应进入自由世界');
+  assert.ok(events.includes('freeRoam'), '未发出自由世界事件');
+  // 自由世界中远离赛道也不再受约束
+  const far = { ...sampleAt(0.5), s: 600, dist: 200, lateral: 200 };
+  cf._collideWalls(far, 1 / 60);
+  assert.equal(far.dist, 200, '自由世界不应把车拉回赛道');
+  cf.stop();
+}
+
+// 8. 计时赛跑完一圈不开放出口，仍保持护栏约束
+{
+  const ct = makeCtrl();
+  ct.start({ car: new THREE.Group(), config: cfg, mode: 'time-trial' });
+  ct.prevS = 0;
+  for (let k = 1; k <= 12; k++) {
+    ct._updateProgress(1 / 60, { s: (k / 12) * L, dist: 0, lateral: 0 });
+    ct.prevS = (k / 12) * L;
+    if (ct.finished) break;
+  }
+  assert.equal(ct.freeExitOpen, false, '计时赛不应开放自由出口');
+  assert.equal(ct.lap, 2, '计时赛一圈后应进入第 2 圈');
+  ct.stop();
+}
+
+console.log('RACE M3 TEST PASS · AI 推进/名次/加速带/护栏/车车碰撞/AI 避让/自由出口/幽灵轨迹/排行榜/清理全部通过');

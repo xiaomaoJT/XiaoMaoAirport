@@ -241,7 +241,12 @@ export const VOICE_CLIPS = {
     "发生碰撞，请重试": "./voice/kokoro-xiaoxiao/ef175b3f00.mp3",
     "被敌军导弹击落，注意规避，及时释放干扰弹": "./voice/kokoro-xiaoxiao/dcf11b4458.mp3",
     "被敌机击落，注意规避，及时释放干扰弹": "./voice/kokoro-xiaoxiao/94d04c33d6.mp3",
-    "机体起火失控坠毁": "./voice/kokoro-xiaoxiao/e6adf7d392.mp3"
+    "机体起火失控坠毁": "./voice/kokoro-xiaoxiao/e6adf7d392.mp3",
+    "杏色方程式": "./voice/kokoro-xiaoxiao/52ab74a82c.mp3",
+    "红纹 F1 飞车": "./voice/kokoro-xiaoxiao/559fabe4d3.mp3",
+    "条纹跑车": "./voice/kokoro-xiaoxiao/26492230a6.mp3",
+    "小小卡丁": "./voice/kokoro-xiaoxiao/a567c1c68b.mp3",
+    "霓虹飞车": "./voice/kokoro-xiaoxiao/bed3040dcf.mp3",
   },
   "kokoro-xiaoyi": {
     "准备起飞，祝你飞行愉快": "./voice/kokoro-xiaoyi/8c1344de3f.mp3",
@@ -484,7 +489,12 @@ export const VOICE_CLIPS = {
     "发生碰撞，请重试": "./voice/kokoro-xiaoyi/ef175b3f00.mp3",
     "被敌军导弹击落，注意规避，及时释放干扰弹": "./voice/kokoro-xiaoyi/dcf11b4458.mp3",
     "被敌机击落，注意规避，及时释放干扰弹": "./voice/kokoro-xiaoyi/94d04c33d6.mp3",
-    "机体起火失控坠毁": "./voice/kokoro-xiaoyi/e6adf7d392.mp3"
+    "机体起火失控坠毁": "./voice/kokoro-xiaoyi/e6adf7d392.mp3",
+    "杏色方程式": "./voice/kokoro-xiaoyi/52ab74a82c.mp3",
+    "红纹 F1 飞车": "./voice/kokoro-xiaoyi/559fabe4d3.mp3",
+    "条纹跑车": "./voice/kokoro-xiaoyi/26492230a6.mp3",
+    "小小卡丁": "./voice/kokoro-xiaoyi/a567c1c68b.mp3",
+    "霓虹飞车": "./voice/kokoro-xiaoyi/bed3040dcf.mp3",
   },
   "kokoro-yunyang": {
     "准备起飞，祝你飞行愉快": "./voice/kokoro-yunyang/8c1344de3f.mp3",
@@ -727,7 +737,12 @@ export const VOICE_CLIPS = {
     "发生碰撞，请重试": "./voice/kokoro-yunyang/ef175b3f00.mp3",
     "被敌军导弹击落，注意规避，及时释放干扰弹": "./voice/kokoro-yunyang/dcf11b4458.mp3",
     "被敌机击落，注意规避，及时释放干扰弹": "./voice/kokoro-yunyang/94d04c33d6.mp3",
-    "机体起火失控坠毁": "./voice/kokoro-yunyang/e6adf7d392.mp3"
+    "机体起火失控坠毁": "./voice/kokoro-yunyang/e6adf7d392.mp3",
+    "杏色方程式": "./voice/kokoro-yunyang/52ab74a82c.mp3",
+    "红纹 F1 飞车": "./voice/kokoro-yunyang/559fabe4d3.mp3",
+    "条纹跑车": "./voice/kokoro-yunyang/26492230a6.mp3",
+    "小小卡丁": "./voice/kokoro-yunyang/a567c1c68b.mp3",
+    "霓虹飞车": "./voice/kokoro-yunyang/bed3040dcf.mp3",
   },
   "kokoro-yunxi": {
     "准备起飞，祝你飞行愉快": "./voice/kokoro-yunxi/8c1344de3f.mp3",
@@ -970,7 +985,12 @@ export const VOICE_CLIPS = {
     "发生碰撞，请重试": "./voice/kokoro-yunxi/ef175b3f00.mp3",
     "被敌军导弹击落，注意规避，及时释放干扰弹": "./voice/kokoro-yunxi/dcf11b4458.mp3",
     "被敌机击落，注意规避，及时释放干扰弹": "./voice/kokoro-yunxi/94d04c33d6.mp3",
-    "机体起火失控坠毁": "./voice/kokoro-yunxi/e6adf7d392.mp3"
+    "机体起火失控坠毁": "./voice/kokoro-yunxi/e6adf7d392.mp3",
+    "杏色方程式": "./voice/kokoro-yunxi/52ab74a82c.mp3",
+    "红纹 F1 飞车": "./voice/kokoro-yunxi/559fabe4d3.mp3",
+    "条纹跑车": "./voice/kokoro-yunxi/26492230a6.mp3",
+    "小小卡丁": "./voice/kokoro-yunxi/a567c1c68b.mp3",
+    "霓虹飞车": "./voice/kokoro-yunxi/bed3040dcf.mp3",
   },
   "kokoro-xiaoni": {
     "准备起飞，祝你飞行愉快": "./voice/kokoro-xiaoni/8c1344de3f.mp3",
@@ -1213,7 +1233,12 @@ export const VOICE_CLIPS = {
     "已打开设置页面": "./voice/kokoro-xiaoni/63af2b2972.mp3",
     "发生碰撞，请重试": "./voice/kokoro-xiaoni/ef175b3f00.mp3",
     "被敌军导弹击落，注意规避，及时释放干扰弹": "./voice/kokoro-xiaoni/dcf11b4458.mp3",
-    "被敌机击落，注意规避，及时释放干扰弹": "./voice/kokoro-xiaoni/94d04c33d6.mp3"
+    "被敌机击落，注意规避，及时释放干扰弹": "./voice/kokoro-xiaoni/94d04c33d6.mp3",
+    "杏色方程式": "./voice/kokoro-xiaoni/52ab74a82c.mp3",
+    "红纹 F1 飞车": "./voice/kokoro-xiaoni/559fabe4d3.mp3",
+    "条纹跑车": "./voice/kokoro-xiaoni/26492230a6.mp3",
+    "小小卡丁": "./voice/kokoro-xiaoni/a567c1c68b.mp3",
+    "霓虹飞车": "./voice/kokoro-xiaoni/bed3040dcf.mp3",
   },
   "kokoro-yunjian": {
     "准备起飞，祝你飞行愉快": "./voice/kokoro-yunjian/8c1344de3f.mp3",
@@ -1456,7 +1481,12 @@ export const VOICE_CLIPS = {
     "准备起飞": "./voice/kokoro-yunjian/30d5a8e10e.mp3",
     "已打开设置页面": "./voice/kokoro-yunjian/63af2b2972.mp3",
     "发生碰撞，请重试": "./voice/kokoro-yunjian/ef175b3f00.mp3",
-    "被敌军导弹击落，注意规避，及时释放干扰弹": "./voice/kokoro-yunjian/dcf11b4458.mp3"
+    "被敌军导弹击落，注意规避，及时释放干扰弹": "./voice/kokoro-yunjian/dcf11b4458.mp3",
+    "杏色方程式": "./voice/kokoro-yunjian/52ab74a82c.mp3",
+    "红纹 F1 飞车": "./voice/kokoro-yunjian/559fabe4d3.mp3",
+    "条纹跑车": "./voice/kokoro-yunjian/26492230a6.mp3",
+    "小小卡丁": "./voice/kokoro-yunjian/a567c1c68b.mp3",
+    "霓虹飞车": "./voice/kokoro-yunjian/bed3040dcf.mp3",
   }
 };
 

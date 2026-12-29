@@ -187,20 +187,44 @@ export function advanceCheckpoints(progress, prevS, curS, distFromCenter, totalL
   return { passed: 1, lapDone, cpIndex: progress.cpIndex };
 }
 
-/** 赛车跑道中心线控制点：位于 XM 机场东侧约 1.0~1.9 km 的平坦无林草地，距跑道 ≥ 800m */
-const TRACK_CONTROL = [
-  [1300, 220], [1620, 160], [1720, -140], [1690, -560],
-  [1470, -850], [1080, -830], [950, -470], [1050, -110],
-  [930, 250], [1080, 500], [1360, 520]
-];
+/**
+ * 赛道中心线控制点：均在 XM 机场东侧平坦草地，距跑道 ≥ 800m。
+ * - xm-loop：高速环道（3.92 km，长直道 + 连续中速弯）
+ * - xm-hairpin：双 U 型弯 + 中段 S 弯（4.70 km，北/南两端 180° 发夹掉头）
+ * 两条赛道最近相距 > 400m，互不干扰。
+ */
+export const TRACKS = {
+  'xm-loop': {
+    id: 'xm-loop', name: 'XM 环道', desc: '平坦高速环道 · 长直道 + 连续弯',
+    control: [
+      [1300, 220], [1620, 160], [1720, -140], [1690, -560],
+      [1470, -850], [1080, -830], [950, -470], [1050, -110],
+      [930, 250], [1080, 500], [1360, 520]
+    ]
+  },
+  'xm-hairpin': {
+    id: 'xm-hairpin', name: 'U 型发夹道', desc: '双 U 型弯 + 中段 S 弯',
+    control: [
+      [2130, 800], [2130, 300], [2130, -200], [2130, -700], [2130, -900],
+      [2200, -1080], [2380, -1120], [2530, -1020], [2570, -850],
+      [2570, -400], [2630, 50], [2550, 420],
+      [2570, 700], [2500, 900], [2320, 960], [2170, 900]
+    ]
+  }
+};
+export const TRACK_CONTROL = TRACKS['xm-loop'].control;
 
 /**
  * 增量赛道：贴地生成闭环路面、路缘、标线、护栏与起终点门，
  * 只向 world.root 追加一个 Group，不改地形、跑道、机场与任务判定。
  */
 export class RaceTrack {
-  constructor(world) {
+  constructor(world, trackId = 'xm-loop') {
     this.world = world;
+    this.id = TRACKS[trackId] ? trackId : 'xm-loop';
+    this.name = TRACKS[this.id].name;
+    // 自由模式完成一圈后开放的右侧出口（起终点之后 12~78m）
+    this.exitGap = { start: 12, end: 78, side: 1 };
     this.group = new THREE.Group();
     this.group.name = 'RaceTrackGroup';
     this.width = 20;
@@ -213,7 +237,7 @@ export class RaceTrack {
 
   /** Catmull-Rom 闭环采样 → 按弧长等距重采样，保证检查点与贴图间距均匀 */
   _buildCenterline() {
-    const ctrl = TRACK_CONTROL.map(([x, z]) => new THREE.Vector2(x, z));
+    const ctrl = TRACKS[this.id].control.map(([x, z]) => new THREE.Vector2(x, z));
     const raw = [];
     const sub = 32;
     const n = ctrl.length;
@@ -344,10 +368,15 @@ export class RaceTrack {
     this.group.add(dashes);
 
     // 护栏：两侧立柱 + 连续横梁（合并为 1 个几何，避免大量 draw call）
+    // 右侧起终点后预留自由模式出口缺口，只在完成一圈后开放（计时赛仍由碰撞约束挡住）
     const postGeo = new THREE.BoxGeometry(0.28, 1.35, 0.28);
+    const postMat = new THREE.MeshStandardMaterial({ color: '#e9eef4', roughness: 0.6 });
+    const barMat = new THREE.MeshStandardMaterial({ color: '#f2f5f8', roughness: 0.55, side: THREE.DoubleSide });
     const postCount = Math.floor(n / 2) * 2;
-    const posts = new THREE.InstancedMesh(postGeo, new THREE.MeshStandardMaterial({ color: '#e9eef4', roughness: 0.6 }), postCount);
+    const posts = new THREE.InstancedMesh(postGeo, postMat, postCount);
     const barPos = [], barIdx = [];
+    const exitGate = new THREE.Group();
+    exitGate.name = 'race-exit-gate';
     let pi = 0;
     const half = this.width / 2 + 3.1;
     const quat = new THREE.Quaternion();
@@ -356,18 +385,33 @@ export class RaceTrack {
       const nx = Math.cos(p.heading), nz = -Math.sin(p.heading);
       const qnx = Math.cos(p2.heading), qnz = -Math.sin(p2.heading);
       for (const side of [-1, 1]) {
+        const isGap = side === this.exitGap.side && p.s >= this.exitGap.start && p.s <= this.exitGap.end;
         const x = p.x + nx * half * side, z = p.z + nz * half * side;
-        m.compose(new THREE.Vector3(x, p.y + 0.72, z), quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.heading), s);
-        if (pi < postCount) posts.setMatrixAt(pi++, m);
         // 横梁带（高 0.35m，位于 0.9~1.25m）
         const a = [x, p.y + 0.90, z], b = [x, p.y + 1.25, z];
         const c = [p2.x + qnx * half * side, p2.y + 1.25, p2.z + qnz * half * side];
         const d = [p2.x + qnx * half * side, p2.y + 0.90, p2.z + qnz * half * side];
+        if (isGap) {
+          // 出口栏默认闭合，自由模式跑完一圈后收起，视觉与碰撞保持一致
+          const post = new THREE.Mesh(postGeo, postMat);
+          post.position.set(x, p.y + 0.72, z);
+          exitGate.add(post);
+          const gGeo = new THREE.BufferGeometry();
+          gGeo.setAttribute('position', new THREE.Float32BufferAttribute([...a, ...b, ...c, ...d], 3));
+          gGeo.setIndex([0, 1, 2, 0, 2, 3]);
+          gGeo.computeVertexNormals();
+          exitGate.add(new THREE.Mesh(gGeo, barMat));
+          continue;
+        }
+        m.compose(new THREE.Vector3(x, p.y + 0.72, z), quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.heading), s);
+        if (pi < postCount) posts.setMatrixAt(pi++, m);
         const base = barPos.length / 3;
         for (const v of [a, b, c, d]) barPos.push(v[0], v[1], v[2]);
         barIdx.push(base, base + 1, base + 2, base, base + 2, base + 3);
       }
     }
+    this.exitGate = exitGate;
+    this.group.add(exitGate);
     posts.count = pi;
     posts.instanceMatrix.needsUpdate = true;
     posts.name = 'race-posts';
@@ -376,9 +420,7 @@ export class RaceTrack {
     barGeo.setAttribute('position', new THREE.Float32BufferAttribute(barPos, 3));
     barGeo.setIndex(barIdx);
     barGeo.computeVertexNormals();
-    const bar = new THREE.Mesh(barGeo, new THREE.MeshStandardMaterial({
-      color: '#f2f5f8', roughness: 0.55, side: THREE.DoubleSide
-    }));
+    const bar = new THREE.Mesh(barGeo, barMat);
     bar.name = 'race-rails';
     this.group.add(bar);
   }
@@ -409,6 +451,30 @@ export class RaceTrack {
     g.add(grid);
     g.position.set(p.x, 0, p.z);
     g.name = 'race-start-gate';
+    this.group.add(g);
+  }
+
+  /** 自由模式出口标识：一圈完成后点亮，引导玩家从终点右侧驶出赛道 */
+  _buildExitSign() {
+    const mid = (this.exitGap.start + this.exitGap.end) / 2;
+    const p = this.sample(mid / this.totalLength);
+    const nx = Math.cos(p.heading), nz = -Math.sin(p.heading);
+    const g = new THREE.Group();
+    g.name = 'race-exit-sign';
+    const mat = new THREE.MeshBasicMaterial({ color: '#4ef2a8', transparent: true, opacity: 0.9, side: THREE.DoubleSide, toneMapped: false });
+    for (const s of [this.exitGap.start, this.exitGap.end]) {
+      const q = this.sample(s / this.totalLength);
+      const qnx = Math.cos(q.heading), qnz = -Math.sin(q.heading);
+      const pole = new THREE.Mesh(new THREE.CylinderGeometry(0.35, 0.35, 3.2, 6), mat);
+      pole.position.set(q.x + qnx * (this.width / 2 + 3.1), q.y + 1.6, q.z + qnz * (this.width / 2 + 3.1));
+      g.add(pole);
+    }
+    const arrow = new THREE.Mesh(new THREE.ConeGeometry(2.4, 6, 3).rotateZ(-Math.PI / 2), mat);
+    arrow.position.set(p.x + nx * (this.width / 2 + 10), p.y + 0.4, p.z + nz * (this.width / 2 + 10));
+    arrow.rotation.y = p.heading - Math.PI / 2;
+    g.add(arrow);
+    g.visible = false;
+    this.exitSign = g;
     this.group.add(g);
   }
 
@@ -457,6 +523,7 @@ export class RaceTrack {
     this._buildRoad();
     this._buildMarkings();
     this._buildStartGate();
+    this._buildExitSign();
     this.boostPads = [0.14, 0.38, 0.63, 0.86].map(t => ({ t, s: t * this.totalLength, ...this.sample(t), cd: 0 }));
     this._buildBoostPads();
     const cpCount = 12;
@@ -550,11 +617,12 @@ export async function loadRaceCarModel(cfg) {
  * 后续阶段在此基础上叠加漂移集气、氮气、检查点计时与 AI 对手。
  */
 const RACE_RECORD_KEY = 'xiaomao-race-records-v1';
-function loadRaceRecords() {
-  try { return JSON.parse(localStorage.getItem(RACE_RECORD_KEY) || '{}') || {}; } catch (_) { return {}; }
+const recordKey = (trackId) => trackId === 'xm-hairpin' ? `${RACE_RECORD_KEY}-hairpin` : RACE_RECORD_KEY;
+function loadRaceRecords(trackId) {
+  try { return JSON.parse(localStorage.getItem(recordKey(trackId)) || '{}') || {}; } catch (_) { return {}; }
 }
-function saveRaceRecords(rec) {
-  try { localStorage.setItem(RACE_RECORD_KEY, JSON.stringify(rec)); } catch (_) {}
+function saveRaceRecords(rec, trackId) {
+  try { localStorage.setItem(recordKey(trackId), JSON.stringify(rec)); } catch (_) {}
 }
 
 export class RaceController {
@@ -596,6 +664,8 @@ export class RaceController {
     this.racers = 1;
     this.offTrackWarn = 0;
     this.startS = 0;
+    this.freeExitOpen = false;
+    this.freeRoam = false;
     this.padBoostTimer = 0;
     this.wallCooldown = 0;
     this.carCooldown = 0;
@@ -728,7 +798,7 @@ export class RaceController {
   _initGhost() {
     this._disposeGhost();
     if (this.mode !== 'time-trial') return;
-    const rec = loadRaceRecords();
+    const rec = loadRaceRecords(this.track?.id);
     if (!Array.isArray(rec.ghost) || rec.ghost.length < 4) return;
     this.ghostData = rec.ghost;
     const mesh = buildKartMesh({ color: '#9de8ff', cabin: '#dff7ff', kartStyle: 'neon' });
@@ -881,6 +951,19 @@ export class RaceController {
 
   /** 护栏碰撞：把车体约束在赛道宽度内，撞墙减速回正并冒烟提示，绝不穿出赛道 */
   _collideWalls(near, dt) {
+    // 自由模式跑完一圈后，从终点右侧缺口驶出即进入开放世界，不再受赛道约束
+    if (this.mode === 'free' && this.freeRoam) return;
+    if (this.mode === 'free' && this.freeExitOpen) {
+      const gap = this.track.exitGap;
+      if (near.s >= gap.start - 8 && near.s <= gap.end + 8 && (near.lateral || 0) > 0) {
+        if (near.dist > this.track.width / 2 + 8) {
+          this.freeRoam = true;
+          this.onEvent?.('tip', { text: '🌍 已进入自由世界！可自由探索，返回机库可结束', ms: 3200 });
+          this.onEvent?.('freeRoam', {});
+        }
+        return;
+      }
+    }
     this.wallCooldown = Math.max(0, (this.wallCooldown || 0) - dt);
     const limit = this.track.width / 2 + 2.0; // 护栏位于 half+3.1，车身半宽约 1.8m
     const lat = near.lateral || 0;
@@ -950,7 +1033,7 @@ export class RaceController {
     this.cpIndex = 0;
     this.lapStart = 0;
     this.lapTimes = [];
-    this.bestLap = loadRaceRecords().bestLap || Infinity;
+    this.bestLap = loadRaceRecords(this.track?.id).bestLap || Infinity;
     this.trackHint = -1;
     this.offTrackWarn = 0;
     const start = this.track.getGridSlot(slot);
@@ -959,6 +1042,10 @@ export class RaceController {
     car.rotation.y = this.yaw;
     this.prevS = this.track.nearestOnTrack(start.x, start.z).s;
     this.startS = this.prevS;
+    this.freeExitOpen = false;
+    this.freeRoam = false;
+    if (this.track.exitSign) this.track.exitSign.visible = false;
+    if (this.track.exitGate) this.track.exitGate.visible = true;
     this.padBoostTimer = 0;
     this.wallCooldown = 0;
     this.carCooldown = 0;
@@ -988,6 +1075,10 @@ export class RaceController {
     this.ghostTick = 0;
     this.position = 1;
     this.racers = 1;
+    this.freeExitOpen = false;
+    this.freeRoam = false;
+    if (this.track?.exitSign) this.track.exitSign.visible = false;
+    if (this.track?.exitGate) this.track.exitGate.visible = true;
     this._disposeAi();
     this._disposeGhost();
     for (const pad of this.track?.boostPads || []) pad.cd = 0;
@@ -1024,6 +1115,20 @@ export class RaceController {
   _updateProgress(dt, near) {
     const cpCount = this.track.checkpoints.length || 12;
     const res = advanceCheckpoints(this, this.prevS, near.s, near.dist, this.track.totalLength, cpCount);
+    if (this.mode === 'free') {
+      // 自由试驾：顺序跑完一圈后开放终点右侧出口，不计时、不结算
+      if (res.lapDone) {
+        this.freeExitOpen = true;
+        this.lap = 1;
+        this.cpIndex = 0;
+        if (this.track.exitSign) this.track.exitSign.visible = true;
+        if (this.track.exitGate) this.track.exitGate.visible = false;
+        this.onEvent?.('tip', { text: '🛣 一圈完成！终点右侧出口已开放，可驶出赛道进入自由世界', ms: 3400 });
+        this.onEvent?.('freeExit', {});
+      }
+      this.prevS = near.s;
+      return;
+    }
     if (near.dist > this.track.width * 0.9) {
       this.offTrackWarn += dt;
       if (this.offTrackWarn > 1.2) {
@@ -1033,12 +1138,12 @@ export class RaceController {
     } else if (this.offTrackWarn < 0) this.offTrackWarn = 0;
     if (res.lapDone) {
       const lapTime = this.elapsed - this.lapStart;
-      const rec = loadRaceRecords();
+      const rec = loadRaceRecords(this.track?.id);
       // 只保存最快单圈的幽灵轨迹，并立即用于后续圈回放
       if (lapTime < (rec.bestLap || Infinity) && this.ghostSamples.length >= 4) {
         rec.ghost = this.ghostSamples.slice(0, 600);
         this.ghostData = rec.ghost;
-        saveRaceRecords(rec);
+        saveRaceRecords(rec, this.track?.id);
         if (!this.ghostMesh && this.mode === 'time-trial') this._initGhost();
         this.ghostData = rec.ghost;
         this.onEvent?.('tip', { text: '👻 已记录最快单圈幽灵轨迹', ms: 1600 });
@@ -1049,7 +1154,7 @@ export class RaceController {
       this.ghostTick = 0;
       if (lapTime < this.bestLap) this.bestLap = lapTime;
       rec.bestLap = Math.min(rec.bestLap || Infinity, this.bestLap);
-      saveRaceRecords(rec);
+      saveRaceRecords(rec, this.track?.id);
       if (this.lap >= this.totalLaps) { this.finish(); return; }
       this.lap++;
       this.onEvent?.('tip', { text: `🏁 第 ${this.lap} 圈 · 上圈 ${formatTime(lapTime)}`, ms: 2200 });
@@ -1065,7 +1170,7 @@ export class RaceController {
     this.finished = true;
     this.active = false;
     const total = this.elapsed;
-    const rec = loadRaceRecords();
+    const rec = loadRaceRecords(this.track?.id);
     const newBest = !rec.bestTotal || total < rec.bestTotal;
     rec.bestTotal = newBest ? total : rec.bestTotal;
     rec.bestLap = Math.min(rec.bestLap || Infinity, this.bestLap);
@@ -1091,7 +1196,7 @@ export class RaceController {
     rec.history.push({ time: total, bestLap: this.bestLap, drift: Math.round(this.driftScore), car: cid, rank: this.position, at: Date.now() });
     rec.history.sort((a, b) => a.time - b.time);
     rec.history = rec.history.slice(0, 8);
-    saveRaceRecords(rec);
+    saveRaceRecords(rec, this.track?.id);
     const summary = {
       title: newBest ? '🏆 新纪录！冲线完成' : '🏁 竞速完成',
       stats: [
@@ -1146,7 +1251,9 @@ export class RaceController {
       this.trackHint = near.idx;
       this._collideWalls(near, dt);
     }
-    if (this.mode === 'time-trial') this._updateProgress(dt, near);
+    if (this.mode === 'time-trial' || (this.mode === 'free' && !this.freeExitOpen)) {
+      this._updateProgress(dt, near);
+    }
     this._updateBoostPads(dt);
     if (this.active) {
       this._updateRank(near);
@@ -1186,6 +1293,8 @@ export class RaceController {
       miniBoostTimer: this.miniBoostTimer || 0, miniBoostTier: this.miniBoostTier || 0,
       miniBoostQueue: this.miniBoostQueue || 0, combo: this.combo || 0,
       ghostActive: !!this.ghostMesh?.visible, padBoostTimer: this.padBoostTimer,
+      freeExitOpen: this.freeExitOpen, freeRoam: this.freeRoam,
+      trackId: this.track?.id,
       offTrack: this.trackHint >= 0 ? this.track.nearestOnTrack(this.car?.position.x || 0, this.car?.position.z || 0, this.trackHint).dist > this.track.width * 0.8 : false
     };
   }

@@ -103,13 +103,16 @@ export class RaceHUD {
     if (sp) sp.textContent = `${kmh} km/h`;
     const tm = this.el('race-time');
     if (tm) tm.textContent = RaceHUD.formatTime(state.elapsed || 0);
+    const lap = this.el('race-lap');
     if (state.mode === 'time-trial') {
-      const lap = this.el('race-lap');
       if (lap) lap.textContent = `🏁 第 ${Math.min(state.lap || 1, state.totalLaps || 3)} / ${state.totalLaps || 3} 圈`;
       const best = this.el('race-best');
       if (best) best.textContent = `最佳 ${RaceHUD.formatTime(state.bestLap)}`;
       const rank = this.el('race-rank');
       if (rank) rank.textContent = `第 ${state.position || 1} / ${state.racers || 4} 名`;
+    } else if (lap) {
+      lap.textContent = state.freeRoam ? '🌍 自由世界'
+        : (state.freeExitOpen ? '🛣 出口已开放' : '🏁 自由试驾 · 第 1 圈');
     }
     const ds = this.el('race-drift-score');
     if (ds) ds.textContent = `漂移 ${Math.round(state.driftScore || 0)} 分`;

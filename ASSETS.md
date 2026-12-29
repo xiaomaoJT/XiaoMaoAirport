@@ -155,7 +155,7 @@ Mint 模型均为 CC0 1.0 Universal（public domain dedication），可商用、
 
 ## 二之二、语音播报音频（Kokoro 神经语音）
 
-`public/voice/` 下的 1459 条语音 MP3（241 条文案 × 6 个中文音色 = 1446 条，另加 `public/voice/en/` 下 13 条独立英文座舱呼号；含 136 条飞行播报、408 条首页切换播报、84 条纯中文座舱告警及动态文案片段）由本地离线运行 **Kokoro-82M v1.0** 生成（模型权重 https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0 ，Apache-2.0；中文音素化使用 `misaki[zh]`，英文呼号采用 Kokoro IPA 音素与 `am_michael` 座舱音色，1.22 倍速），共 6 个中文音色：`zf_xiaoxiao`（晓晓，默认）、`zf_xiaoyi`（晓伊）、`zm_yunyang`（云扬）、`zm_yunxi`（云希）、`zf_xiaoni`（晓妮）、`zm_yunjian`（云健），合计约 17 MB，按需加载。模型与音素化库不随项目分发，仅预生成结果音频；文案与文件映射见 `src/voice-clips.js`。全部播报（含动态目标、徽章、坠毁原因等）均使用 Kokoro 音频或 Kokoro 片段合成，不回退到浏览器系统语音；英文呼号由独立声道快速连播三次，与中文说明不重叠。运行时由 `src/audio-cache.js` 将常用告警与呼号预解码为 Web Audio AudioBuffer 并缓存复用，避免移动端出现的句间网络空白与 seek 缓冲；解码失败时回退到强引用 HTMLAudioElement 缓存池。
+`public/voice/` 下的 1489 条语音 MP3（246 条文案 × 6 个中文音色 = 1476 条，另加 `public/voice/en/` 下 13 条独立英文座舱呼号；含 136 条飞行播报、438 条首页切换播报、84 条纯中文座舱告警及动态文案片段，其中 5 条为赛车名称逐款播报）由本地离线运行 **Kokoro-82M v1.0** 生成（模型权重 https://github.com/thewh1teagle/kokoro-onnx/releases/tag/model-files-v1.0 ，Apache-2.0；中文音素化使用 `misaki[zh]`，英文呼号采用 Kokoro IPA 音素与 `am_michael` 座舱音色，1.22 倍速），共 6 个中文音色：`zf_xiaoxiao`（晓晓，默认）、`zf_xiaoyi`（晓伊）、`zm_yunyang`（云扬）、`zm_yunxi`（云希）、`zf_xiaoni`（晓妮）、`zm_yunjian`（云健），合计约 17 MB，按需加载。模型与音素化库不随项目分发，仅预生成结果音频；文案与文件映射见 `src/voice-clips.js`。全部播报（含动态目标、徽章、坠毁原因等）均使用 Kokoro 音频或 Kokoro 片段合成，不回退到浏览器系统语音；英文呼号由独立声道快速连播三次，与中文说明不重叠。运行时由 `src/audio-cache.js` 将常用告警与呼号预解码为 Web Audio AudioBuffer 并缓存复用，避免移动端出现的句间网络空白与 seek 缓冲；解码失败时回退到强引用 HTMLAudioElement 缓存池。
 
 ## 三、程序化生成（无外部授权）
 
