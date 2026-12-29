@@ -33,8 +33,9 @@ const dt = 1 / 60;
     peakSlip = Math.max(peakSlip, Math.abs(s.slip));
     assert.ok(s.drifting || i < 25, `第 ${i} 帧应处于漂移态`);
   }
-  assert.ok(s.slip > 0 && s.velYaw > s.yaw, '右转侧滑方向错误');
-  assert.ok(peakSlip >= 0.21 && peakSlip <= 0.98, `侧滑角越界 ${peakSlip * 180 / Math.PI}°`);
+  const wrap = (a) => { while (a > Math.PI) a -= Math.PI * 2; while (a < -Math.PI) a += Math.PI * 2; return a; };
+  assert.ok(s.slip > 0 && wrap(s.velYaw - s.yaw) > 0, '右转侧滑方向错误');
+  assert.ok(peakSlip >= 0.21 && peakSlip <= 1.10, `侧滑角越界 ${peakSlip * 180 / Math.PI}°`);
   assert.ok(s.nitro > 10, `漂移集气不足 ${s.nitro}`);
   assert.ok(s.driftScore > 40, `漂移分不足 ${s.driftScore}`);
 }
@@ -102,4 +103,82 @@ const dt = 1 / 60;
   assert.equal(p.cpIndex, 0);
 }
 
-console.log('RACE SIM TEST PASS · 直线/漂移/集气/完美出弯/三段氮气/检查点顺序全部通过');
+// 6. 起漂干脆 + 集气提速：≤0.12s 进入有效漂移，1 秒漂移攒够 1 段以上氮气
+{
+  const s = fresh();
+  for (let i = 0; i < 120; i++) stepKinematics(s, { dx: 0, dy: 1 }, cfg, dt);
+  let enter = -1;
+  for (let i = 0; i < 90; i++) {
+    stepKinematics(s, { dx: 1, dy: 1, handbrake: true }, cfg, dt);
+    if (enter < 0 && s.drifting) enter = i;
+  }
+  assert.ok(enter >= 0 && enter <= 7, `起漂不够干脆：第 ${enter} 帧才进入漂移`);
+  assert.ok(s.nitro > 25, `1.5s 漂移集气偏低 ${s.nitro}`);
+}
+
+// 7. 短漂出弯自动小喷：不消耗氮气槽，瞬时提速并进入小喷计时
+{
+  const s = fresh();
+  for (let i = 0; i < 120; i++) stepKinematics(s, { dx: 0, dy: 1 }, cfg, dt);
+  for (let i = 0; i < 28; i++) stepKinematics(s, { dx: 1, dy: 1, handbrake: true }, cfg, dt);
+  const nitroBefore = s.nitro, speedBefore = s.speed;
+  let exit = null;
+  for (let i = 0; i < 80 && !exit; i++) {
+    stepKinematics(s, { dx: 0, dy: 1, handbrake: false }, cfg, dt);
+    if (s.justExitedDrift) exit = s.justExitedDrift;
+  }
+  assert.ok(exit && exit.miniBoost === 1, '短漂未触发 1 段小喷');
+  assert.equal(s.justMiniBoost, 1, '小喷事件未触发');
+  assert.ok(s.miniBoostTimer > 0 && s.speed > speedBefore, '小喷未瞬时提速');
+  assert.ok(s.nitro > nitroBefore, '出弯未奖励集气');
+}
+
+// 8. 长漂出弯双喷：两段小喷自动接续
+{
+  const s = fresh();
+  for (let i = 0; i < 120; i++) stepKinematics(s, { dx: 0, dy: 1 }, cfg, dt);
+  for (let i = 0; i < 75; i++) stepKinematics(s, { dx: 1, dy: 1, handbrake: true }, cfg, dt);
+  let exit = null;
+  for (let i = 0; i < 80 && !exit; i++) {
+    stepKinematics(s, { dx: 0, dy: 1, handbrake: false }, cfg, dt);
+    if (s.justExitedDrift) exit = s.justExitedDrift;
+  }
+  assert.ok(exit && exit.miniBoost === 2, '长漂未触发双喷');
+  assert.equal(s.justMiniBoost, 1, '双喷第一段未触发');
+  let second = 0;
+  for (let i = 0; i < 60 && !second; i++) {
+    stepKinematics(s, { dx: 0, dy: 1 }, cfg, dt);
+    if (s.justMiniBoost === 2) second = s.justMiniBoost;
+  }
+  assert.equal(second, 2, '双喷第二段未自动接续');
+}
+
+// 9. 连漂：0.55 秒宽限内接第二次有效漂移，combo 递增并触发双喷
+{
+  const s = fresh();
+  for (let i = 0; i < 120; i++) stepKinematics(s, { dx: 0, dy: 1 }, cfg, dt);
+  for (let i = 0; i < 26; i++) stepKinematics(s, { dx: 1, dy: 1, handbrake: true }, cfg, dt);
+  for (let i = 0; i < 20; i++) stepKinematics(s, { dx: 0, dy: 1 }, cfg, dt); // 出弯回正
+  assert.equal(s.combo, 1);
+  assert.ok(s.driftGrace > 0, '连漂宽限期未开启');
+  for (let i = 0; i < 26; i++) stepKinematics(s, { dx: 1, dy: 1, handbrake: true }, cfg, dt);
+  let exit = null;
+  for (let i = 0; i < 80 && !exit; i++) {
+    stepKinematics(s, { dx: 0, dy: 1, handbrake: false }, cfg, dt);
+    if (s.justExitedDrift) exit = s.justExitedDrift;
+  }
+  assert.ok(exit && exit.combo >= 2 && exit.miniBoost === 2, '连漂未叠加 combo/双喷');
+}
+
+// 10. 漂移保速：持续手刹漂移速度不低于同期直线速度的 92%
+{
+  const a = fresh(), b = fresh();
+  for (let i = 0; i < 120; i++) { stepKinematics(a, { dx: 0, dy: 1 }, cfg, dt); stepKinematics(b, { dx: 0, dy: 1 }, cfg, dt); }
+  for (let i = 0; i < 45; i++) {
+    stepKinematics(a, { dx: 1, dy: 1, handbrake: true }, cfg, dt);
+    stepKinematics(b, { dx: 0, dy: 1 }, cfg, dt);
+  }
+  assert.ok(a.speed >= b.speed * 0.92, `漂移掉速过多 ${a.speed} vs ${b.speed}`);
+}
+
+console.log('RACE SIM TEST PASS · 直线/起漂/集气/小喷/双喷/连漂/保速/氮气/检查点全部通过');

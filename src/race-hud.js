@@ -115,12 +115,17 @@ export class RaceHUD {
     if (ds) ds.textContent = `漂移 ${Math.round(state.driftScore || 0)} 分`;
     const fill = this.el('race-nitro-fill');
     if (fill) fill.style.width = `${Math.round(clamp01((state.nitro || 0) / 100) * 100)}%`;
+    const mini = (state.miniBoostTimer || 0) > 0;
     const nt = this.el('race-nitro-text');
-    if (nt) nt.textContent = state.nitroTimer > 0
-      ? `🔥 ${state.nitroTier} 段喷射！`
-      : (state.nitro >= 100 ? '🔥 三段就绪 · 按 R' : `集气 ${Math.round(state.nitro || 0)}%`);
+    if (nt) nt.textContent = mini
+      ? `💨 ${state.miniBoostTier >= 2 ? '双喷' : '小喷'}加速！`
+      : (state.nitroTimer > 0 ? `🔥 ${state.nitroTier} 段喷射！`
+        : (state.nitro >= 100 ? '🔥 三段就绪 · 按 R' : `集气 ${Math.round(state.nitro || 0)}%`));
+    const tip = this.el('race-nitro-tier-tip');
+    if (tip) tip.textContent = (state.combo || 0) >= 2 ? `连漂 ×${state.combo}` : '25 / 60 / 100 三段';
+    this.el('race-nitro-dock')?.classList.toggle('boosting', mini || (state.nitroTimer || 0) > 0);
     this.el('race-nitro-btn')?.classList.toggle('ready', (state.nitro || 0) >= 25);
-    this.el('race-nitro-btn')?.classList.toggle('firing', (state.nitroTimer || 0) > 0);
+    this.el('race-nitro-btn')?.classList.toggle('firing', (state.nitroTimer || 0) > 0 || mini);
     this.el('race-drift-btn')?.classList.toggle('active', !!state.drifting || this._driftHeld);
   }
 

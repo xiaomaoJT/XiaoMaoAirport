@@ -1428,6 +1428,8 @@ function startRace(mode = store.raceMode || 'time-trial') {
     scene, world, camera, track: raceTrack,
     onEvent: (type, data) => {
       if (type === 'tip') raceHud?.tip(data?.text, data?.ms);
+      else if (type === 'driftStart') sfx.cue('driftStart');
+      else if (type === 'miniBoost') sfx.cue('miniBoost');
       else if (type === 'finish') {
         raceHud?.update(race?.getHudState());
         raceHud?.showResult(data);
@@ -1450,7 +1452,7 @@ function startRace(mode = store.raceMode || 'time-trial') {
   if (!ok) { raceStop(); return false; }
   voice.subtitle('赛车就位，出发吧');
   showAlert(mode === 'time-trial' ? '🏁 3 圈计时赛开始 · 漂移集气，氮气加速！' : '🏁 自由试驾 · 在 XM 机场东侧赛道尽情驰骋', 2400);
-  raceHud?.tip('🧊 空格 / 漂移键手刹集气 · 🔥 R 键三段氮气', 3200);
+  raceHud?.tip('🧊 空格 / 漂移键起漂 · 出弯自动小喷/双喷 · 🔥 R 键三段氮气', 3400);
   return true;
 }
 
@@ -5373,7 +5375,10 @@ function tick(now) {
   } else if (phase === 'ground' && race?.active) {
     race.update(dt);
     raceHud?.update(race.getHudState());
-    sfx.updateGround(dt, { driving: true, speed: Math.abs(race.speed) });
+    sfx.updateGround(dt, {
+      driving: true, speed: Math.abs(race.speed),
+      drifting: race.drifting, slip: Math.abs(race.slip)
+    });
     sfx.updateAmbient(dt, {
       rain: WEATHER_PRESETS[store.weather]?.precip === 'rain' ? (store.weather === 'storm' ? 1 : 0.65) : 0,
       thunder: store.weather === 'storm'
@@ -6839,6 +6844,8 @@ window.__extDebug = () => ({
     nitro: +(race?.nitro || 0).toFixed(1), nitroTier: race?.nitroTier || 0,
     nitroTimer: +(race?.nitroTimer || 0).toFixed(2), nitroCount: race?.nitroCount || 0,
     driftScore: +(race?.driftScore || 0).toFixed(1), drifting: !!race?.drifting,
+    miniBoostTimer: +(race?.miniBoostTimer || 0).toFixed(2),
+    miniBoostTier: race?.miniBoostTier || 0, combo: race?.combo || 0,
     handbrake: !!race?.input?.handbrake,
     lap: race?.lap || 0, cpIndex: race?.cpIndex || 0, finished: !!race?.finished,
     position: race?.position || 1, racers: race?.racers || 1,

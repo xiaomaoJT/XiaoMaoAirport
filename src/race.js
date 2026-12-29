@@ -48,10 +48,18 @@ export function triggerNitro(state) {
   return t;
 }
 
+/** 小喷 / 双喷：出弯自动释放，不消耗氮气槽，可与三段氮气叠加 */
+export const MINI_BOOST = {
+  duration: 0.52,   // 每段小喷持续
+  kick: 9.5,        // 触发瞬间提速 (m/s)
+  thrust: 1.55,     // 小喷期间加速度倍率
+  top: 1.14         // 小喷期间极速倍率
+};
+
 /**
- * 纯数值赛车运动学：车头 yaw 与速度方向 velYaw 双变量表达侧滑，
- * 手刹/急转产生 12°~55° 有效漂移并按 slip × speed 集气，出弯回正给奖励。
- * 无 DOM / Three 依赖，可直接用于 test/race-sim.mjs。
+ * 纯数值赛车运动学（QQ 飞车式漂移手感）：
+ * 起漂干脆 → 漂移保速 + 越漂越快的集气曲线 → 反打拉车头/连漂 → 出弯自动小喷/双喷。
+ * 车头 yaw 与速度方向 velYaw = yaw + slip 双变量表达侧滑；无 DOM / Three 依赖。
  */
 export function stepKinematics(state, input, cfg = {}, dt = 1 / 60) {
   dt = Math.min(Math.max(dt, 0), 0.05);
@@ -60,8 +68,13 @@ export function stepKinematics(state, input, cfg = {}, dt = 1 / 60) {
   const handbrake = !!input.handbrake;
   const tier = NITRO_TIERS.find(t => t.tier === state.nitroTier) || null;
   const boosting = (state.nitroTimer || 0) > 0 && !!tier;
-  const maxSpeed = (cfg.maxSpeed || 70) * (boosting ? tier.top : 1);
-  const accel = (cfg.accel || 32) * (boosting ? tier.thrust : 1);
+  const mini = (state.miniBoostTimer || 0) > 0;
+  const thrustMul = Math.max(boosting ? tier.thrust : 1, mini ? MINI_BOOST.thrust : 1) +
+    (boosting && mini ? 0.12 : 0);
+  const topMul = Math.max(boosting ? tier.top : 1, mini ? MINI_BOOST.top : 1) +
+    (boosting && mini ? 0.04 : 0);
+  const maxSpeed = (cfg.maxSpeed || 70) * topMul;
+  const accel = (cfg.accel || 32) * thrustMul;
   const grip = cfg.grip || 1;
   const driftPower = cfg.driftPower || 1;
 
@@ -69,46 +82,86 @@ export function stepKinematics(state, input, cfg = {}, dt = 1 / 60) {
     state.nitroTimer = Math.max(0, state.nitroTimer - dt);
     if (state.nitroTimer === 0) state.nitroTier = 0;
   }
+  if (state.miniBoostTimer > 0) {
+    state.miniBoostTimer = Math.max(0, state.miniBoostTimer - dt);
+    if (state.miniBoostTimer === 0 && (state.miniBoostQueue || 0) === 0) state.miniBoostTier = 0;
+  }
+  state.driftGrace = Math.max(0, (state.driftGrace || 0) - dt);
+
+  // 漂移时滚动阻力更低、油门驱动略增，避免一漂就掉速
+  const drag = state.drifting ? 1.5 : 3.2;
+  const pull = state.drifting && throttle > 0.05 ? 1.07 : 1;
   state.speed = clamp(
-    state.speed + throttle * accel * dt - Math.sign(state.speed) * 3.2 * dt,
+    state.speed + throttle * accel * pull * dt - Math.sign(state.speed) * drag * dt,
     -maxSpeed * 0.22, maxSpeed
   );
-  if (Math.abs(throttle) < 0.02) state.speed *= Math.max(0, 1 - 2.2 * dt);
+  if (Math.abs(throttle) < 0.02) state.speed *= Math.max(0, 1 - (state.drifting ? 1.2 : 2.2) * dt);
 
-  const speedFactor = clamp(Math.abs(state.speed) / 18, 0, 1);
-  const steerFactor = clamp(Math.abs(state.speed) / 8 + 0.12, 0, 1) *
-    (1 - clamp(Math.abs(state.speed) / maxSpeed, 0, 1) * 0.25);
-  state.yaw = wrapPi(state.yaw - steer * (cfg.turnRate || 1.9) * steerFactor * (handbrake ? 1.35 : 1) * dt);
+  const speedFactor = clamp(Math.abs(state.speed) / 14, 0, 1);
+  const steerFactor = clamp(Math.abs(state.speed) / 7 + 0.15, 0, 1) *
+    (1 - clamp(Math.abs(state.speed) / maxSpeed, 0, 1) * 0.22);
+  state.yaw = wrapPi(state.yaw - steer * (cfg.turnRate || 1.9) * steerFactor *
+    (handbrake ? 1.30 : 1) * (state.drifting ? 0.92 : 1) * dt);
 
-  const canDrift = Math.abs(state.speed) > 12 && Math.abs(steer) > 0.2 &&
-    (handbrake || Math.abs(steer) > 0.72);
+  const canDrift = Math.abs(state.speed) > 9 && Math.abs(steer) > 0.16 &&
+    (handbrake || Math.abs(steer) > 0.60);
   const slipMag = canDrift
-    ? clamp(Math.abs(steer) * (handbrake ? 0.70 : 0.36) * speedFactor * driftPower / grip, 0, 0.96)
+    ? clamp(Math.abs(steer) * (handbrake ? 0.82 : 0.48) * speedFactor * driftPower / grip, 0, 1.05)
     : 0;
   const slipTarget = Math.sign(steer) * slipMag;
-  const rate = slipTarget === 0 ? grip * 3.2 : 3.6;
+  const counterSteer = Math.abs(steer) > 0.1 && Math.sign(steer) !== Math.sign(state.slip);
+  // 起漂快、反打拉车头更快；宽限期内柔和收敛，方便连漂接上下一个弯
+  const rate = slipTarget === 0
+    ? (state.driftGrace > 0 ? 2.6 : grip * (counterSteer ? 5.2 : 3.8))
+    : (handbrake ? 6.5 : 4.8);
   state.slip += clamp(slipTarget - state.slip, -rate * dt, rate * dt);
   // velYaw = yaw + slip：右转时车头更指向弯内，速度方向滞后于车头，形成可见侧滑
   state.velYaw = wrapPi(state.yaw + state.slip);
 
-  state.drifting = Math.abs(state.slip) > 0.21 && Math.abs(state.slip) < 0.98 && Math.abs(state.speed) > 14;
+  state.drifting = Math.abs(state.slip) > 0.18 && Math.abs(state.slip) < 1.10 && Math.abs(state.speed) > 11;
   state.justExitedDrift = null;
+  state.justMiniBoost = 0;
   if (state.drifting) {
     state.driftTime = (state.driftTime || 0) + dt;
-    if (state.driftTime >= 0.35) {
-      const gain = Math.abs(state.slip) * Math.abs(state.speed) * dt * 0.42 * driftPower;
+    // 越漂越肥：0.12s 起即开始集气，增益随漂移时长从 0.65 递增到 1.50
+    if (state.driftTime >= 0.12) {
+      const ramp = Math.min(0.85, state.driftTime * 0.85);
+      const gain = Math.abs(state.slip) * Math.abs(state.speed) * dt * (0.65 + ramp) * driftPower / grip;
       state.nitro = clamp((state.nitro || 0) + gain, 0, 100);
-      state.driftScore = (state.driftScore || 0) + Math.abs(state.slip) * Math.abs(state.speed) * dt * 0.9;
+      state.driftScore = (state.driftScore || 0) + Math.abs(state.slip) * Math.abs(state.speed) * dt * 2.0;
     }
-  } else if ((state.driftTime || 0) >= 0.35) {
-    // 有效漂移结束：完美出弯奖励
-    const bonus = Math.round(8 + Math.min(12, state.driftTime * 6));
+  } else if ((state.driftTime || 0) >= 0.30) {
+    // 有效漂移结束：出弯自动小喷 / 双喷 + 氮气与漂移分奖励
+    const t = state.driftTime;
+    state.combo = (state.combo || 0) + 1;
+    const comboBonus = Math.min(9, (state.combo - 1) * 3);
+    const base = t >= 1.4 ? 26 : (t >= 0.7 ? 18 : 10);
+    const bonus = Math.round(base + comboBonus + Math.min(10, t * 3));
     state.nitro = clamp((state.nitro || 0) + bonus, 0, 100);
-    state.driftScore = (state.driftScore || 0) + 120;
-    state.justExitedDrift = { bonus, score: 120 };
+    const score = Math.round(120 + t * 90 + comboBonus * 25);
+    state.driftScore = (state.driftScore || 0) + score;
+    const double = t >= 0.95 || state.combo >= 2;
+    state.miniBoostTotal = double ? 2 : 1;
+    state.miniBoostQueue = state.miniBoostTotal;
+    state.miniBoostTier = 1;
+    state.miniBoostTimer = 0;
+    state.driftGrace = 0.55;
+    const grade = double ? '双喷' : (t >= 0.7 ? '完美漂移' : '小喷');
+    state.justExitedDrift = { bonus, score, miniBoost: double ? 2 : 1, combo: state.combo, grade };
     state.driftTime = 0;
   } else {
     state.driftTime = Math.max(0, (state.driftTime || 0) - dt * 2);
+    if (state.driftGrace <= 0) state.combo = 0;
+  }
+
+  // 小喷队列：本帧立即点第一段，双喷第二段在前一段结束后自动接续
+  if ((state.miniBoostQueue || 0) > 0 && (state.miniBoostTimer || 0) <= 0) {
+    state.miniBoostQueue--;
+    state.miniBoostTimer = MINI_BOOST.duration;
+    state.miniBoostTier = (state.miniBoostTotal || 1) - state.miniBoostQueue;
+    const kickCap = (cfg.maxSpeed || 70) * Math.max(topMul, MINI_BOOST.top);
+    state.speed = Math.min(Math.max(state.speed, 0) + MINI_BOOST.kick, kickCap);
+    state.justMiniBoost = state.miniBoostTier;
   }
   return state;
 }
@@ -546,6 +599,7 @@ export class RaceController {
     this.wallCooldown = 0;
     this.carCooldown = 0;
     this.carHitCount = 0;
+    this._wasDrifting = false;
     this.ai = [];
     this.ghostMesh = null;
     this.ghostData = null;
@@ -560,8 +614,11 @@ export class RaceController {
     const smokeMat = new THREE.MeshBasicMaterial({ color: '#e6eaee', transparent: true, opacity: 0.45, depthWrite: false });
     const skidGeo = new THREE.PlaneGeometry(0.45, 1.7).rotateX(-Math.PI / 2);
     const skidMat = new THREE.MeshBasicMaterial({ color: '#171a1f', transparent: true, opacity: 0.42, depthWrite: false });
-    const flameGeo = new THREE.ConeGeometry(0.32, 1.5, 6);
+    // 锥体尖端由 +Y 转到 +Z，再随 yaw 指向车尾后方，形成水平喷射尾焰
+    const flameGeo = new THREE.ConeGeometry(0.32, 1.5, 6).rotateX(Math.PI / 2).scale(1, 0.75, 1);
     const flameMat = new THREE.MeshBasicMaterial({ color: '#ffae3c', transparent: true, opacity: 0.82, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    const sparkGeo = new THREE.SphereGeometry(0.12, 5, 4);
+    const sparkMat = new THREE.MeshBasicMaterial({ color: '#ffe07a', transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
     const makePool = (geo, mat, count) => {
       const list = [];
       for (let i = 0; i < count; i++) {
@@ -576,7 +633,8 @@ export class RaceController {
       smoke: makePool(smokeGeo, smokeMat, 60),
       skid: makePool(skidGeo, skidMat, 120),
       flame: makePool(flameGeo, flameMat, 30),
-      smokeTick: 0, skidTick: 0, flameTick: 0
+      spark: makePool(sparkGeo, sparkMat, 40),
+      smokeTick: 0, skidTick: 0, flameTick: 0, sparkTick: 0
     };
   }
 
@@ -592,7 +650,7 @@ export class RaceController {
 
   _updateFx(dt) {
     const gh = (x, z) => this.world.groundHeight(x, z);
-    for (const key of ['smoke', 'skid', 'flame']) {
+    for (const key of ['smoke', 'skid', 'flame', 'spark']) {
       const pool = this.fx[key];
       for (const it of pool.list) {
         if (!it.mesh.visible) continue;
@@ -601,33 +659,44 @@ export class RaceController {
         if (key === 'smoke') {
           it.mesh.position.y += dt * 1.3;
           it.mesh.scale.multiplyScalar(1 + dt * 1.2);
+        } else if (key === 'spark') {
+          it.mesh.position.y += dt * 1.8;
+          it.mesh.scale.multiplyScalar(Math.max(0.2, 1 - dt * 2.2));
         }
       }
     }
     if (!this.active || !this.car) return;
     const p = this.car.position, nx = Math.cos(this.yaw), nz = -Math.sin(this.yaw);
     const rearX = p.x + Math.sin(this.yaw) * 2.2, rearZ = p.z + Math.cos(this.yaw) * 2.2;
+    const slipAbs = Math.abs(this.slip || 0);
     this.fx.smokeTick += dt;
     this.fx.skidTick += dt;
     this.fx.flameTick += dt;
-    if (this.drifting && this.fx.smokeTick >= 0.055) {
+    this.fx.sparkTick += dt;
+    if (this.drifting && this.fx.smokeTick >= Math.max(0.028, 0.055 - slipAbs * 0.03)) {
       this.fx.smokeTick = 0;
       for (const s of [-1, 1]) {
-        this._spawnFx(this.fx.smoke, new THREE.Vector3(rearX + nx * s * 1.1, p.y + 0.45, rearZ + nz * s * 1.1), 0.55, 0, 0.8);
+        this._spawnFx(this.fx.smoke, new THREE.Vector3(rearX + nx * s * 1.1, p.y + 0.45, rearZ + nz * s * 1.1), 0.55, 0, 0.8 + slipAbs * 0.5);
       }
     }
-    if (this.drifting && this.fx.skidTick >= 0.045) {
+    if (this.drifting && this.fx.skidTick >= Math.max(0.024, 0.045 - slipAbs * 0.025)) {
       this.fx.skidTick = 0;
       for (const s of [-1, 1]) {
         const x = rearX + nx * s * 1.1, z = rearZ + nz * s * 1.1;
         this._spawnFx(this.fx.skid, new THREE.Vector3(x, gh(x, z) + 0.19, z), 5.5, this.velYaw, 1);
       }
     }
-    if (this.nitroTimer > 0 && this.fx.flameTick >= 0.035) {
+    if (this.drifting && slipAbs > 0.35 && this.fx.sparkTick >= 0.035) {
+      this.fx.sparkTick = 0;
+      const s = Math.random() < 0.5 ? -1 : 1;
+      this._spawnFx(this.fx.spark, new THREE.Vector3(rearX + nx * s * 1.1, gh(rearX, rearZ) + 0.28, rearZ + nz * s * 1.1), 0.32, 0, 0.8 + slipAbs * 0.8);
+    }
+    if ((this.nitroTimer > 0 || this.miniBoostTimer > 0) && this.fx.flameTick >= 0.03) {
       this.fx.flameTick = 0;
+      const big = this.miniBoostTimer > 0 ? 1.35 : 1;
       for (const s of [-1, 1]) {
         const x = rearX + nx * s * 0.75, z = rearZ + nz * s * 0.75;
-        this._spawnFx(this.fx.flame, new THREE.Vector3(x, p.y + 0.85, z), 0.22, this.yaw, 0.9 + Math.random() * 0.4);
+        this._spawnFx(this.fx.flame, new THREE.Vector3(x, p.y + 0.85, z), 0.22, this.yaw, big * (0.9 + Math.random() * 0.4));
       }
     }
   }
@@ -893,6 +962,7 @@ export class RaceController {
     this.wallCooldown = 0;
     this.carCooldown = 0;
     this.carHitCount = 0;
+    this._wasDrifting = false;
     this.ghostSamples = [];
     this.ghostTick = 0;
     this._initAi();
@@ -912,6 +982,7 @@ export class RaceController {
     this.padBoostTimer = 0;
     this.wallCooldown = 0;
     this.carCooldown = 0;
+    this._wasDrifting = false;
     this.ghostSamples = [];
     this.ghostTick = 0;
     this.position = 1;
@@ -1046,15 +1117,24 @@ export class RaceController {
     const cfg = this.config || RACE_CARS[0];
     stepKinematics(this, this.input, cfg, dt);
     if (this.justExitedDrift) {
-      this.onEvent?.('tip', { text: `✨ 完美出弯 +${this.justExitedDrift.bonus} 集气 / +${this.justExitedDrift.score} 分`, ms: 1300 });
+      const d = this.justExitedDrift;
+      this.onEvent?.('tip', {
+        text: d.miniBoost >= 2
+          ? `🔥 双喷！+${d.bonus} 集气 / +${d.score} 分`
+          : `💨 ${d.grade}！+${d.bonus} 集气 / +${d.score} 分`,
+        ms: 1500
+      });
     }
+    if (this.justMiniBoost) this.onEvent?.('miniBoost', { tier: this.justMiniBoost });
+    if (!this._wasDrifting && this.drifting) this.onEvent?.('driftStart');
+    this._wasDrifting = this.drifting;
     const p = this.car.position;
     p.x += -Math.sin(this.velYaw) * this.speed * dt;
     p.z += -Math.cos(this.velYaw) * this.speed * dt;
     p.y = this.world.groundHeight(p.x, p.z) + 0.16;
     this.car.rotation.y = this.yaw;
     // 车身侧倾：漂移与转向时给一点视觉反馈
-    this.car.rotation.z = clamp(-this.slip * 0.16 - this.input.dx * 0.03, -0.14, 0.14);
+    this.car.rotation.z = clamp(-this.slip * 0.24 - this.input.dx * 0.04, -0.20, 0.20);
     let near = this.track.nearestOnTrack(p.x, p.z, this.trackHint);
     this.trackHint = near.idx;
     this._collideWalls(near, dt);
@@ -1074,7 +1154,8 @@ export class RaceController {
     }
 
     // 追尾相机：随车速略微拉远并抬高，视野更开阔
-    const dist = 17 + Math.abs(this.speed) * 0.10;
+    const miniOn = this.miniBoostTimer > 0;
+    const dist = 17 + Math.abs(this.speed) * 0.10 + (miniOn ? 2.2 : 0);
     this.camPos.lerp(new THREE.Vector3(
       p.x + Math.sin(this.yaw) * dist, p.y + 7.2 + Math.abs(this.speed) * 0.02,
       p.z + Math.cos(this.yaw) * dist
@@ -1085,7 +1166,8 @@ export class RaceController {
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
     const maxSpeed = (cfg.maxSpeed || 70) * (this.nitroTimer > 0 ? (NITRO_TIERS.find(t => t.tier === this.nitroTier)?.top || 1) : 1);
-    const fov = 62 + clamp(Math.abs(this.speed) / maxSpeed, 0, 1) * 5 + (this.nitroTimer > 0 ? 4 : 0);
+    const fov = 62 + clamp(Math.abs(this.speed) / maxSpeed, 0, 1) * 5 +
+      (this.nitroTimer > 0 ? 4 : 0) + (miniOn ? 6 : 0);
     if (Math.abs(this.camera.fov - fov) > 0.05) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
@@ -1100,6 +1182,8 @@ export class RaceController {
       driftScore: this.driftScore, drifting: this.drifting || this.driftTime > 0,
       bestLap: this.bestLap, position: this.position, racers: this.racers,
       nitroCount: this.nitroCount, finished: this.finished,
+      miniBoostTimer: this.miniBoostTimer || 0, miniBoostTier: this.miniBoostTier || 0,
+      miniBoostQueue: this.miniBoostQueue || 0, combo: this.combo || 0,
       ghostActive: !!this.ghostMesh?.visible, padBoostTimer: this.padBoostTimer,
       offTrack: this.trackHint >= 0 ? this.track.nearestOnTrack(this.car?.position.x || 0, this.car?.position.z || 0, this.trackHint).dist > this.track.width * 0.8 : false
     };

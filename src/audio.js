@@ -222,10 +222,14 @@ export class SoundEngine {
     const n = this.nodes, t = this.ctx.currentTime;
     const spd = Math.abs(g.speed || 0);
     const driving = !!g.driving;
-    n.vehOsc.frequency.setTargetAtTime(48 + spd * 5.2, t, 0.12);
-    n.vehFilter.frequency.setTargetAtTime(180 + spd * 28, t, 0.14);
-    n.vehGain.gain.setTargetAtTime(driving ? 0.045 + Math.min(0.08, spd * 0.004) : 0, t, 0.12);
-    n.rollGain.gain.setTargetAtTime(driving ? Math.min(0.055, spd * 0.0035) : 0, t, 0.1);
+    const slip = Math.max(0, Math.min(1, g.slip || 0));
+    const drift = !!g.drifting ? slip : 0;
+    n.vehOsc.frequency.setTargetAtTime(48 + spd * 5.2 + drift * 26, t, 0.12);
+    n.vehFilter.frequency.setTargetAtTime(180 + spd * 28 + drift * 320, t, 0.14);
+    n.vehGain.gain.setTargetAtTime(driving ? 0.045 + Math.min(0.08, spd * 0.004) + drift * 0.03 : 0, t, 0.12);
+    // 漂移时抬高通带并加大摩擦噪声，形成持续「呲呲」胎响
+    n.rollFilter.frequency.setTargetAtTime(200 + drift * 1500, t, 0.08);
+    n.rollGain.gain.setTargetAtTime(driving ? Math.min(0.055, spd * 0.0035) + drift * 0.085 : 0, t, 0.08);
     n.engGain.gain.setTargetAtTime(0, t, 0.08);
     n.jetGain.gain.setTargetAtTime(0, t, 0.08);
     n.windGain.gain.setTargetAtTime(0, t, 0.08);
@@ -551,6 +555,20 @@ export class SoundEngine {
     if (kind === 'ui') {
       // 轻量界面切换反馈
       tone('sine', 720, 960, 0.035, 0.06);
+      return;
+    }
+
+    if (kind === 'driftStart') {
+      // 起漂呲胎：短促高频摩擦 + 轻微甩尾闷响
+      noise('bandpass', 1400, 2900, 1.4, 0.11, 0.22);
+      tone('triangle', 210, 120, 0.045, 0.14);
+      return;
+    }
+    if (kind === 'miniBoost') {
+      // 出弯小喷 / 双喷：短促点火「嘭」+ 明亮气流扫频
+      tone('sine', 180, 62, 0.13, 0.28);
+      noise('highpass', 1200, 3400, 0.7, 0.13, 0.32);
+      tone('triangle', 480, 960, 0.04, 0.16, 0.02);
       return;
     }
 
