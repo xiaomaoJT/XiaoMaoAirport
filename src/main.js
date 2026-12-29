@@ -125,7 +125,7 @@ const store = Object.assign({
   vehicle: VEHICLES[0].id,
   vehicleCat: 'all',      // 首页车辆分类：all | ground | race
   raceMode: 'time-trial', // 赛车玩法：time-trial 3 圈计时赛 | free 自由试驾
-  raceTrack: 'xm-loop',   // 赛道：xm-loop 环道 | xm-hairpin 双 U 型弯发夹道
+  raceTrack: 'xm-loop',   // 赛道：xm-loop 环道 | xm-hairpin 十一城·4 连短促发夹 + 2 条近道
   controlMode: 'stick',   // 'stick' | 'gyro'：地面驾驶操控方式
   gyroFlipX: false,       // 陀螺仪左右反向兜底开关（特殊机型方向上报异常时手动纠正）
   showEnglishCall: false, // 座舱告警英文呼号字幕开关（默认关，仅语音三连播）
@@ -742,8 +742,11 @@ function renderVehiclePanel() {
   const hint = el('vehicle-hint');
   if (hint) {
     const track = TRACKS[store.raceTrack] || TRACKS['xm-loop'];
+    const scNote = track.shortcuts?.length
+      ? `赛道内有 ${track.shortcuts.length} 条橙金窄道近道（入口绿色箭头），可省 100 米以上，弯急需减速或漂移切入；`
+      : '';
     hint.textContent = store.startMode === 'race'
-      ? `🏁 已选「${track.name}」（${track.desc}），位于 XM 机场东侧平坦草地。开局即坐进赛车：万向摇杆 / 陀螺仪前进转向，空格手刹漂移集气，R 键三段氮气喷射；自由试驾跑完一圈后可从终点右侧出口驶入开放世界。`
+      ? `🏁 已选「${track.name}」（${track.desc}），位于 XM 机场东侧平坦草地。开局即坐进赛车：万向摇杆 / 陀螺仪前进转向，空格手刹漂移集气，R 键三段氮气喷射；${scNote}自由试驾跑完一圈后可从终点右侧出口驶入开放世界。`
       : '选择汽车并开始后，会直接坐进驾驶座；用万向摇杆或手机陀螺仪前进转向，随时可下车走向停放飞机并登机起飞。操纵方式可在「🕹 操纵」Tab 切换。';
   }
 }
@@ -6893,6 +6896,8 @@ window.__extDebug = () => ({
     aiLanes: race?.ai?.map(a => +(a.lane + a.laneOffset).toFixed(2)) || [],
     aiPos: race?.ai?.map(a => [+a.mesh.position.x.toFixed(1), +a.mesh.position.z.toFixed(1)]) || [],
     offCenter: race?.car && raceTrack ? +raceTrack.nearestOnTrack(race.car.position.x, race.car.position.z).dist.toFixed(1) : 0,
+    onShortcut: race?.car && raceTrack ? raceTrack.nearestOnTrack(race.car.position.x, race.car.position.z).shortcut || null : null,
+    shortcuts: raceTrack?.shortcuts?.map(s => ({ id: s.id, name: s.name, width: s.width, len: +s.totalLength.toFixed(1), save: +((s.exitS - s.entryS) - s.totalLength).toFixed(1) })) || [],
     wallLimit: raceTrack ? raceTrack.width / 2 + 2 : 0,
     boostPads: raceTrack?.boostPads?.length || 0,
     padPos: raceTrack?.boostPads?.map(p => [+p.x.toFixed(1), +p.z.toFixed(1)]) || [],

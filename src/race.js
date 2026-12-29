@@ -190,8 +190,8 @@ export function advanceCheckpoints(progress, prevS, curS, distFromCenter, totalL
 /**
  * 赛道中心线控制点：均在 XM 机场东侧平坦草地，距跑道 ≥ 800m。
  * - xm-loop：高速环道（3.92 km，长直道 + 连续中速弯）
- * - xm-hairpin：双 U 型弯 + 中段 S 弯（4.70 km，北/南两端 180° 发夹掉头）
- * 两条赛道最近相距 > 400m，互不干扰。
+ * - xm-hairpin：十一城风格紧凑赛道（约 3.81 km），4 连短促 180° 发夹（R≈28m）+ 双 S 弯 + 2 条近道，
+ *   发夹两臂间距仅 56m，不再是舒缓的大 U 直道；两条赛道最近相距 > 350m，互不干扰。
  */
 export const TRACKS = {
   'xm-loop': {
@@ -203,12 +203,49 @@ export const TRACKS = {
     ]
   },
   'xm-hairpin': {
-    id: 'xm-hairpin', name: 'U 型发夹道', desc: '双 U 型弯 + 中段 S 弯',
+    id: 'xm-hairpin', name: '十一城·发夹近道', desc: '4 连局促发夹 + 双 S 弯 + 2 条近道',
     control: [
-      [2130, 800], [2130, 300], [2130, -200], [2130, -700], [2130, -900],
-      [2200, -1080], [2380, -1120], [2530, -1020], [2570, -850],
-      [2570, -400], [2630, 50], [2550, 420],
-      [2570, 700], [2500, 900], [2320, 960], [2170, 900]
+      [2080,400],[2080,370],[2080,340],[2080,310],[2080,280],[2080,250],[2080,220],[2080,190],
+      [2080,160],[2080,130],[2080,100],[2080,70],[2080,40],[2080,10],[2089.63,-16.67],
+      [2117.34,-21.56],[2135.43,0],[2135.43,29.77],[2135.43,59.77],[2135.43,89.77],
+      [2135.43,119.77],[2135.43,149.77],[2135.43,179.77],[2145.06,206.45],[2172.77,211.33],
+      [2190.86,189.77],[2190.86,160],[2190.86,130],[2190.86,100],[2190.86,70],[2190.86,40],
+      [2190.86,10],[2190.86,-20],[2190.86,-50],[2190.86,-80],[2208.95,-101.56],[2236.67,-96.67],
+      [2246.29,-70.23],[2246.29,-40.23],[2246.29,-10.23],[2246.29,19.77],[2246.29,49.77],
+      [2246.29,79.77],[2246.29,109.77],[2246.29,139.77],[2246.29,169.77],[2246.29,199.77],
+      [2246.29,229.77],[2264.38,251.33],[2292.1,246.45],[2301.72,220],[2301.72,190],
+      [2301.72,160],[2301.72,130],[2301.72,100],[2301.72,70],[2301.72,40],[2301.72,10],
+      [2301.72,-20],[2301.72,-50],[2301.72,-80],[2301.72,-110],[2306.67,-138.47],[2324.99,-160.31],
+      [2351.78,-170.06],[2381.38,-170.06],[2411.38,-170.06],[2441.38,-170.06],[2471.38,-170.06],
+      [2501.38,-170.06],[2531.38,-170.06],[2561.38,-170.06],[2591.38,-170.06],[2621.38,-170.06],
+      [2650.83,-168.39],[2675.52,-154.14],[2689.77,-129.45],[2691.44,-100.4],[2691.44,-70.4],
+      [2691.44,-40.4],[2691.44,-10.4],[2691.44,19.6],[2691.44,49.6],[2691.44,79.6],
+      [2691.44,109.6],[2692.37,136.24],[2700.5,154.48],[2706.01,173.69],[2706.01,200.34],
+      [2706.01,230.26],[2706.01,260.18],[2706.01,290.11],[2706.01,320.03],[2706.01,349.95],
+      [2706.01,379.88],[2706.01,409.8],[2706.01,439.72],[2706.01,469.65],[2706.01,499.57],
+      [2706.01,529.49],[2706.01,559.41],[2701.06,587.86],[2682.73,609.7],[2655.94,619.45],
+      [2626.75,619.45],[2597.35,619.45],[2567.95,619.45],[2538.55,619.45],[2509.15,619.45],
+      [2479.75,619.45],[2450.35,619.45],[2433,614.8],[2416.4,607.93],[2394.63,607.14],
+      [2365.27,607.14],[2335.91,607.14],[2306.55,607.14],[2277.2,607.14],[2247.84,607.14],
+      [2218.48,607.14],[2189.13,607.14],[2159.77,607.14],[2130.41,607.14],[2103.62,597.39],
+      [2085.3,575.55],[2080.35,547.48],[2080.35,517.98],[2080.35,488.48],[2080.35,458.98],
+      [2080.35,429.48]
+    ],
+    // 近道：首尾落在主道中心线上，映射主道弧长推进检查点；更窄、带加速带但有急弯风险
+    shortcuts: [
+      {
+        id: 'sc-hairpin', name: '发夹内切', width: 11,
+        entryT: 0.0867, exitT: 0.1444,
+        control: [
+          [2080,74],[2082.7,67.5],[2087.7,62.5],[2094.2,59.8],[2101.3,59.8],
+          [2111.3,59.8],[2121.3,59.8],[2127.8,62.5],[2132.8,67.5],[2135.5,74],[2135.5,81.1]
+        ]
+      },
+      {
+        id: 'sc-chicane', name: '东南斜切', width: 12,
+        entryT: 0.7311, exitT: 0.86,
+        control: [[2706,380],[2680,440],[2630,500],[2560,548],[2490,588],[2450,615]]
+      }
     ]
   }
 };
@@ -232,6 +269,8 @@ export class RaceTrack {
     this.totalLength = 0;
     this.checkpoints = [];
     this.boostPads = [];
+    this.shortcuts = [];
+    this.railGaps = [];
     this.built = false;
   }
 
@@ -261,7 +300,8 @@ export class RaceTrack {
       cum.push(cum[i - 1] + a.distanceTo(b));
     }
     this.totalLength = cum[raw.length];
-    const count = 240;
+    // 紧凑发夹道按 9m 间距密采样，保证 R≈28m 的发夹平滑；高速环道保持 240 点
+    const count = Math.max(240, Math.round(this.totalLength / 9));
     const pts = [];
     let j = 0;
     for (let i = 0; i < count; i++) {
@@ -283,7 +323,7 @@ export class RaceTrack {
     });
   }
 
-  /** 将落在赛道 26m 内的树木实例缩放到 0，避免树干穿透路面（不影响其他区域） */
+  /** 将落在赛道 26m / 近道 18m 内的树木实例缩放到 0，避免树干穿透路面（不影响其他区域） */
   _clearTrees() {
     const mat = new THREE.Matrix4();
     const pos = new THREE.Vector3(), quat = new THREE.Quaternion(), scl = new THREE.Vector3();
@@ -296,7 +336,14 @@ export class RaceTrack {
         mat.decompose(pos, quat, scl);
         if (scl.x < 1e-4) continue;
         const near = this.nearestOnTrack(pos.x, pos.z);
-        if (near.dist > 26) continue;
+        let clear = near.dist <= 26;
+        if (!clear) {
+          for (const sc of this.shortcuts) {
+            const r = this._projectOpen(sc.points, pos.x, pos.z);
+            if (r && r.dist <= 18) { clear = true; break; }
+          }
+        }
+        if (!clear) continue;
         im.setMatrixAt(i, zero);
         changed = true;
       }
@@ -347,6 +394,206 @@ export class RaceTrack {
     this.group.add(mesh);
   }
 
+  /** 开放折线最近点投影（近道使用，返回与主道一致的 lateral / s / heading 口径） */
+  _projectOpen(pts, x, z) {
+    let bestD2 = Infinity, bestIdx = 0, bestF = 0;
+    for (let i = 0; i < pts.length - 1; i++) {
+      const a = pts[i], b = pts[i + 1];
+      const dx = b.x - a.x, dz = b.z - a.z;
+      const len2 = dx * dx + dz * dz || 1;
+      const f = clamp(((x - a.x) * dx + (z - a.z) * dz) / len2, 0, 1);
+      const px = a.x + dx * f, pz = a.z + dz * f;
+      const d2 = (x - px) ** 2 + (z - pz) ** 2;
+      if (d2 < bestD2) { bestD2 = d2; bestIdx = i; bestF = f; }
+    }
+    const a = pts[bestIdx], b = pts[bestIdx + 1];
+    const s = a.s + (b.s - a.s) * bestF;
+    const heading = a.heading + wrapPi(b.heading - a.heading) * bestF;
+    const nx = Math.cos(heading), nz = -Math.sin(heading);
+    return {
+      dist: Math.sqrt(bestD2), lateral: (x - a.x) * nx + (z - a.z) * nz,
+      s, heading, idx: bestIdx, x: a.x + (b.x - a.x) * bestF,
+      z: a.z + (b.z - a.z) * bestF, y: a.y + (b.y - a.y) * bestF
+    };
+  }
+
+  /** 近道路面/护栏缺口表：主道在近道分出与汇入侧永久留出开口 */
+  _railGap(s, side) {
+    for (const g of this.railGaps) {
+      if (g.side === side && s >= g.from && s <= g.to) return true;
+    }
+    return false;
+  }
+
+  /** 初始化近道中心线（开放 Catmull-Rom + 弧长等距重采样）与主道护栏缺口 */
+  _initShortcuts() {
+    this.shortcuts = [];
+    this.railGaps = [{ from: this.exitGap.start, to: this.exitGap.end, side: this.exitGap.side }];
+    const defs = TRACKS[this.id].shortcuts || [];
+    const gh = (x, z) => this.world.groundHeight(x, z);
+    for (const def of defs) {
+      const ctrl = def.control.map(([x, z]) => new THREE.Vector2(x, z));
+      const raw = [];
+      const sub = 16, n = ctrl.length;
+      for (let i = 0; i < n - 1; i++) {
+        const p0 = ctrl[Math.max(0, i - 1)], p1 = ctrl[i],
+          p2 = ctrl[i + 1], p3 = ctrl[Math.min(n - 1, i + 2)];
+        for (let k = 0; k < sub; k++) {
+          const t = k / sub, t2 = t * t, t3 = t2 * t;
+          raw.push(new THREE.Vector2(
+            0.5 * ((2 * p1.x) + (-p0.x + p2.x) * t + (2 * p0.x - 5 * p1.x + 4 * p2.x - p3.x) * t2 + (-p0.x + 3 * p1.x - 3 * p2.x + p3.x) * t3),
+            0.5 * ((2 * p1.y) + (-p0.y + p2.y) * t + (2 * p0.y - 5 * p1.y + 4 * p2.y - p3.y) * t2 + (-p0.y + 3 * p1.y - 3 * p2.y + p3.y) * t3)
+          ));
+        }
+      }
+      raw.push(ctrl[n - 1]);
+      const cum = [0];
+      for (let i = 1; i < raw.length; i++) cum.push(cum[i - 1] + raw[i - 1].distanceTo(raw[i]));
+      const totalLength = cum[raw.length - 1];
+      const count = Math.max(24, Math.round(totalLength / 4));
+      const pts = [];
+      let j = 0;
+      for (let i = 0; i < count; i++) {
+        const target = i / (count - 1) * totalLength;
+        while (j < raw.length - 2 && cum[j + 1] < target) j++;
+        const f = (target - cum[j]) / Math.max(1e-6, cum[j + 1] - cum[j]);
+        const a = raw[j], b = raw[j + 1];
+        pts.push({ x: a.x + (b.x - a.x) * f, z: a.y + (b.y - a.y) * f, s: target });
+      }
+      for (let i = 0; i < count; i++) {
+        const prev = pts[Math.max(0, i - 1)], next = pts[Math.min(count - 1, i + 1)];
+        const tx = next.x - prev.x, tz = next.z - prev.z;
+        pts[i].y = gh(pts[i].x, pts[i].z);
+        pts[i].heading = Math.atan2(-tx, -tz);
+      }
+      const entryS = def.entryT * this.totalLength, exitS = def.exitT * this.totalLength;
+      const entry = this.sample(def.entryT), exit = this.sample(def.exitT);
+      const entrySide = Math.sign((pts[6].x - entry.x) * Math.cos(entry.heading) +
+        (pts[6].z - entry.z) * -Math.sin(entry.heading)) || 1;
+      const exitSide = Math.sign((pts[count - 7].x - exit.x) * Math.cos(exit.heading) +
+        (pts[count - 7].z - exit.z) * -Math.sin(exit.heading)) || 1;
+      const sc = {
+        ...def, points: pts, totalLength, entryS, exitS, entrySide, exitSide,
+        boostPad: pts[Math.floor(count / 2)]
+      };
+      this.shortcuts.push(sc);
+      this.railGaps.push({ from: entryS - 20, to: entryS + 16, side: entrySide });
+      this.railGaps.push({ from: exitS - 16, to: exitS + 20, side: exitSide });
+    }
+  }
+
+  /** 近道几何：窄沥青 + 橙金路缘 + 虚线 + 橙色护栏 + 入口箭头（合并几何控制绘制开销） */
+  _buildShortcuts() {
+    if (!this.shortcuts.length) return;
+    const pos = [], col = [], idx = [];
+    const railPos = [], railIdx = [];
+    const asphalt = new THREE.Color('#343b42'), curbA = new THREE.Color('#ff9f43'), curbB = new THREE.Color('#ffe08a');
+    const pushQuad = (a, b, c, d, color) => {
+      const base = pos.length / 3;
+      for (const v of [a, b, c, d]) { pos.push(v[0], v[1], v[2]); col.push(color.r, color.g, color.b); }
+      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    const pushRail = (a, b, c, d) => {
+      const base = railPos.length / 3;
+      for (const v of [a, b, c, d]) railPos.push(v[0], v[1], v[2]);
+      railIdx.push(base, base + 1, base + 2, base, base + 2, base + 3);
+    };
+    const postGeo = new THREE.BoxGeometry(0.24, 1.2, 0.24);
+    const postMat = new THREE.MeshStandardMaterial({ color: '#ffb35c', roughness: 0.6 });
+    const railMat = new THREE.MeshStandardMaterial({ color: '#ff9f43', roughness: 0.55, side: THREE.DoubleSide });
+    const postMatrices = [];
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), s = new THREE.Vector3(1, 1, 1);
+    const up = new THREE.Vector3(0, 1, 0);
+
+    for (const sc of this.shortcuts) {
+      const pts = sc.points, n = pts.length, half = sc.width / 2, curb = 1.0;
+      const lift = 0.18;
+      for (let i = 0; i < n - 1; i++) {
+        const p = pts[i], qp = pts[i + 1];
+        const nx = Math.cos(p.heading), nz = -Math.sin(p.heading);
+        const qnx = Math.cos(qp.heading), qnz = -Math.sin(qp.heading);
+        const pL = [p.x - nx * half, p.y + lift, p.z - nz * half];
+        const pR = [p.x + nx * half, p.y + lift, p.z + nz * half];
+        const qL = [qp.x - qnx * half, qp.y + lift, qp.z - qnz * half];
+        const qR = [qp.x + qnx * half, qp.y + lift, qp.z + qnz * half];
+        pushQuad(pL, pR, qR, qL, asphalt);
+        const cCol = (i % 4 < 2) ? curbA : curbB;
+        pushQuad([p.x - nx * (half + curb), p.y + lift + 0.02, p.z - nz * (half + curb)], pL, qL,
+          [qp.x - qnx * (half + curb), qp.y + lift + 0.02, qp.z - qnz * (half + curb)], cCol);
+        pushQuad(pR, [p.x + nx * (half + curb), p.y + lift + 0.02, p.z + nz * (half + curb)],
+          [qp.x + qnx * (half + curb), qp.y + lift + 0.02, qp.z + qnz * (half + curb)], qR, cCol);
+        // 中心虚线
+        if (i % 3 === 0) {
+          const fx = -Math.sin(p.heading), fz = -Math.cos(p.heading);
+          const w = 0.24, len = 2.2;
+          pushQuad(
+            [p.x - nx * w - fx * len, p.y + 0.22, p.z - nz * w - fz * len],
+            [p.x + nx * w - fx * len, p.y + 0.22, p.z + nz * w - fz * len],
+            [p.x + nx * w + fx * len, p.y + 0.22, p.z + nz * w + fz * len],
+            [p.x - nx * w + fx * len, p.y + 0.22, p.z - nz * w + fz * len],
+            curbB
+          );
+        }
+        // 护栏：首尾 20m 留开口与主道无缝连通
+        if (p.s >= 20 && p.s <= sc.totalLength - 20) {
+          for (const side of [-1, 1]) {
+            const x = p.x + nx * (half + 2.6) * side, z = p.z + nz * (half + 2.6) * side;
+            const qx = qp.x + qnx * (half + 2.6) * side, qz = qp.z + qnz * (half + 2.6) * side;
+            const a = [x, p.y + 0.85, z], b = [x, p.y + 1.18, z];
+            const c = [qx, qp.y + 1.18, qz], d = [qx, qp.y + 0.85, qz];
+            pushRail(a, b, c, d);
+            if (i % 2 === 0) {
+              m.compose(new THREE.Vector3(x, p.y + 0.65, z), q.setFromAxisAngle(up, p.heading), s);
+              postMatrices.push(m.clone());
+            }
+          }
+        }
+      }
+      // 入口青绿色发光箭头：引导玩家识别近道
+      const mark = pts[Math.min(4, n - 1)];
+      const fx = -Math.sin(mark.heading), fz = -Math.cos(mark.heading);
+      const nx = Math.cos(mark.heading), nz = -Math.sin(mark.heading);
+      const gGeo = new THREE.BufferGeometry();
+      const tip = [mark.x + fx * 5.5, mark.y + 0.26, mark.z + fz * 5.5];
+      const l = [mark.x - fx * 3 - nx * 3.2, mark.y + 0.26, mark.z - fz * 3 - nz * 3.2];
+      const r = [mark.x - fx * 3 + nx * 3.2, mark.y + 0.26, mark.z - fz * 3 + nz * 3.2];
+      gGeo.setAttribute('position', new THREE.Float32BufferAttribute([...tip, ...l, ...r], 3));
+      gGeo.setIndex([0, 1, 2]);
+      gGeo.computeVertexNormals();
+      const arrow = new THREE.Mesh(gGeo, new THREE.MeshBasicMaterial({
+        color: '#4ef2a8', transparent: true, opacity: 0.85, side: THREE.DoubleSide, toneMapped: false
+      }));
+      arrow.name = `race-shortcut-sign-${sc.id}`;
+      this.group.add(arrow);
+    }
+
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    geo.computeVertexNormals();
+    const road = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({
+      vertexColors: true, roughness: 0.92, metalness: 0.02, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2
+    }));
+    road.receiveShadow = true;
+    road.name = 'race-shortcut-road';
+    this.group.add(road);
+
+    const rGeo = new THREE.BufferGeometry();
+    rGeo.setAttribute('position', new THREE.Float32BufferAttribute(railPos, 3));
+    rGeo.setIndex(railIdx);
+    rGeo.computeVertexNormals();
+    const rail = new THREE.Mesh(rGeo, railMat);
+    rail.name = 'race-shortcut-rails';
+    this.group.add(rail);
+    const posts = new THREE.InstancedMesh(postGeo, postMat, postMatrices.length);
+    postMatrices.forEach((pm, i) => posts.setMatrixAt(i, pm));
+    posts.instanceMatrix.needsUpdate = true;
+    posts.name = 'race-shortcut-posts';
+    this.group.add(posts);
+  }
+
   /** 中心虚线 + 护栏立柱（InstancedMesh，2 draw call） */
   _buildMarkings() {
     const pts = this.points, n = pts.length;
@@ -385,13 +632,13 @@ export class RaceTrack {
       const nx = Math.cos(p.heading), nz = -Math.sin(p.heading);
       const qnx = Math.cos(p2.heading), qnz = -Math.sin(p2.heading);
       for (const side of [-1, 1]) {
-        const isGap = side === this.exitGap.side && p.s >= this.exitGap.start && p.s <= this.exitGap.end;
+        const isExit = side === this.exitGap.side && p.s >= this.exitGap.start && p.s <= this.exitGap.end;
         const x = p.x + nx * half * side, z = p.z + nz * half * side;
         // 横梁带（高 0.35m，位于 0.9~1.25m）
         const a = [x, p.y + 0.90, z], b = [x, p.y + 1.25, z];
         const c = [p2.x + qnx * half * side, p2.y + 1.25, p2.z + qnz * half * side];
         const d = [p2.x + qnx * half * side, p2.y + 0.90, p2.z + qnz * half * side];
-        if (isGap) {
+        if (isExit) {
           // 出口栏默认闭合，自由模式跑完一圈后收起，视觉与碰撞保持一致
           const post = new THREE.Mesh(postGeo, postMat);
           post.position.set(x, p.y + 0.72, z);
@@ -403,6 +650,8 @@ export class RaceTrack {
           exitGate.add(new THREE.Mesh(gGeo, barMat));
           continue;
         }
+        // 近道分出 / 汇入口永久留缺口
+        if (this._railGap(p.s, side)) continue;
         m.compose(new THREE.Vector3(x, p.y + 0.72, z), quat.setFromAxisAngle(new THREE.Vector3(0, 1, 0), p.heading), s);
         if (pi < postCount) posts.setMatrixAt(pi++, m);
         const base = barPos.length / 3;
@@ -519,12 +768,18 @@ export class RaceTrack {
   build() {
     if (this.built) return this.group;
     this._buildCenterline();
+    this._initShortcuts();
     this._clearTrees();
     this._buildRoad();
+    this._buildShortcuts();
     this._buildMarkings();
     this._buildStartGate();
     this._buildExitSign();
-    this.boostPads = [0.14, 0.38, 0.63, 0.86].map(t => ({ t, s: t * this.totalLength, ...this.sample(t), cd: 0 }));
+    this.boostPads = [0.14, 0.38, 0.63, 0.86].map(t => ({ t, s: t * this.totalLength, ...this.sample(t), cd: 0, main: true }));
+    for (const sc of this.shortcuts) {
+      const p = sc.boostPad;
+      this.boostPads.push({ ...p, s: sc.entryS + (p.s / sc.totalLength) * (sc.exitS - sc.entryS), cd: 0, main: false, shortcut: sc.id });
+    }
     this._buildBoostPads();
     const cpCount = 12;
     this.checkpoints = Array.from({ length: cpCount }, (_, i) => ({
@@ -572,12 +827,26 @@ export class RaceTrack {
     const px = a.x + (b.x - a.x) * bestF, pz = a.z + (b.z - a.z) * bestF;
     const nx = Math.cos(a.heading), nz = -Math.sin(a.heading);
     const lateral = (x - px) * nx + (z - pz) * nz;
-    return {
+    const main = {
       dist: Math.sqrt(bestD2), lateral, idx: bestIdx,
       s: (bestIdx + bestF) / n * this.totalLength,
       heading: a.heading + wrapPi(b.heading - a.heading) * bestF,
-      x: px, z: pz, y: a.y + (b.y - a.y) * bestF
+      x: px, z: pz, y: a.y + (b.y - a.y) * bestF,
+      width: this.width, shortcut: null, scS: 0
     };
+    // 近道投影：映射回主道弧长，检查点/名次/计时照常；碰撞宽度使用近道自身宽度
+    let scBest = null;
+    for (const sc of this.shortcuts) {
+      const r = this._projectOpen(sc.points, x, z);
+      if (!r || r.dist >= sc.width / 2 + 12 || r.dist >= main.dist + 3) continue;
+      if (scBest && r.dist >= scBest.dist) continue;
+      scBest = {
+        ...r, idx: bestIdx,
+        s: sc.entryS + (r.s / sc.totalLength) * (sc.exitS - sc.entryS),
+        width: sc.width, shortcut: sc.id, scS: r.s
+      };
+    }
+    return scBest || main;
   }
 
   /** 起跑格位置：起点线后方按名次交错排列 */
@@ -904,6 +1173,7 @@ export class RaceController {
       this._placeAi(a);
       if (a.padBoost <= 0) {
         for (const pad of this.track.boostPads) {
+          if (pad.main === false) continue; // AI 只走主道，不吃近道加速带
           if (Math.hypot(a.mesh.position.x - pad.x, a.mesh.position.z - pad.z) < 10) {
             a.padBoost = 1.0; break;
           }
@@ -965,7 +1235,11 @@ export class RaceController {
       }
     }
     this.wallCooldown = Math.max(0, (this.wallCooldown || 0) - dt);
-    const limit = this.track.width / 2 + 2.0; // 护栏位于 half+3.1，车身半宽约 1.8m
+    // 近道更窄（11~12m），首尾 18m 与主道汇合处放宽约束，避免切换路面时被弹回
+    const sc = near.shortcut ? this.track.shortcuts?.find(s => s.id === near.shortcut) : null;
+    const junction = sc && (near.scS < 18 || near.scS > sc.totalLength - 18);
+    const width = junction ? Math.max(near.width || this.track.width, this.track.width) : (near.width || this.track.width);
+    const limit = width / 2 + 2.0; // 护栏位于 half+3.1，车身半宽约 1.8m
     const lat = near.lateral || 0;
     if (Math.abs(lat) <= limit) return;
     const sign = Math.sign(lat), nx = Math.cos(near.heading), nz = -Math.sin(near.heading);
@@ -1051,6 +1325,7 @@ export class RaceController {
     this.carCooldown = 0;
     this.carHitCount = 0;
     this._wasDrifting = false;
+    this._lastShortcut = null;
     this.ghostSamples = [];
     this.ghostTick = 0;
     this._initAi();
@@ -1071,6 +1346,7 @@ export class RaceController {
     this.wallCooldown = 0;
     this.carCooldown = 0;
     this._wasDrifting = false;
+    this._lastShortcut = null;
     this.ghostSamples = [];
     this.ghostTick = 0;
     this.position = 1;
@@ -1129,7 +1405,7 @@ export class RaceController {
       this.prevS = near.s;
       return;
     }
-    if (near.dist > this.track.width * 0.9) {
+    if (near.dist > (near.width || this.track.width) * 0.9) {
       this.offTrackWarn += dt;
       if (this.offTrackWarn > 1.2) {
         this.offTrackWarn = -3;
@@ -1243,6 +1519,14 @@ export class RaceController {
     this.car.rotation.z = clamp(-this.slip * 0.24 - this.input.dx * 0.04, -0.20, 0.20);
     let near = this.track.nearestOnTrack(p.x, p.z, this.trackHint);
     this.trackHint = near.idx;
+    if (near.shortcut !== this._lastShortcut) {
+      this._lastShortcut = near.shortcut;
+      if (near.shortcut) {
+        const sc = this.track.shortcuts?.find(s => s.id === near.shortcut);
+        this.onEvent?.('tip', { text: `⚡ 近道 · ${sc?.name || '捷径'}！`, ms: 1400 });
+        this.onEvent?.('shortcut', { id: near.shortcut });
+      }
+    }
     this._collideWalls(near, dt);
     this._updateAi(dt);
     if (this._collideCars(dt)) {
@@ -1295,7 +1579,10 @@ export class RaceController {
       ghostActive: !!this.ghostMesh?.visible, padBoostTimer: this.padBoostTimer,
       freeExitOpen: this.freeExitOpen, freeRoam: this.freeRoam,
       trackId: this.track?.id,
-      offTrack: this.trackHint >= 0 ? this.track.nearestOnTrack(this.car?.position.x || 0, this.car?.position.z || 0, this.trackHint).dist > this.track.width * 0.8 : false
+      offTrack: this.trackHint >= 0 ? (() => {
+        const n = this.track.nearestOnTrack(this.car?.position.x || 0, this.car?.position.z || 0, this.trackHint);
+        return n.dist > (n.width || this.track.width) * 0.8;
+      })() : false
     };
   }
 }
