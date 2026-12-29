@@ -5,7 +5,8 @@ import { RACE_CARS } from '../src/config.js';
 const cfg = RACE_CARS.find(c => c.id === 'race-formula');
 const fresh = () => ({
   speed: 0, yaw: 0, velYaw: 0, slip: 0, drifting: false, driftTime: 0,
-  nitro: 0, nitroTier: 0, nitroTimer: 0, nitroCount: 0, driftScore: 0, justExitedDrift: null
+  nitro: 0, nitroTier: 0, nitroTimer: 0, nitroCount: 0, driftScore: 0, justExitedDrift: null,
+  miniBoostQueue: 0, miniBoostTimer: 0, miniBoostTier: 0, driftGrace: 0, combo: 0
 });
 const dt = 1 / 60;
 
@@ -181,4 +182,30 @@ const dt = 1 / 60;
   assert.ok(a.speed >= b.speed * 0.92, `漂移掉速过多 ${a.speed} vs ${b.speed}`);
 }
 
-console.log('RACE SIM TEST PASS · 直线/起漂/集气/小喷/双喷/连漂/保速/氮气/检查点全部通过');
+// 11. 不点漂移键时，满舵转弯也不得甩尾/集气/小喷
+{
+  const s = fresh();
+  for (let i = 0; i < 120; i++) stepKinematics(s, { dx: 0, dy: 1 }, cfg, dt);
+  for (let i = 0; i < 180; i++) {
+    stepKinematics(s, { dx: 1, dy: 1, handbrake: false }, cfg, dt);
+    assert.equal(s.drifting, false, `第 ${i} 帧未点漂移却进入漂移态`);
+    assert.equal(s.nitro, 0, '普通转弯不应集气');
+    assert.equal(s.driftScore, 0, '普通转弯不应得漂移分');
+    assert.equal(s.justExitedDrift, null);
+    assert.equal(s.justMiniBoost, 0);
+    assert.equal(s.miniBoostQueue, 0);
+    assert.ok(Math.abs(s.slip) < 1e-6, `普通转弯出现侧滑 ${s.slip}`);
+  }
+}
+
+// 12. 按住漂移键但不打方向，也不应起漂
+{
+  const s = fresh();
+  for (let i = 0; i < 120; i++) stepKinematics(s, { dx: 0, dy: 1 }, cfg, dt);
+  for (let i = 0; i < 60; i++) stepKinematics(s, { dx: 0, dy: 1, handbrake: true }, cfg, dt);
+  assert.equal(s.drifting, false);
+  assert.equal(s.slip, 0);
+  assert.equal(s.nitro, 0);
+}
+
+console.log('RACE SIM TEST PASS · 直线/手刹起漂/普通转弯不漂移/集气/小喷/双喷/连漂/保速/氮气/检查点全部通过');

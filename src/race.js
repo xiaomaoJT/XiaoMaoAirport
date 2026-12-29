@@ -58,8 +58,9 @@ export const MINI_BOOST = {
 
 /**
  * 纯数值赛车运动学（QQ 飞车式漂移手感）：
- * 起漂干脆 → 漂移保速 + 越漂越快的集气曲线 → 反打拉车头/连漂 → 出弯自动小喷/双喷。
- * 车头 yaw 与速度方向 velYaw = yaw + slip 双变量表达侧滑；无 DOM / Three 依赖。
+ * 仅在按住手刹/漂移键时起漂 → 漂移保速 + 越漂越快的集气曲线 → 反打拉车头/连漂 → 出弯自动小喷/双喷。
+ * 普通转向不打滑、不集气、不触发小喷；车头 yaw 与速度方向 velYaw = yaw + slip 双变量表达侧滑。
+ * 无 DOM / Three 依赖。
  */
 export function stepKinematics(state, input, cfg = {}, dt = 1 / 60) {
   dt = Math.min(Math.max(dt, 0), 0.05);
@@ -103,17 +104,17 @@ export function stepKinematics(state, input, cfg = {}, dt = 1 / 60) {
   state.yaw = wrapPi(state.yaw - steer * (cfg.turnRate || 1.9) * steerFactor *
     (handbrake ? 1.30 : 1) * (state.drifting ? 0.92 : 1) * dt);
 
-  const canDrift = Math.abs(state.speed) > 9 && Math.abs(steer) > 0.16 &&
-    (handbrake || Math.abs(steer) > 0.60);
+  // 只有按漂移键（手刹）才会起漂，普通打方向始终抓地，不甩尾、不集气
+  const canDrift = handbrake && Math.abs(state.speed) > 9 && Math.abs(steer) > 0.16;
   const slipMag = canDrift
-    ? clamp(Math.abs(steer) * (handbrake ? 0.82 : 0.48) * speedFactor * driftPower / grip, 0, 1.05)
+    ? clamp(Math.abs(steer) * 0.82 * speedFactor * driftPower / grip, 0, 1.05)
     : 0;
   const slipTarget = Math.sign(steer) * slipMag;
   const counterSteer = Math.abs(steer) > 0.1 && Math.sign(steer) !== Math.sign(state.slip);
   // 起漂快、反打拉车头更快；宽限期内柔和收敛，方便连漂接上下一个弯
   const rate = slipTarget === 0
     ? (state.driftGrace > 0 ? 2.6 : grip * (counterSteer ? 5.2 : 3.8))
-    : (handbrake ? 6.5 : 4.8);
+    : 6.5;
   state.slip += clamp(slipTarget - state.slip, -rate * dt, rate * dt);
   // velYaw = yaw + slip：右转时车头更指向弯内，速度方向滞后于车头，形成可见侧滑
   state.velYaw = wrapPi(state.yaw + state.slip);
