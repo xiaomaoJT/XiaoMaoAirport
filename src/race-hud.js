@@ -19,18 +19,18 @@ export class RaceHUD {
         <button class="race-exit" id="race-exit" aria-label="结束竞速">🚶 结束</button>
       </div>
       <div class="race-tip" id="race-tip"></div>
-      <div class="race-pad hidden" id="race-pad">
-        <div class="race-nitro-wrap">
-          <div class="race-nitro-bar"><div id="race-nitro-fill" class="race-nitro-fill"></div>
-            <i class="race-tier t1"></i><i class="race-tier t2"></i><i class="race-tier t3"></i>
-          </div>
-          <span id="race-nitro-text">集气 0%</span>
+      <div class="race-nitro-dock hidden" id="race-nitro-dock">
+        <div class="race-nitro-caption"><span id="race-nitro-text">集气 0%</span><span class="race-nitro-tier-tip">25 / 60 / 100 三段</span></div>
+        <div class="race-nitro-bar"><div id="race-nitro-fill" class="race-nitro-fill"></div>
+          <i class="race-tier t1"></i><i class="race-tier t2"></i><i class="race-tier t3"></i>
         </div>
+      </div>
+      <div class="race-pad hidden" id="race-pad">
         <button id="race-drift-btn" class="race-btn drift-btn" aria-label="手刹漂移">
-          <span class="rb-ico">🧊</span><span class="rb-label">漂移</span><span class="rb-hint">空格</span>
+          <span class="rb-hint">空格</span><span class="rb-ico">🧊</span><span class="rb-label">漂移</span>
         </button>
         <button id="race-nitro-btn" class="race-btn nitro-btn" aria-label="氮气喷射">
-          <span class="rb-ico">🔥</span><span class="rb-label">氮气</span><span class="rb-hint">R</span>
+          <span class="rb-hint">R</span><span class="rb-ico">🔥</span><span class="rb-label">氮气</span>
         </button>
       </div>
       <div class="race-result hidden" id="race-result">
@@ -67,6 +67,7 @@ export class RaceHUD {
     this.root.classList.remove('hidden');
     this.el('race-result')?.classList.add('hidden');
     // 自由试驾也开放漂移与氮气，只有圈数/最佳圈/名次属于计时赛
+    this.el('race-nitro-dock')?.classList.remove('hidden');
     this.el('race-pad')?.classList.remove('hidden');
     this.el('race-best')?.classList.toggle('hidden', mode !== 'time-trial');
     this.el('race-rank')?.classList.toggle('hidden', mode !== 'time-trial');

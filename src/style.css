@@ -2832,41 +2832,65 @@ body.in-race .ground-stick { pointer-events: auto; }
 }
 .race-tip.show { opacity: 1; transform: translateX(-50%) translateY(0); }
 
-.race-pad {
-  position: absolute; right: calc(14px + var(--safe-r)); bottom: calc(16px + var(--safe-b));
-  display: flex; flex-direction: column; align-items: flex-end; gap: 8px; pointer-events: auto;
+/* 集气进度：页面中下，与左下摇杆、右下圆形按钮分区不重叠 */
+.race-nitro-dock {
+  position: absolute; left: 50%; bottom: calc(18px + var(--safe-b)); transform: translateX(-50%);
+  width: min(320px, 34vw); display: flex; flex-direction: column; gap: 5px; pointer-events: none;
 }
-.race-pad.hidden { display: none; }
-.race-nitro-wrap { display: flex; flex-direction: column; align-items: flex-end; gap: 3px; }
+.race-nitro-dock.hidden, .race-pad.hidden { display: none; }
+.race-nitro-caption {
+  display: flex; align-items: baseline; justify-content: space-between; gap: 8px;
+  padding: 0 4px;
+}
+#race-nitro-text { font-family: var(--mono); font-size: 12px; font-weight: 700; color: #bfefff; text-shadow: 0 1px 5px #000; }
+.race-nitro-tier-tip { font-size: 10px; color: rgba(255, 226, 168, .8); text-shadow: 0 1px 4px #000; white-space: nowrap; }
 .race-nitro-bar {
-  position: relative; width: 168px; height: 12px; border-radius: 7px; overflow: hidden;
-  background: rgba(12, 20, 32, 0.85); border: 1px solid rgba(126, 230, 255, 0.5);
+  position: relative; width: 100%; height: 14px; border-radius: 9px; overflow: hidden;
+  background: rgba(10, 18, 30, 0.88); border: 1px solid rgba(126, 230, 255, 0.55);
+  box-shadow: 0 4px 18px rgba(0, 8, 20, 0.45), inset 0 0 10px rgba(56, 214, 255, 0.12);
 }
 .race-nitro-fill {
-  height: 100%; width: 0%; border-radius: 7px;
+  height: 100%; width: 0%; border-radius: 9px;
   background: linear-gradient(90deg, #38d6ff, #ffd24d 60%, #ff7a29);
+  box-shadow: 0 0 12px rgba(255, 184, 77, .55);
   transition: width .08s linear;
 }
 .race-nitro-bar .race-tier {
-  position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255, 255, 255, 0.5);
+  position: absolute; top: 0; bottom: 0; width: 1px; background: rgba(255, 255, 255, 0.55);
 }
 .race-nitro-bar .t1 { left: 25%; } .race-nitro-bar .t2 { left: 60%; } .race-nitro-bar .t3 { left: 100%; }
-#race-nitro-text { font-family: var(--mono); font-size: 11px; color: #bfefff; text-shadow: 0 1px 4px #000; }
-.race-btn {
-  display: inline-flex; align-items: center; gap: 6px; cursor: pointer; touch-action: none;
-  padding: 8px 14px; border-radius: 12px; border: 1px solid rgba(255, 255, 255, 0.35);
-  background: rgba(20, 30, 44, 0.88); color: #f4f7fb;
-  box-shadow: 0 6px 20px rgba(0, 8, 20, 0.4);
+
+/* 右下圆形技能键：漂移在内侧、氮气在外侧，右手拇指一滑即可连按 */
+.race-pad {
+  position: absolute; right: calc(18px + var(--safe-r)); bottom: calc(18px + var(--safe-b));
+  display: flex; align-items: flex-end; gap: 14px; pointer-events: auto;
 }
-.race-btn .rb-ico { font-size: 18px; }
-.race-btn .rb-label { font-size: 13px; font-weight: 800; }
-.race-btn .rb-hint { font-family: var(--mono); font-size: 10px; opacity: .7; }
-.race-btn.drift-btn { border-color: rgba(126, 230, 255, 0.55); }
-.race-btn.nitro-btn { border-color: rgba(255, 184, 77, 0.65); }
-.race-btn.nitro-btn.ready { background: linear-gradient(135deg, rgba(255, 138, 40, .92), rgba(255, 190, 70, .92)); color: #241405; }
+.race-btn {
+  position: relative; width: 82px; height: 82px; border-radius: 50%;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 1px;
+  cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  background: radial-gradient(circle at 38% 30%, rgba(46, 68, 92, .95), rgba(14, 24, 38, .95) 78%);
+  color: #f4f7fb; box-shadow: 0 8px 24px rgba(0, 8, 20, 0.48), inset 0 0 14px rgba(255, 255, 255, 0.06);
+}
+.race-btn .rb-ico { font-size: 26px; line-height: 1.05; }
+.race-btn .rb-label { font-size: 12px; font-weight: 800; letter-spacing: .04em; }
+.race-btn .rb-hint {
+  position: absolute; top: -6px; right: -4px; padding: 1px 6px; border-radius: 8px;
+  font-family: var(--mono); font-size: 9.5px; font-weight: 700;
+  background: rgba(12, 20, 32, .92); border: 1px solid rgba(255, 255, 255, .35); color: #d9eaf7;
+}
+.race-btn.drift-btn { border-color: rgba(126, 230, 255, 0.75); box-shadow: 0 8px 24px rgba(0, 8, 20, .48), 0 0 16px rgba(56, 214, 255, .22); }
+.race-btn.nitro-btn { border-color: rgba(255, 184, 77, 0.8); box-shadow: 0 8px 24px rgba(0, 8, 20, .48), 0 0 16px rgba(255, 184, 77, .22); }
+.race-btn.nitro-btn.ready {
+  background: radial-gradient(circle at 38% 30%, #ffcf70, #ff8c28 78%);
+  border-color: #ffe6ad; color: #2a1604;
+  box-shadow: 0 8px 26px rgba(255, 122, 30, .45), 0 0 20px rgba(255, 184, 77, .55);
+}
+.race-btn.nitro-btn.ready .rb-hint { background: rgba(42, 22, 4, .85); border-color: rgba(255, 230, 173, .6); color: #ffe6ad; }
 .race-btn.nitro-btn.firing { animation: racePulse .45s ease-in-out infinite alternate; }
-.race-btn.active { transform: scale(.96); background: rgba(56, 214, 255, .35); }
-@keyframes racePulse { from { transform: scale(1); } to { transform: scale(1.06); } }
+.race-btn.active { transform: scale(.93); background: radial-gradient(circle at 38% 30%, #7ae8ff, #1e9cc7 78%); color: #08202c; }
+@keyframes racePulse { from { transform: scale(1); } to { transform: scale(1.07); } }
 
 .race-result {
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
@@ -2896,15 +2920,25 @@ body.in-race .ground-stick { pointer-events: auto; }
 .race-result-actions { display: flex; gap: 10px; margin-top: 16px; }
 .race-result-actions button { flex: 1; }
 
+@media (max-width: 760px) {
+  .race-nitro-dock { bottom: calc(186px + var(--safe-b)); width: min(300px, 82vw); }
+  .race-pad { right: calc(12px + var(--safe-r)); bottom: calc(12px + var(--safe-b)); gap: 10px; }
+  .race-btn { width: 74px; height: 74px; }
+  .race-btn .rb-ico { font-size: 23px; }
+  .race-btn .rb-label { font-size: 11px; }
+}
 @media (max-height: 560px) and (orientation: landscape) {
   .race-top { top: calc(46px + var(--safe-t)); gap: 4px; }
   .race-chip { padding: 3px 8px; font-size: 10px; }
   .race-tip { top: calc(84px + var(--safe-t)); font-size: 12px; padding: 4px 10px; }
-  .race-pad { right: calc(8px + var(--safe-r)); bottom: calc(8px + var(--safe-b)); gap: 5px; }
-  .race-nitro-bar { width: 130px; height: 10px; }
-  .race-btn { padding: 5px 9px; }
-  .race-btn .rb-ico { font-size: 15px; }
-  .race-btn .rb-label { font-size: 11px; }
+  .race-nitro-dock { bottom: calc(10px + var(--safe-b)); width: min(240px, 30vw); }
+  .race-nitro-bar { height: 10px; }
+  #race-nitro-text { font-size: 10px; }
+  .race-nitro-tier-tip { display: none; }
+  .race-pad { right: calc(8px + var(--safe-r)); bottom: calc(8px + var(--safe-b)); gap: 8px; }
+  .race-btn { width: 66px; height: 66px; }
+  .race-btn .rb-ico { font-size: 20px; }
+  .race-btn .rb-label { font-size: 10px; }
   .race-btn .rb-hint { display: none; }
   .race-result-card { padding: 14px; }
 }
