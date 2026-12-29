@@ -10,6 +10,121 @@ const wrapPi = (a) => {
   while (a < -Math.PI) a += Math.PI * 2;
   return a;
 };
+const formatTime = (sec) => {
+  if (!Number.isFinite(sec) || sec < 0) return '--:--.-';
+  const m = Math.floor(sec / 60), s = sec - m * 60;
+  return `${String(m).padStart(2, '0')}:${s.toFixed(1).padStart(4, '0')}`;
+};
+
+/** 三段氮气档位：25% / 60% / 100% 依次解锁，推力与极速递增 */
+export const NITRO_TIERS = [
+  { tier: 1, min: 25, cost: 25, duration: 1.4, thrust: 1.30, top: 1.18 },
+  { tier: 2, min: 60, cost: 60, duration: 1.9, thrust: 1.55, top: 1.35 },
+  { tier: 3, min: 100, cost: 100, duration: 2.4, thrust: 1.85, top: 1.55 }
+];
+
+export function pickNitroTier(nitro) {
+  for (let i = NITRO_TIERS.length - 1; i >= 0; i--) {
+    if (nitro >= NITRO_TIERS[i].min) return NITRO_TIERS[i];
+  }
+  return null;
+}
+
+/** 触发氮气：按当前气量选择最高档位并扣除，返回档位或 null */
+export function triggerNitro(state) {
+  const t = pickNitroTier(state.nitro);
+  if (!t) return null;
+  state.nitro = clamp(state.nitro - t.cost, 0, 100);
+  state.nitroTimer = t.duration;
+  state.nitroTier = t.tier;
+  state.nitroCount = (state.nitroCount || 0) + 1;
+  return t;
+}
+
+/**
+ * 纯数值赛车运动学：车头 yaw 与速度方向 velYaw 双变量表达侧滑，
+ * 手刹/急转产生 12°~55° 有效漂移并按 slip × speed 集气，出弯回正给奖励。
+ * 无 DOM / Three 依赖，可直接用于 test/race-sim.mjs。
+ */
+export function stepKinematics(state, input, cfg = {}, dt = 1 / 60) {
+  dt = Math.min(Math.max(dt, 0), 0.05);
+  const steer = clamp(input.dx || 0, -1, 1);
+  const throttle = clamp(input.dy || 0, -1, 1);
+  const handbrake = !!input.handbrake;
+  const tier = NITRO_TIERS.find(t => t.tier === state.nitroTier) || null;
+  const boosting = (state.nitroTimer || 0) > 0 && !!tier;
+  const maxSpeed = (cfg.maxSpeed || 70) * (boosting ? tier.top : 1);
+  const accel = (cfg.accel || 32) * (boosting ? tier.thrust : 1);
+  const grip = cfg.grip || 1;
+  const driftPower = cfg.driftPower || 1;
+
+  if (state.nitroTimer > 0) {
+    state.nitroTimer = Math.max(0, state.nitroTimer - dt);
+    if (state.nitroTimer === 0) state.nitroTier = 0;
+  }
+  state.speed = clamp(
+    state.speed + throttle * accel * dt - Math.sign(state.speed) * 3.2 * dt,
+    -maxSpeed * 0.22, maxSpeed
+  );
+  if (Math.abs(throttle) < 0.02) state.speed *= Math.max(0, 1 - 2.2 * dt);
+
+  const speedFactor = clamp(Math.abs(state.speed) / 18, 0, 1);
+  const steerFactor = clamp(Math.abs(state.speed) / 8 + 0.12, 0, 1) *
+    (1 - clamp(Math.abs(state.speed) / maxSpeed, 0, 1) * 0.25);
+  state.yaw = wrapPi(state.yaw - steer * (cfg.turnRate || 1.9) * steerFactor * (handbrake ? 1.35 : 1) * dt);
+
+  const canDrift = Math.abs(state.speed) > 12 && Math.abs(steer) > 0.2 &&
+    (handbrake || Math.abs(steer) > 0.72);
+  const slipMag = canDrift
+    ? clamp(Math.abs(steer) * (handbrake ? 0.70 : 0.36) * speedFactor * driftPower / grip, 0, 0.96)
+    : 0;
+  const slipTarget = Math.sign(steer) * slipMag;
+  const rate = slipTarget === 0 ? grip * 3.2 : 3.6;
+  state.slip += clamp(slipTarget - state.slip, -rate * dt, rate * dt);
+  // velYaw = yaw + slip：右转时车头更指向弯内，速度方向滞后于车头，形成可见侧滑
+  state.velYaw = wrapPi(state.yaw + state.slip);
+
+  state.drifting = Math.abs(state.slip) > 0.21 && Math.abs(state.slip) < 0.98 && Math.abs(state.speed) > 14;
+  state.justExitedDrift = null;
+  if (state.drifting) {
+    state.driftTime = (state.driftTime || 0) + dt;
+    if (state.driftTime >= 0.35) {
+      const gain = Math.abs(state.slip) * Math.abs(state.speed) * dt * 0.42 * driftPower;
+      state.nitro = clamp((state.nitro || 0) + gain, 0, 100);
+      state.driftScore = (state.driftScore || 0) + Math.abs(state.slip) * Math.abs(state.speed) * dt * 0.9;
+    }
+  } else if ((state.driftTime || 0) >= 0.35) {
+    // 有效漂移结束：完美出弯奖励
+    const bonus = Math.round(8 + Math.min(12, state.driftTime * 6));
+    state.nitro = clamp((state.nitro || 0) + bonus, 0, 100);
+    state.driftScore = (state.driftScore || 0) + 120;
+    state.justExitedDrift = { bonus, score: 120 };
+    state.driftTime = 0;
+  } else {
+    state.driftTime = Math.max(0, (state.driftTime || 0) - dt * 2);
+  }
+  return state;
+}
+
+/**
+ * 顺序检查点推进（防抄近路）：必须沿赛道前进且保持在赛道宽度内才计入。
+ * 返回 { passed, lapDone, cpIndex }。
+ */
+export function advanceCheckpoints(progress, prevS, curS, distFromCenter, totalLength, cpCount = 12) {
+  const orderLen = cpCount; // 目标依次为 1..cpCount-1, 0（起终点）
+  let ds = (curS - prevS + totalLength) % totalLength;
+  if (ds > totalLength * 0.25) ds = 0; // 逆行或瞬移忽略
+  const onTrack = distFromCenter <= 22;
+  if (!onTrack || ds <= 0) return { passed: 0, lapDone: false, cpIndex: progress.cpIndex };
+  const nextIdx = (progress.cpIndex + 1) % cpCount;
+  const targetS = nextIdx / cpCount * totalLength;
+  const delta = (curS - targetS + totalLength) % totalLength;
+  // 目标刚被跨过（允许少量容差适配低帧率）
+  if (delta > Math.max(18, ds + 6) || delta > 120) return { passed: 0, lapDone: false, cpIndex: progress.cpIndex };
+  progress.cpIndex = nextIdx;
+  const lapDone = nextIdx === 0;
+  return { passed: 1, lapDone, cpIndex: progress.cpIndex };
+}
 
 /** 赛车跑道中心线控制点：位于 XM 机场东侧约 1.0~1.9 km 的平坦无林草地，距跑道 ≥ 800m */
 const TRACK_CONTROL = [
@@ -243,6 +358,11 @@ export class RaceTrack {
     this._buildRoad();
     this._buildMarkings();
     this._buildStartGate();
+    const cpCount = 12;
+    this.checkpoints = Array.from({ length: cpCount }, (_, i) => ({
+      index: i, t: i / cpCount, s: i / cpCount * this.totalLength, ...this.sample(i / cpCount)
+    }));
+    this.boostPads = [0.14, 0.38, 0.63, 0.86].map(t => ({ t, s: t * this.totalLength, ...this.sample(t) }));
     this.built = true;
     return this.group;
   }
@@ -329,6 +449,14 @@ export async function loadRaceCarModel(cfg) {
  * M1 竞速控制器：自由试驾运动学与追尾相机，
  * 后续阶段在此基础上叠加漂移集气、氮气、检查点计时与 AI 对手。
  */
+const RACE_RECORD_KEY = 'xiaomao-race-records-v1';
+function loadRaceRecords() {
+  try { return JSON.parse(localStorage.getItem(RACE_RECORD_KEY) || '{}') || {}; } catch (_) { return {}; }
+}
+function saveRaceRecords(rec) {
+  try { localStorage.setItem(RACE_RECORD_KEY, JSON.stringify(rec)); } catch (_) {}
+}
+
 export class RaceController {
   constructor({ scene, world, camera, track, onEvent }) {
     this.scene = scene;
@@ -348,16 +476,104 @@ export class RaceController {
     this.camLook = new THREE.Vector3();
     this.trackHint = -1;
     this.elapsed = 0;
-    // 预留给后续阶段的玩法状态
     this.mode = 'free';
-    this.lap = 0;
+    this.lap = 1;
     this.totalLaps = 3;
     this.cpIndex = 0;
+    this.prevS = 0;
+    this.lapStart = 0;
+    this.lapTimes = [];
+    this.bestLap = Infinity;
     this.nitro = 0;
     this.nitroTier = 0;
     this.nitroTimer = 0;
+    this.nitroCount = 0;
     this.driftScore = 0;
     this.driftTime = 0;
+    this.drifting = false;
+    this.finished = false;
+    this.position = 1;
+    this.racers = 1;
+    this.offTrackWarn = 0;
+    this._initFx();
+  }
+
+  /** 固定对象池：轮胎白烟 / 胎痕 / 氮气尾焰，不每帧新建材质与几何 */
+  _initFx() {
+    const smokeGeo = new THREE.SphereGeometry(0.42, 6, 5);
+    const smokeMat = new THREE.MeshBasicMaterial({ color: '#e6eaee', transparent: true, opacity: 0.45, depthWrite: false });
+    const skidGeo = new THREE.PlaneGeometry(0.45, 1.7).rotateX(-Math.PI / 2);
+    const skidMat = new THREE.MeshBasicMaterial({ color: '#171a1f', transparent: true, opacity: 0.42, depthWrite: false });
+    const flameGeo = new THREE.ConeGeometry(0.32, 1.5, 6);
+    const flameMat = new THREE.MeshBasicMaterial({ color: '#ffae3c', transparent: true, opacity: 0.82, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false });
+    const makePool = (geo, mat, count) => {
+      const list = [];
+      for (let i = 0; i < count; i++) {
+        const mesh = new THREE.Mesh(geo, mat);
+        mesh.visible = false;
+        this.scene.add(mesh);
+        list.push({ mesh, age: 0, life: 0 });
+      }
+      return { list, cursor: 0 };
+    };
+    this.fx = {
+      smoke: makePool(smokeGeo, smokeMat, 60),
+      skid: makePool(skidGeo, skidMat, 120),
+      flame: makePool(flameGeo, flameMat, 30),
+      smokeTick: 0, skidTick: 0, flameTick: 0
+    };
+  }
+
+  _spawnFx(pool, pos, life, yaw = 0, scale = 1) {
+    const item = pool.list[pool.cursor++ % pool.list.length];
+    item.mesh.position.copy(pos);
+    item.mesh.rotation.set(0, yaw, 0);
+    item.mesh.scale.setScalar(scale);
+    item.mesh.visible = true;
+    item.age = 0;
+    item.life = life;
+  }
+
+  _updateFx(dt) {
+    const gh = (x, z) => this.world.groundHeight(x, z);
+    for (const key of ['smoke', 'skid', 'flame']) {
+      const pool = this.fx[key];
+      for (const it of pool.list) {
+        if (!it.mesh.visible) continue;
+        it.age += dt;
+        if (it.age >= it.life) { it.mesh.visible = false; continue; }
+        if (key === 'smoke') {
+          it.mesh.position.y += dt * 1.3;
+          it.mesh.scale.multiplyScalar(1 + dt * 1.2);
+        }
+      }
+    }
+    if (!this.active || !this.car) return;
+    const p = this.car.position, nx = Math.cos(this.yaw), nz = -Math.sin(this.yaw);
+    const rearX = p.x + Math.sin(this.yaw) * 2.2, rearZ = p.z + Math.cos(this.yaw) * 2.2;
+    this.fx.smokeTick += dt;
+    this.fx.skidTick += dt;
+    this.fx.flameTick += dt;
+    if (this.drifting && this.fx.smokeTick >= 0.055) {
+      this.fx.smokeTick = 0;
+      for (const s of [-1, 1]) {
+        this._spawnFx(this.fx.smoke, new THREE.Vector3(rearX + nx * s * 1.1, p.y + 0.45, rearZ + nz * s * 1.1), 0.55, 0, 0.8);
+      }
+    }
+    if (this.drifting && this.fx.skidTick >= 0.045) {
+      this.fx.skidTick = 0;
+      for (const s of [-1, 1]) {
+        const x = rearX + nx * s * 1.1, z = rearZ + nz * s * 1.1;
+        this._spawnFx(this.fx.skid, new THREE.Vector3(x, gh(x, z) + 0.19, z), 5.5, this.velYaw, 1);
+      }
+    }
+    if (this.nitroTimer > 0 && this.fx.flameTick >= 0.035) {
+      this.fx.flameTick = 0;
+      for (const s of [-1, 1]) {
+        const x = rearX + nx * s * 0.75, z = rearZ + nz * s * 0.75;
+        this._spawnFx(this.fx.flame, new THREE.Vector3(x, p.y + 0.85, z), 0.22, this.yaw, 0.9 + Math.random() * 0.4);
+      }
+    }
   }
 
   start({ car, config, mode = 'free', slot = 0 }) {
@@ -366,18 +582,29 @@ export class RaceController {
     this.config = config || getVehicleById(car.userData?.vehicleConfig?.id || RACE_CARS[0].id);
     this.mode = mode;
     this.active = true;
+    this.finished = false;
     this.speed = 0;
     this.slip = 0;
+    this.drifting = false;
+    this.driftTime = 0;
+    this.driftScore = 0;
+    this.nitro = 0;
+    this.nitroTier = 0;
+    this.nitroTimer = 0;
+    this.nitroCount = 0;
     this.elapsed = 0;
+    this.lap = 1;
+    this.cpIndex = 0;
+    this.lapStart = 0;
+    this.lapTimes = [];
+    this.bestLap = loadRaceRecords().bestLap || Infinity;
     this.trackHint = -1;
-    // 无论自由试驾还是计时赛，只要赛道已就绪就落在起跑格，绝不占用机场跑道
-    const start = this.track?.built ? this.track.getGridSlot(slot) : {
-      x: car.position.x, y: this.world.groundHeight(car.position.x, car.position.z),
-      z: car.position.z, heading: car.rotation.y
-    };
+    this.offTrackWarn = 0;
+    const start = this.track.getGridSlot(slot);
     this.yaw = this.velYaw = start.heading;
     car.position.set(start.x, start.y + 0.16, start.z);
     car.rotation.y = this.yaw;
+    this.prevS = this.track.nearestOnTrack(start.x, start.z).s;
     this.camPos.set(start.x + Math.sin(this.yaw) * 19, start.y + 7.5, start.z + Math.cos(this.yaw) * 19);
     this.camLook.set(start.x - Math.sin(this.yaw) * 6, start.y + 1.8, start.z - Math.cos(this.yaw) * 6);
     this.snapCamera();
@@ -389,13 +616,28 @@ export class RaceController {
     this.car = null;
     this.speed = 0;
     this.input = { dx: 0, dy: 0, handbrake: false, nitro: false };
+    for (const key of ['smoke', 'skid', 'flame']) {
+      for (const it of this.fx[key].list) it.mesh.visible = false;
+    }
   }
 
-  setInput({ dx = 0, dy = 0, handbrake = false, nitro = false } = {}) {
+  triggerNitro() {
+    if (!this.active || this.finished) return null;
+    const t = triggerNitro(this);
+    if (t) {
+      this.onEvent?.('tip', { text: `🔥 ${t.tier} 段氮气喷射！`, ms: 1400 });
+      this.onEvent?.('nitro', { tier: t.tier });
+    } else if (this.nitro < 25) {
+      this.onEvent?.('tip', { text: '漂移集气后才能喷射氮气', ms: 1200 });
+    }
+    return t;
+  }
+
+  setInput({ dx = 0, dy = 0, handbrake = undefined, nitro = false } = {}) {
     this.input.dx = clamp(dx, -1, 1);
     this.input.dy = clamp(dy, -1, 1);
-    this.input.handbrake = !!handbrake;
-    this.input.nitro = !!nitro;
+    if (handbrake !== undefined) this.input.handbrake = !!handbrake;
+    if (nitro) this.triggerNitro();
   }
 
   snapCamera() {
@@ -403,34 +645,80 @@ export class RaceController {
     this.camera.lookAt(this.camLook);
   }
 
+  _updateProgress(dt, near) {
+    const cpCount = this.track.checkpoints.length || 12;
+    const res = advanceCheckpoints(this, this.prevS, near.s, near.dist, this.track.totalLength, cpCount);
+    if (near.dist > this.track.width * 0.9) {
+      this.offTrackWarn += dt;
+      if (this.offTrackWarn > 1.2) {
+        this.offTrackWarn = -3;
+        this.onEvent?.('tip', { text: '⚠ 偏离赛道，请返回路面', ms: 1400 });
+      }
+    } else if (this.offTrackWarn < 0) this.offTrackWarn = 0;
+    if (res.lapDone) {
+      const lapTime = this.elapsed - this.lapStart;
+      this.lapTimes.push(lapTime);
+      this.lapStart = this.elapsed;
+      if (lapTime < this.bestLap) this.bestLap = lapTime;
+      if (this.lap >= this.totalLaps) { this.finish(); return; }
+      this.lap++;
+      this.onEvent?.('tip', { text: `🏁 第 ${this.lap} 圈 · 上圈 ${formatTime(lapTime)}`, ms: 2200 });
+      this.onEvent?.('lap', { lap: this.lap, lapTime });
+    } else if (res.passed) {
+      this.onEvent?.('checkpoint', { index: this.cpIndex });
+    }
+    this.prevS = near.s;
+  }
+
+  finish() {
+    if (this.finished) return;
+    this.finished = true;
+    this.active = false;
+    const total = this.elapsed;
+    const rec = loadRaceRecords();
+    const newBest = !rec.bestTotal || total < rec.bestTotal;
+    rec.bestTotal = newBest ? total : rec.bestTotal;
+    rec.bestLap = Math.min(rec.bestLap || Infinity, this.bestLap);
+    rec.byCar = rec.byCar || {};
+    const cid = this.config?.id || 'race';
+    rec.byCar[cid] = Math.min(rec.byCar[cid] || Infinity, total);
+    saveRaceRecords(rec);
+    const summary = {
+      title: newBest ? '🏆 新纪录！冲线完成' : '🏁 竞速完成',
+      stats: [
+        ['总用时', formatTime(total)],
+        ['最佳单圈', formatTime(this.bestLap)],
+        ['漂移得分', Math.round(this.driftScore)],
+        ['氮气次数', this.nitroCount],
+        ['圈数', `${this.totalLaps} 圈`],
+        ['名次', `第 ${this.position} / ${this.racers} 名`]
+      ],
+      board: [],
+      total, bestLap: this.bestLap, driftScore: this.driftScore, nitroCount: this.nitroCount
+    };
+    this.onEvent?.('finish', summary);
+  }
+
   update(dt) {
-    if (!this.active || !this.car) return;
+    this._updateFx(Math.min(dt, 0.05));
+    if (!this.active || !this.car || this.finished) return;
     dt = Math.min(dt, 0.05);
     this.elapsed += dt;
     const cfg = this.config || RACE_CARS[0];
-    const { dx, dy } = this.input;
-    const maxSpeed = cfg.maxSpeed || 70;
-    const accel = cfg.accel || 32;
-    const turnRate = cfg.turnRate || 1.9;
-    // 前进/倒车与阻力
-    this.speed = clamp(
-      this.speed + dy * accel * dt - Math.sign(this.speed) * 3.2 * dt,
-      -maxSpeed * 0.22, maxSpeed
-    );
-    if (Math.abs(dy) < 0.02) this.speed *= Math.max(0, 1 - 2.2 * dt);
-    // 低速转向收敛，高速转向略收敛，保证稳定好开
-    if (Math.abs(dx) > 0.02) {
-      const steerFactor = clamp(Math.abs(this.speed) / 8 + 0.12, 0, 1) * (1 - clamp(Math.abs(this.speed) / maxSpeed, 0, 1) * 0.28);
-      this.yaw = wrapPi(this.yaw - dx * turnRate * steerFactor * dt);
+    stepKinematics(this, this.input, cfg, dt);
+    if (this.justExitedDrift) {
+      this.onEvent?.('tip', { text: `✨ 完美出弯 +${this.justExitedDrift.bonus} 集气 / +${this.justExitedDrift.score} 分`, ms: 1300 });
     }
-    this.velYaw = this.yaw;
     const p = this.car.position;
     p.x += -Math.sin(this.velYaw) * this.speed * dt;
     p.z += -Math.cos(this.velYaw) * this.speed * dt;
     p.y = this.world.groundHeight(p.x, p.z) + 0.16;
     this.car.rotation.y = this.yaw;
+    // 车身侧倾：漂移与转向时给一点视觉反馈
+    this.car.rotation.z = clamp(-this.slip * 0.16 - this.input.dx * 0.03, -0.14, 0.14);
     const near = this.track.nearestOnTrack(p.x, p.z, this.trackHint);
     this.trackHint = near.idx;
+    if (this.mode === 'time-trial') this._updateProgress(dt, near);
 
     // 追尾相机：随车速略微拉远并抬高，视野更开阔
     const dist = 17 + Math.abs(this.speed) * 0.10;
@@ -443,7 +731,8 @@ export class RaceController {
     ), Math.min(1, dt * 9));
     this.camera.position.copy(this.camPos);
     this.camera.lookAt(this.camLook);
-    const fov = 62 + clamp(Math.abs(this.speed) / maxSpeed, 0, 1) * 5;
+    const maxSpeed = (cfg.maxSpeed || 70) * (this.nitroTimer > 0 ? (NITRO_TIERS.find(t => t.tier === this.nitroTier)?.top || 1) : 1);
+    const fov = 62 + clamp(Math.abs(this.speed) / maxSpeed, 0, 1) * 5 + (this.nitroTimer > 0 ? 4 : 0);
     if (Math.abs(this.camera.fov - fov) > 0.05) {
       this.camera.fov = fov;
       this.camera.updateProjectionMatrix();
@@ -455,7 +744,9 @@ export class RaceController {
       active: this.active, mode: this.mode, speed: this.speed,
       lap: this.lap, totalLaps: this.totalLaps, elapsed: this.elapsed,
       nitro: this.nitro, nitroTier: this.nitroTier, nitroTimer: this.nitroTimer,
-      driftScore: this.driftScore, drifting: this.driftTime > 0,
+      driftScore: this.driftScore, drifting: this.drifting || this.driftTime > 0,
+      bestLap: this.bestLap, position: this.position, racers: this.racers,
+      nitroCount: this.nitroCount, finished: this.finished,
       offTrack: this.trackHint >= 0 ? this.track.nearestOnTrack(this.car?.position.x || 0, this.car?.position.z || 0, this.trackHint).dist > this.track.width * 0.8 : false
     };
   }

@@ -124,7 +124,7 @@ const store = Object.assign({
   startMode: 'plane',     // 'plane' | 'vehicle' | 'race'：首页直接选汽车/赛车时从驾驶座开局
   vehicle: VEHICLES[0].id,
   vehicleCat: 'all',      // 首页车辆分类：all | ground | race
-  raceMode: 'free',       // 赛车玩法：free 自由试驾 | time-trial 计时赛（M2 开放）
+  raceMode: 'time-trial', // 赛车玩法：time-trial 3 圈计时赛 | free 自由试驾
   controlMode: 'stick',   // 'stick' | 'gyro'：地面驾驶操控方式
   gyroFlipX: false,       // 陀螺仪左右反向兜底开关（特殊机型方向上报异常时手动纠正）
   showEnglishCall: false, // 座舱告警英文呼号字幕开关（默认关，仅语音三连播）
@@ -727,6 +727,11 @@ function renderVehiclePanel() {
       vl.appendChild(b);
     }
   }
+  const modeRow = el('race-mode-row');
+  if (modeRow) modeRow.classList.toggle('hidden', store.startMode !== 'race');
+  for (const b of document.querySelectorAll('.race-mode-btn')) {
+    b.classList.toggle('active', b.dataset.raceMode === store.raceMode);
+  }
   const hint = el('vehicle-hint');
   if (hint) {
     hint.textContent = store.startMode === 'race'
@@ -734,6 +739,15 @@ function renderVehiclePanel() {
       : '选择汽车并开始后，会直接坐进驾驶座；用万向摇杆或手机陀螺仪前进转向，随时可下车走向停放飞机并登机起飞。操纵方式可在「🕹 操纵」Tab 切换。';
   }
 }
+
+el('race-mode-row')?.addEventListener('click', (e) => {
+  const b = e.target.closest('.race-mode-btn');
+  if (!b) return;
+  sfx.cue('ui');
+  store.raceMode = b.dataset.raceMode;
+  save(store);
+  renderMenu();
+});
 
 function renderMenu() {
   syncStartModeWithTab();
@@ -1338,7 +1352,7 @@ function ensureRaceHud() {
     root: el('race-hud'),
     onNitro: () => race?.triggerNitro?.(),
     onDrift: (held) => { if (race) race.input.handbrake = held; },
-    onRestart: () => startRace(store.raceMode || 'free'),
+    onRestart: () => startRace(store.raceMode || 'time-trial'),
     onExit: (toMenu) => {
       if (toMenu) backToMenu();
       else raceStop();
@@ -1362,7 +1376,7 @@ function raceStop(clearTrack = false) {
   if (clearTrack) { raceTrack?.dispose(); raceTrack = null; }
 }
 
-function startRace(mode = 'free') {
+function startRace(mode = store.raceMode || 'time-trial') {
   raceStop();
   const cfg = getVehicleById(store.vehicle);
   if (!cfg.race) return false;
@@ -1392,6 +1406,14 @@ function startRace(mode = 'free') {
     scene, world, camera, track: raceTrack,
     onEvent: (type, data) => {
       if (type === 'tip') raceHud?.tip(data?.text, data?.ms);
+      else if (type === 'finish') {
+        raceHud?.showResult(data);
+        showAlert(data.title || '🏁 竞速完成', 2400);
+        voice.subtitle('冲线完成');
+        sfx.cue('ok');
+      } else if (type === 'lap') {
+        voice.subtitle(`第 ${data.lap} 圈`);
+      }
     }
   });
   ensureRaceHud().show(mode);
@@ -1742,7 +1764,7 @@ function startMission(spawn = null, planeId = null) {
   }
   // 首页选了赛车：赛道开局（复用地面摇杆、相机与音频，不改飞行流程）
   const wantRace = !customSpawn && store.startMode === 'race';
-  if (wantRace && startRace(store.raceMode || 'free')) {
+  if (wantRace && startRace(store.raceMode || 'time-trial')) {
     phase = 'ground';
   }
 
@@ -6761,6 +6783,16 @@ window.__extDebug = () => ({
       return [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)];
     })()
   },
+  raceFinish: () => race?.finish?.(),
+  raceNitro: () => race?.triggerNitro?.(),
+  raceAddNitro: (v) => { if (race) race.nitro = Math.max(0, Math.min(100, v)); },
+  raceStep: (steps, input) => {
+    if (!race?.active) return null;
+    race.setInput(input || {});
+    for (let i = 0; i < Math.min(steps, 900); i++) race.update(1 / 60);
+    raceHud?.update(race.getHudState());
+    return window.__extDebug().race;
+  },
   training: missionState?.train ? { ...missionState.train, target: undefined } : null,
   squadVisible: !el('squad-bar')?.classList.contains('hidden'),
   waterVisible: !el('btn-water')?.classList.contains('hidden'),
@@ -6768,7 +6800,13 @@ window.__extDebug = () => ({
   race: {
     active: !!race?.active, mode: race?.mode, config: race?.config?.id,
     speed: +(race?.speed || 0).toFixed(2), yaw: +(race?.yaw || 0).toFixed(3),
+    slipDeg: +((race?.slip || 0) * 180 / Math.PI).toFixed(1),
+    nitro: +(race?.nitro || 0).toFixed(1), nitroTier: race?.nitroTier || 0,
+    nitroTimer: +(race?.nitroTimer || 0).toFixed(2), nitroCount: race?.nitroCount || 0,
+    driftScore: +(race?.driftScore || 0).toFixed(1), drifting: !!race?.drifting,
+    lap: race?.lap || 0, cpIndex: race?.cpIndex || 0, finished: !!race?.finished,
     pos: race?.car ? [+race.car.position.x.toFixed(1), +race.car.position.y.toFixed(1), +race.car.position.z.toFixed(1)] : null,
+    cam: [+camera.position.x.toFixed(1), +camera.position.y.toFixed(1), +camera.position.z.toFixed(1)],
     trackLen: +(raceTrack?.totalLength || 0).toFixed(1),
     trackBuilt: !!raceTrack?.built,
     hudVisible: !!el('race-hud') && !el('race-hud').classList.contains('hidden')

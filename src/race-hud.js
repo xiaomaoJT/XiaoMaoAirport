@@ -111,7 +111,7 @@ export class RaceHUD {
       const ds = this.el('race-drift-score');
       if (ds) ds.textContent = `漂移 ${Math.round(state.driftScore || 0)} 分`;
       const fill = this.el('race-nitro-fill');
-      if (fill) fill.style.width = `${Math.round(clamp01(state.nitro || 0) * 100)}%`;
+      if (fill) fill.style.width = `${Math.round(clamp01((state.nitro || 0) / 100) * 100)}%`;
       const nt = this.el('race-nitro-text');
       if (nt) nt.textContent = state.nitroTimer > 0
         ? `🔥 ${state.nitroTier} 段喷射！`

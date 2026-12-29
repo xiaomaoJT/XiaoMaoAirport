@@ -2907,3 +2907,16 @@ body.in-race .ground-stick { pointer-events: auto; }
   .race-btn .rb-hint { display: none; }
   .race-result-card { padding: 14px; }
 }
+
+.race-mode-row {
+  display: flex; gap: 8px; margin: 10px 0 4px; flex-wrap: wrap;
+}
+.race-mode-row.hidden { display: none; }
+.race-mode-btn {
+  cursor: pointer; padding: 7px 14px; border-radius: 9px; font-size: 12px; font-weight: 700;
+  background: rgba(20, 32, 46, .85); border: 1px solid rgba(255, 255, 255, .22); color: #c9d8e6;
+}
+.race-mode-btn.active {
+  background: linear-gradient(135deg, rgba(255, 143, 67, .92), rgba(255, 190, 80, .92));
+  border-color: #ffd28a; color: #251506; box-shadow: 0 4px 14px rgba(255, 143, 67, .28);
+}
