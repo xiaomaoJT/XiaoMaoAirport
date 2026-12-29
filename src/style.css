@@ -671,13 +671,15 @@ a, [role="button"] { touch-action: manipulation; }
   box-shadow: var(--shadow);
   backdrop-filter: blur(8px);
   -webkit-backdrop-filter: blur(8px);
+  pointer-events: auto;
 }
 .minimap-panel canvas {
   display: block;
-  width: 160px;
-  height: 160px;
+  width: 220px;
+  height: 220px;
   border-radius: 8px;
   image-rendering: auto;
+  touch-action: none;
 }
 .minimap-caption {
   margin-top: 6px;
@@ -690,7 +692,7 @@ a, [role="button"] { touch-action: manipulation; }
 
 /* 小屏压缩小地图，仍留在左上独立槽位 */
 @media (max-width: 900px), (orientation: portrait) {
-  .minimap-panel canvas { width: 120px; height: 120px; }
+  .minimap-panel canvas { width: 180px; height: 180px; }
   .env-chip { padding: 9px 13px; min-height: 38px; font-size: 12.5px; }
   .hud-env { gap: 5px; }
 }
@@ -1053,14 +1055,14 @@ body.in-ground #ground-toggle { display: none; }
     left: 50%; transform: translateX(-50%);
     top: calc(214px + var(--safe-t)); padding: 4px;
   }
-  .minimap-panel canvas { width: 64px; height: 64px; }
+  .minimap-panel canvas { width: 128px; height: 128px; }
   .minimap-caption { font-size: 8px; margin-top: 2px; }
 }
 @media (max-height: 400px) and (orientation: landscape) {
   .phase-banner { display: none; }
   .hud-notices { width: 38vw; }
   .minimap-panel { top: calc(212px + var(--safe-t)); padding: 3px; }
-  .minimap-panel canvas { width: 48px; height: 48px; }
+  .minimap-panel canvas { width: 104px; height: 104px; }
   .minimap-caption { display: none; }
   .throttle-track, .throttle-scale { height: 100px; }
   .rev-btn { padding: 6px 8px; }
@@ -2125,7 +2127,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
   .ep-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .ep-grid span { font-size: 9px; }
   .ep-flare-row { display: none; }
-  .minimap-panel canvas { width: 96px; height: 96px; }
+  .minimap-panel canvas { width: 180px; height: 180px; }
   .throttle-track, .throttle-scale { height: 104px; }
   .throttle-track { width: 38px; }
   .throttle-handle { width: 52px; height: 20px; left: -7px; margin-bottom: -10px; }
@@ -2189,7 +2191,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
     left: calc(10px + var(--safe-l)); transform: none;
     top: calc(var(--hud-row2) + 26px); padding: 4px;
   }
-  .minimap-panel canvas { width: 56px; height: 56px; }
+  .minimap-panel canvas { width: 120px; height: 120px; }
   .minimap-caption { display: none; }
   .range-hint, .threat-bar, .alert-banner, .stall-warn { font-size: 10px; padding: 3px 8px; }
   .cockpit-center .panel-caption { font-size: 7.5px; padding: 1px 6px; }
@@ -2754,4 +2756,9 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 #hud:has(.minimap-panel:not(.hidden)) .checklist-panel,
 #hud:has(.minimap-panel:not(.hidden)) .squad-bar {
   display: none !important;
+}
+/* 极矮横屏进一步收窄小地图，但保留清晰可点的航点规划画布 */
+@media (max-height: 400px) and (orientation: landscape) {
+  .minimap-panel canvas { width: 112px; height: 112px; }
+  .fp-btn { font-size: 9px; padding: 3px 5px; }
 }

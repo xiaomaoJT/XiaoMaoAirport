@@ -2529,8 +2529,9 @@ function refreshEnvChips() {
   el('weather-chip-name').textContent = w.name;
   el('hour-chip-icon').textContent = hourIcon(store.hour);
   el('hour-chip-name').textContent = hourLabel(store.hour);
-  const mp = el('minimap-panel');
-  if (minimap) el('minimap-caption').textContent = `${world.map.name} · ${minimap.zoom ? '近景' : '全图'}`;
+  if (minimap) el('minimap-caption').textContent = flightPlan?.planning
+    ? `规划中 ${flightPlan.points.length}/8 · 点击地图添加`
+    : `${world.map.name} · ${minimap.zoom ? '近景' : '全图'}`;
 }
 
 function hourLabel(h) {
@@ -2566,6 +2567,7 @@ bindTap('minimap-toggle', () => {
   panel.classList.toggle('hidden');
   el('flightplan-bar')?.classList.toggle('hidden', panel.classList.contains('hidden'));
   refreshEnvChips();
+  syncFlightPlanUI();
   keepEnvDrawerOpen();
 });
 
@@ -5256,6 +5258,10 @@ function syncFlightPlanUI() {
   }
   clearBtn?.classList.toggle('hidden', flightPlan.points.length === 0);
   minimap?.setRoute(flightPlan.points, flightPlan.active);
+  const cap = el('minimap-caption');
+  if (cap) cap.textContent = flightPlan.planning
+    ? `规划中 ${flightPlan.points.length}/8 · 点击地图添加`
+    : `${world?.map?.name || 'XiaoMao 领空'} · ${minimap?.zoom ? '近景' : '全图'}`;
 }
 function spawnPlanRing() {
   removeTempRing(flightPlan.ring);

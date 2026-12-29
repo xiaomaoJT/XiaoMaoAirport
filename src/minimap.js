@@ -46,25 +46,30 @@ export class Minimap {
 
   _drawRoute(ctx, toX, toY) {
     const pts = this.route;
-    if (!pts || pts.length < 2) return;
+    if (!pts || !pts.length) return;
     ctx.save();
-    ctx.beginPath();
-    pts.forEach((p, i) => {
-      const x = toX(p.x), y = toY(p.z);
-      i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
-    });
-    ctx.strokeStyle = 'rgba(126, 230, 255, 0.85)';
-    ctx.lineWidth = 1.8;
-    ctx.setLineDash([5, 4]);
-    ctx.stroke();
-    ctx.setLineDash([]);
+    if (pts.length >= 2) {
+      ctx.beginPath();
+      pts.forEach((p, i) => {
+        const x = toX(p.x), y = toY(p.z);
+        i ? ctx.lineTo(x, y) : ctx.moveTo(x, y);
+      });
+      ctx.strokeStyle = 'rgba(126, 230, 255, 0.95)';
+      ctx.lineWidth = 2.6;
+      ctx.setLineDash([6, 4]);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
     pts.forEach((p, i) => {
       const x = toX(p.x), y = toY(p.z);
       const active = i === this.routeActive;
-      ctx.beginPath(); ctx.arc(x, y, active ? 5 : 3.5, 0, 6.3);
-      ctx.fillStyle = active ? '#ffc857' : '#7ee6ff'; ctx.fill();
-      ctx.fillStyle = '#071320'; ctx.font = 'bold 8px monospace';
-      ctx.fillText(String(i + 1), x - 2.5, y + 2.5);
+      ctx.beginPath(); ctx.arc(x, y, active ? 7.5 : 5.5, 0, 6.3);
+      ctx.fillStyle = active ? '#ffc857' : '#7ee6ff';
+      ctx.fill();
+      ctx.strokeStyle = '#071320'; ctx.lineWidth = 1.6; ctx.stroke();
+      ctx.fillStyle = '#071320'; ctx.font = 'bold 10px monospace';
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText(String(i + 1), x, y + 0.5);
     });
     ctx.restore();
   }
