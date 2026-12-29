@@ -5264,10 +5264,10 @@ const planArrow = (() => {
     roughness: 0.25, metalness: 0.2,
     depthTest: false, depthWrite: false, fog: false, toneMapped: false
   });
-  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.028, 8, 36), hudMat('#ffb84d', 0.75));
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.028, 8, 36), hudMat('#ffb84d', 0.55));
   halo.renderOrder = 998;
   root.add(halo);
-  const tickMat = hudMat('#ffd28a', 0.72);
+  const tickMat = hudMat('#ffd28a', 0.52);
   for (let i = 0; i < 4; i++) {
     const a = i * Math.PI / 2;
     const tick = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.085, 0.022), tickMat);
@@ -5322,7 +5322,7 @@ function updatePlanArrow() {
   const compact = window.innerHeight < 520;
   const pulse = 1 + Math.sin(performance.now() * (near ? 0.01 : 0.006)) * 0.05;
   planArrow.root.position.y = compact ? 1.95 : 1.72;
-  planArrow.root.scale.setScalar((compact ? 0.82 : 1) * (near ? 1.1 : 1) * pulse);
+  planArrow.root.scale.setScalar((compact ? 0.70 : 0.85) * (near ? 1.08 : 1) * pulse);
   const ringColor = near ? '#ffe08a' : (offscreen ? '#ff8c5a' : '#ffb84d');
   planArrow.halo.material.color.set(ringColor);
   planArrow.bodyMat.color.set(near ? '#ffe08a' : '#ffb84d');

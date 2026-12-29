@@ -1900,41 +1900,46 @@ export class World {
     return group;
   }
 
-  /** 自定义航线航标：更大的橙色光环 + 垂直光柱，几公里外也一眼可见 */
+  /** 自定义航线航标：轻盈的橙色光环 + 淡光柱，近处不刺眼、远处仍可辨 */
   addPlanBeacon(x, y, z, active = false) {
     const group = new THREE.Group();
     const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(52, 3.4, 12, 48),
+      new THREE.TorusGeometry(30, 1.8, 10, 40),
       new THREE.MeshStandardMaterial({
         color: active ? '#ffb84d' : '#7ee6ff',
         emissive: active ? '#ff9f43' : '#38d6ff',
-        emissiveIntensity: active ? 1.15 : 0.55,
-        roughness: 0.25, metalness: 0.25, toneMapped: false
+        emissiveIntensity: active ? 0.55 : 0.24,
+        transparent: true, opacity: active ? 0.72 : 0.38,
+        roughness: 0.25, metalness: 0.25, depthWrite: false, toneMapped: false
       })
     );
     group.add(ring);
     const inner = new THREE.Mesh(
-      new THREE.TorusGeometry(43, 1.0, 8, 40),
-      new THREE.MeshBasicMaterial({ color: active ? '#fff3d4' : '#d6f7ff', toneMapped: false })
+      new THREE.TorusGeometry(23, 0.55, 8, 32),
+      new THREE.MeshBasicMaterial({
+        color: active ? '#fff3d4' : '#d6f7ff',
+        transparent: true, opacity: active ? 0.55 : 0.25,
+        depthWrite: false, toneMapped: false
+      })
     );
     group.add(inner);
     const beam = new THREE.Mesh(
-      new THREE.CylinderGeometry(6, 6, 360, 12, 1, true),
+      new THREE.CylinderGeometry(2.2, 2.2, 220, 10, 1, true),
       new THREE.MeshBasicMaterial({
         color: active ? '#ffc857' : '#7ee6ff',
-        transparent: true, opacity: active ? 0.24 : 0.10,
+        transparent: true, opacity: active ? 0.09 : 0.04,
         depthWrite: false, side: THREE.DoubleSide, fog: false,
         blending: THREE.AdditiveBlending, toneMapped: false
       })
     );
-    beam.position.y = 180;
+    beam.position.y = 110;
     group.add(beam);
     group.position.set(x, y, z);
-    group.userData = { radius: 52, label: 'flightplan', active, ring, inner, beam };
+    group.userData = { radius: 30, label: 'flightplan', active, ring, inner, beam };
     this.root.add(group);
     this.markers.push(group);
     this.animated.push({ obj: ring, type: 'spin' });
-    if (!active) group.scale.setScalar(0.9);
+    if (!active) group.scale.setScalar(0.85);
     return group;
   }
 
@@ -1945,11 +1950,13 @@ export class World {
     u.active = active;
     u.ring.material.color.set(active ? '#ffb84d' : '#7ee6ff');
     u.ring.material.emissive.set(active ? '#ff9f43' : '#38d6ff');
-    u.ring.material.emissiveIntensity = active ? 1.15 : 0.55;
+    u.ring.material.emissiveIntensity = active ? 0.55 : 0.24;
+    u.ring.material.opacity = active ? 0.72 : 0.38;
     u.inner.material.color.set(active ? '#fff3d4' : '#d6f7ff');
+    u.inner.material.opacity = active ? 0.55 : 0.25;
     u.beam.material.color.set(active ? '#ffc857' : '#7ee6ff');
-    u.beam.material.opacity = active ? 0.24 : 0.10;
-    group.scale.setScalar(active ? 1.12 : 0.9);
+    u.beam.material.opacity = active ? 0.09 : 0.04;
+    group.scale.setScalar(active ? 1 : 0.85);
   }
 
   /** 开放世界探索航标：沿地图撒一圈 */
