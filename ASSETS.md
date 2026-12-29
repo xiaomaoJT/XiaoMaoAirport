@@ -36,6 +36,16 @@
 | `public/models/uav-surveillance.glb` | 察打一体无人机 | https://mint.gg/free-3d-models/military-surveillance-drone | Mint | CC0 1.0 | 同上压缩，200 KB |
 | `public/models/recon-drone-jet.glb` | 高空侦察机 | https://mint.gg/free-3d-models/high-altitude-reconnaissance-jet | Mint | CC0 1.0 | 同上压缩，156 KB |
 
+### 1.2 赛车模型（首页「汽车 · 赛车」分类，按需加载）
+
+| 文件 | 对应车型 | 来源 URL | 作者 | 授权 | 备注 |
+|---|---|---|---|---|---|
+| `public/models/race-formula.glb` | 杏色开放式方程式赛车 | https://grab3d.com/models/vehicles/race-car | Grab3D | CC0 1.0 | 19,440 面，原 1.1 MB → Meshopt + WebP 512px 压缩为 179 KB；四轮独立、无商标 |
+| `public/models/race-sports.glb` | 珊瑚色双门跑车（白色赛车条纹 + 尾翼） | https://grab3d.com/models/vehicles/sports-car | Grab3D | CC0 1.0 | 34,763 面，原 1.5 MB → 同上压缩为 212 KB |
+| `public/models/race-f1.glb` | 深灰红纹 F1 赛车 | https://mint.gg/free-3d-models/formula-race-car | Mint | CC0 1.0 | 18,402 面，原 1.7 MB → 同上压缩为 239 KB |
+
+> 卡通 Q 版飞车（「小小卡丁」「霓虹飞车」）为项目原创程序化建模，无第三方依赖；玩法参考卡通竞速游戏的漂移 / 集气 / 氮气机制，不使用任何商业游戏模型或商标。
+
 **An-225 模型署名与许可**：`models/an225.gltf` 来自 Flightradar24 3D models 仓库（https://github.com/Flightradar24/fr24-3d-models），依据该仓库 README 以 **GNU GPL v2** 授权；本项目对其做了 glTF 1.0 → 2.0 格式转换与 Meshopt/WebP 压缩（未改动几何与涂装）。GPL v2 全文：https://www.gnu.org/licenses/old-licenses/gpl-2.0.html 。该模型作为独立美术资产随项目分发，保留原许可与署名。
 
 amvlab 许可全文见 `public/models/AMVLAB-LICENSE.txt`。

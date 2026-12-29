@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { PLANES, PLANE_CATEGORIES, planeCategory, MODES, MISSIONS, ENEMY_LEVELS, AMMO_MODES, canFlatLand, aircraftLoadout, ammoLoadout } from './config.js';
+import { PLANES, PLANE_CATEGORIES, planeCategory, MODES, MISSIONS, ENEMY_LEVELS, AMMO_MODES, canFlatLand, aircraftLoadout, ammoLoadout, RACE_CARS, ALL_VEHICLES, getVehicleById } from './config.js';
 import { SupplySystem } from './supply.js';
 import { RefuelSystem } from './refuel.js';
 import { EnemySystem } from './enemy.js';
@@ -21,6 +21,9 @@ import { Explosion } from './explosion.js';
 import { MissileSystem, LOCK_RANGE, LOCK_COS, GUN_RANGE, GUN_COS } from './missiles.js';
 import { NavController, listRunways, getRunwayInfo, nearestRunway } from './nav.js';
 import { GroundMode } from './ground.js';
+import { RaceTrack, RaceController, loadRaceCarModel } from './race.js';
+import { buildKartMesh } from './kart-mesh.js';
+import { RaceHUD } from './race-hud.js';
 import { ParachuteMode } from './parachute.js';
 import { GyroController } from './gyro.js';
 import { isStandalonePwa, measureVisibleViewport } from './viewport-metrics.js';
@@ -100,6 +103,7 @@ const hangar = new Hangar(document.getElementById('hangar-canvas'));
 const camDir = new CameraDirector(camera);
 let minimap = null;
 let world = null;
+let raceTrack = null, race = null, raceHud = null, raceCar = null;
 
 const store = Object.assign({
   stars: 0,
@@ -117,8 +121,10 @@ const store = Object.assign({
   quality: 'auto',        // 手动画质档位：auto / low / medium / high
   advHud: false,          // 进阶仪表（燃油 / 自动驾驶 / ILS）
   livery: 'factory',      // 当前涂装
-  startMode: 'plane',     // 'plane' | 'vehicle'：首页直接选汽车时从驾驶座开局
+  startMode: 'plane',     // 'plane' | 'vehicle' | 'race'：首页直接选汽车/赛车时从驾驶座开局
   vehicle: VEHICLES[0].id,
+  vehicleCat: 'all',      // 首页车辆分类：all | ground | race
+  raceMode: 'free',       // 赛车玩法：free 自由试驾 | time-trial 计时赛（M2 开放）
   controlMode: 'stick',   // 'stick' | 'gyro'：地面驾驶操控方式
   gyroFlipX: false,       // 陀螺仪左右反向兜底开关（特殊机型方向上报异常时手动纠正）
   showEnglishCall: false, // 座舱告警英文呼号字幕开关（默认关，仅语音三连播）
@@ -540,7 +546,7 @@ function lockedAlert(kind, id) {
 function syncStartModeWithTab() {
   if (activeMenuTab === 'planes' && store.startMode !== 'plane') {
     store.startMode = 'plane'; save(store);
-  } else if (activeMenuTab === 'vehicles' && store.startMode !== 'vehicle') {
+  } else if (activeMenuTab === 'vehicles' && store.startMode === 'plane') {
     store.startMode = 'vehicle'; save(store);
   }
 }
@@ -665,28 +671,67 @@ function renderAmmoPanel() {
   }
 }
 
+const VEHICLE_CATS = [
+  { id: 'all', name: '全部', icon: '🚗' },
+  { id: 'ground', name: '地勤车', icon: '🚑' },
+  { id: 'race', name: '🏁 赛车', icon: '🏎' }
+];
+
 function renderVehiclePanel() {
-  if (!menuPanelChanged('vehicles', [store.startMode, store.vehicle])) return;
+  if (!menuPanelChanged('vehicles', [store.startMode, store.vehicle, store.vehicleCat])) return;
+  const cl = el('vehicle-cat-list');
+  if (cl) {
+    cl.innerHTML = '';
+    for (const c of VEHICLE_CATS) {
+      const count = c.id === 'all' ? ALL_VEHICLES.length
+        : c.id === 'race' ? RACE_CARS.length : VEHICLES.length;
+      const b = document.createElement('button');
+      b.className = 'plane-cat-btn' + (store.vehicleCat === c.id ? ' active' : '');
+      b.dataset.cat = c.id;
+      b.setAttribute('role', 'tab');
+      b.setAttribute('aria-selected', store.vehicleCat === c.id ? 'true' : 'false');
+      b.innerHTML = `<span>${c.icon} ${c.name}</span><small>${count}</small>`;
+      b.onclick = () => {
+        if (store.vehicleCat === c.id) return;
+        sfx.cue('ui');
+        store.vehicleCat = c.id;
+        save(store);
+        menuSay('已切换车辆分类');
+        renderMenu();
+        refreshMenuPreview(true);
+      };
+      cl.appendChild(b);
+    }
+  }
   const vl = el('vehicle-list');
   if (vl) {
     vl.innerHTML = '';
-    for (const v of VEHICLES) {
+    const shown = store.vehicleCat === 'race' ? RACE_CARS
+      : store.vehicleCat === 'ground' ? VEHICLES : ALL_VEHICLES;
+    for (const v of shown) {
       const b = document.createElement('button');
-      b.className = 'pick-card' + (store.startMode === 'vehicle' && store.vehicle === v.id ? ' active' : '');
+      const selected = store.vehicle === v.id && (v.race ? store.startMode === 'race' : store.startMode === 'vehicle');
+      b.className = 'pick-card' + (selected ? ' active' : '');
       b.innerHTML = `<span class="title">${v.icon} ${v.name}<i class="vehicle-swatch" style="background:${v.color}"></i></span><span class="sub">${v.sub} · ${v.speedText}</span>`;
       const open = decorateLock(b, 'vehicles', v.id);
       b.onclick = () => {
         if (!open) return lockedAlert('vehicles', v.id);
-        store.startMode = 'vehicle';
+        store.startMode = v.race ? 'race' : 'vehicle';
         store.vehicle = v.id;
         save(store);
-          renderMenu();
-          refreshMenuPreview();
-          scrollMenuSelection();
-          menuSay(v.name);
+        renderMenu();
+        refreshMenuPreview();
+        scrollMenuSelection();
+        menuSay(v.name);
       };
       vl.appendChild(b);
     }
+  }
+  const hint = el('vehicle-hint');
+  if (hint) {
+    hint.textContent = store.startMode === 'race'
+      ? '🏁 赛道位于 XM 机场东侧平坦草地。开局即坐进赛车：万向摇杆 / 陀螺仪前进转向，空格手刹漂移集气，R 键三段氮气喷射，完成后可自由试驾或返回机库。'
+      : '选择汽车并开始后，会直接坐进驾驶座；用万向摇杆或手机陀螺仪前进转向，随时可下车走向停放飞机并登机起飞。操纵方式可在「🕹 操纵」Tab 切换。';
   }
 }
 
@@ -700,9 +745,11 @@ function renderMenu() {
   // 从「汽车」Tab 直接点开始即坐进驾驶座；点「飞机」Tab 恢复飞行开局
   const startBtn = el('start-btn');
   if (startBtn) {
-    startBtn.innerHTML = store.startMode === 'vehicle'
-      ? '上车出发 <span>DRIVE VEHICLE</span>'
-      : '开始飞行 <span>START FLIGHT</span>';
+    startBtn.innerHTML = store.startMode === 'race'
+      ? '上车开赛 <span>START RACE</span>'
+      : store.startMode === 'vehicle'
+        ? '上车出发 <span>DRIVE VEHICLE</span>'
+        : '开始飞行 <span>START FLIGHT</span>';
   }
   el('menu-stars').textContent = store.stars;
   const gChip = el('menu-growth-chip');
@@ -747,10 +794,12 @@ function updateLaunchSummary() {
   const map = MAPS.find(m => m.id === store.map)?.name || '—';
   const weather = WEATHER_PRESETS[store.weather]?.name || '—';
   const hour = `${String(store.hour).padStart(2, '0')}:00`;
-  const vehicle = VEHICLES.find(v => v.id === store.vehicle)?.name || VEHICLES[0].name;
-  const items = store.startMode === 'vehicle'
-    ? [['车辆', vehicle], ['地图', map], ['天气', `${weather} ${hour}`], ['玩法', '驾驶开局 · 可下车登机']]
-    : [['机型', plane], ['任务', mission], ['地图', map], ['天气', `${weather} ${hour}`]];
+  const vehicle = getVehicleById(store.vehicle).name;
+  const items = store.startMode === 'race'
+    ? [['赛车', vehicle], ['赛道', 'XM 机场东侧环道'], ['天气', `${weather} ${hour}`], ['玩法', '漂移集气 · 氮气喷射']]
+    : store.startMode === 'vehicle'
+      ? [['车辆', vehicle], ['地图', map], ['天气', `${weather} ${hour}`], ['玩法', '驾驶开局 · 可下车登机']]
+      : [['机型', plane], ['任务', mission], ['地图', map], ['天气', `${weather} ${hour}`]];
   if (store.enemyEnabled) {
     const lv = ENEMY_LEVELS[store.enemyLevel] || ENEMY_LEVELS.normal;
     items.push(['敌军', `${lv.name} · 战损比 ${lv.targetRatio}`]);
@@ -1095,6 +1144,7 @@ function buildWorld(mapId) {
     world.dispose();
     world = null;
   }
+  raceTrack?.dispose(); raceTrack = null;
   world = new World(scene, renderer, map);
   world.setTimeOfDay(store.hour);
   world.setWeather(store.weather);
@@ -1243,8 +1293,12 @@ function refreshMenuPreview(force = false) {
     ], '⚙ 家长守护模拟');
     stageLoading('正在装载家长守护…', hangar.showPreview('parent', {}));
   } else if (activeMenuTab === 'vehicles') {
-    const v = VEHICLES.find(x => x.id === store.vehicle) || VEHICLES[0];
-    setPreviewSpecs(['车辆', '最高时速', '加速', '转向'], [v.name, v.speedText, v.accel.toFixed(0), v.turnRate.toFixed(1)], '🚗 3D 车辆模拟');
+    const v = getVehicleById(store.vehicle);
+    setPreviewSpecs(
+      v.race ? ['赛车', '最高时速', '加速', '抓地'] : ['车辆', '最高时速', '加速', '转向'],
+      [v.name, v.speedText, v.accel.toFixed(0), (v.race ? v.grip : v.turnRate).toFixed(2)],
+      v.race ? '🏁 3D 赛车模拟' : '🚗 3D 车辆模拟'
+    );
     stageLoading(`正在装载 ${v.name}…`, hangar.showPreview('vehicles', { vehicleId: v.id }));
   } else if (activeMenuTab === 'ammo') {
     const a = AMMO_MODES[store.ammoMode] || AMMO_MODES.easy;
@@ -1277,6 +1331,82 @@ function refreshMenuPreview(force = false) {
 }
 
 /* ---------- 任务与阶段 ---------- */
+/* ---------- 赛车竞速子系统（复用现有地面摇杆与音频，不改动飞行物理/任务） ---------- */
+function ensureRaceHud() {
+  if (raceHud) return raceHud;
+  raceHud = new RaceHUD({
+    root: el('race-hud'),
+    onNitro: () => race?.triggerNitro?.(),
+    onDrift: (held) => { if (race) race.input.handbrake = held; },
+    onRestart: () => startRace(store.raceMode || 'free'),
+    onExit: (toMenu) => {
+      if (toMenu) backToMenu();
+      else raceStop();
+    }
+  });
+  return raceHud;
+}
+
+function raceStop(clearTrack = false) {
+  race?.stop();
+  race = null;
+  raceHud?.hide();
+  document.body.classList.remove('in-race');
+  show('ground-hud', false);
+  if (raceCar) {
+    raceCar.parent?.remove(raceCar);
+    raceCar.clear();
+    raceCar = null;
+  }
+  ground?.stop();
+  if (clearTrack) { raceTrack?.dispose(); raceTrack = null; }
+}
+
+function startRace(mode = 'free') {
+  raceStop();
+  const cfg = getVehicleById(store.vehicle);
+  if (!cfg.race) return false;
+  if (!world) return false;
+  // 赛道固定落在 XM 机场东侧，其他地图退化为自由试驾，绝不破坏原地图
+  if (world.map?.airports?.[0]?.id !== 'xm') mode = 'free';
+  if (!raceTrack && world.map?.airports?.[0]?.id === 'xm') {
+    raceTrack = new RaceTrack(world);
+    raceTrack.build();
+    world.root.add(raceTrack.group);
+  }
+  const holder = new THREE.Group();
+  holder.name = 'PlayerRaceCar';
+  holder.userData.vehicleConfig = cfg;
+  // 立即放置程序化车身，GLB 加载完成后原地替换，避免首帧出现空车
+  holder.add(buildKartMesh(cfg));
+  scene.add(holder);
+  raceCar = holder;
+  loadRaceCarModel(cfg).then(model => {
+    if (raceCar !== holder) return;
+    holder.clear();
+    holder.add(model);
+    const near = raceTrack?.nearestOnTrack(holder.position.x, holder.position.z);
+    if (near) holder.position.y = near.y + 0.16;
+  }).catch(() => {});
+  race = new RaceController({
+    scene, world, camera, track: raceTrack,
+    onEvent: (type, data) => {
+      if (type === 'tip') raceHud?.tip(data?.text, data?.ms);
+    }
+  });
+  ensureRaceHud().show(mode);
+  document.body.classList.add('in-race');
+  show('ground-hud', true);
+  show('cockpit', false);
+  checklist.hide();
+  sfx.silence();
+  const ok = race.start({ car: holder, config: cfg, mode, slot: 0 });
+  if (!ok) { raceStop(); return false; }
+  voice.subtitle('赛车就位，出发吧');
+  showAlert(mode === 'time-trial' ? '🏁 3 圈计时赛开始 · 漂移集气，氮气加速！' : '🏁 自由试驾 · 在 XM 机场东侧赛道尽情驰骋', 2400);
+  return true;
+}
+
 function startMission(spawn = null, planeId = null) {
   const planeConfig = PLANES.find(p => p.id === (planeId || store.plane)) || PLANES[0];
   const missionConfig = MISSIONS.find(m => m.id === store.mission) || MISSIONS[0];
@@ -1558,6 +1688,7 @@ function startMission(spawn = null, planeId = null) {
   }
   el('training-panel')?.classList.toggle('hidden', missionConfig.kind !== 'train');
 
+  raceStop();
   phase = 'flying';
   crashed = false;
   explosion.clear();
@@ -1608,6 +1739,11 @@ function startMission(spawn = null, planeId = null) {
       sfx.silence();
       voice.subtitle(`坐进${car.userData.vehicleConfig?.name || '地勤车辆'}`);
     }
+  }
+  // 首页选了赛车：赛道开局（复用地面摇杆、相机与音频，不改飞行流程）
+  const wantRace = !customSpawn && store.startMode === 'race';
+  if (wantRace && startRace(store.raceMode || 'free')) {
+    phase = 'ground';
   }
 
   setLoading(10, `正在加载 ${planeConfig.name}…`);
@@ -2046,6 +2182,7 @@ function triggerCrash(reason = '') {
 }
 
 function finishMission() {
+  raceStop();
   const ms = missionState;
   clearGunHold();
   phase = 'result';
@@ -2112,6 +2249,7 @@ function backToMenu() {
   show('eject-modal', false);
   restoreStickToGround();
   document.body.classList.remove('in-chute');
+  raceStop();
   ground?.stop();
   show('ground-hud', false);
   show('nav-modal', false);
@@ -3761,8 +3899,8 @@ el('nav-off').onclick = () => { runNavAction('off'); show('nav-modal', false); }
         renderMenu();
         scrollMenuSelection();
       } else {
-        // 切到汽车 Tab 即代表以车辆开局，与「飞机」Tab 对称
-        if (name === 'vehicles' && store.startMode !== 'vehicle') {
+        // 切到汽车 Tab 即代表以车辆/赛车开局，与「飞机」Tab 对称
+        if (name === 'vehicles' && store.startMode === 'plane') {
           store.startMode = 'vehicle';
           save(store);
           renderMenu();
@@ -4143,6 +4281,11 @@ window.addEventListener('keydown', (e) => {
     }
     return;
   }
+  if (phase === 'ground' && race?.active) {
+    if (k === ' ' || k === 'shift') { e.preventDefault(); race.input.handbrake = true; return; }
+    if (k === 'r' || k === 'n') { race.triggerNitro?.(); return; }
+    return;
+  }
   if (phase === 'ground' && ground?.active && ground.mode === 'vehicle') {
     if (k === 'r') { ground.activateBoost(); return; }
     if (ground.vehicleCfg?.weapon && (k === 'e' || k === 'f' || k === ' ')) {
@@ -4164,7 +4307,9 @@ window.addEventListener('keydown', (e) => {
   }
 });
 window.addEventListener('keyup', (e) => {
-  if (['e', 'f', ' '].includes(e.key.toLowerCase()) || e.code === 'Space') stopVehicleFire();
+  const k = e.key.toLowerCase();
+  if (['e', 'f', ' '].includes(k) || e.code === 'Space') stopVehicleFire();
+  if (k === ' ' || k === 'shift') { if (race) race.input.handbrake = false; if (raceHud) raceHud._driftHeld = false; }
 });
 window.addEventListener('blur', stopVehicleFire);
 /* 万向操纵杆：按住拖动或 WASD / 方向键，任意角度连续控制人物行走与车辆行驶 */
@@ -4179,6 +4324,7 @@ window.addEventListener('blur', stopVehicleFire);
     const maxR = stick.getBoundingClientRect().width * 0.34;
     knob.style.transform = `translate(${dx * maxR}px, ${-dy * maxR}px)`;
     ground?.setMove(dx, dy);
+    race?.setInput({ dx, dy });
     chute?.setSteer(dx, dy);
   };
   const applyKeys = () => {
@@ -5001,6 +5147,7 @@ function tick(now) {
     const gi = gyro.getInput();
     if (phase === 'ground' || phase === 'parachute') {
       ground?.setMove(gi.dx, gi.dy);
+      race?.setInput({ dx: gi.dx, dy: gi.dy });
       chute?.setSteer(gi.dx, gi.dy);
     } else if (phase === 'flying' && flight && !crashed) {
       const roll = gi.dx * 0.65;
@@ -5172,6 +5319,16 @@ function tick(now) {
       minimapTick = (minimapTick + 1) % 3;
       if (minimapTick === 0) minimap.draw(flight, missionState?.rings || [], supply?.getRepairPoints?.() || []);
     }
+  } else if (phase === 'ground' && race?.active) {
+    race.update(dt);
+    raceHud?.update(race.getHudState());
+    sfx.updateGround(dt, { driving: true, speed: Math.abs(race.speed) });
+    sfx.updateAmbient(dt, {
+      rain: WEATHER_PRESETS[store.weather]?.precip === 'rain' ? (store.weather === 'storm' ? 1 : 0.65) : 0,
+      thunder: store.weather === 'storm'
+    });
+    world.update(dt, race.car?.position || ground?.character.position);
+    updateRangeHint();
   } else if (phase === 'ground' && ground?.active) {
     chute?.updatePlaneOnly(dt);
     ground.update(dt, now / 1000);
@@ -6039,7 +6196,7 @@ window.__vehicleWeaponStep = (seconds = 8, dt = 1 / 30) => {
   for (let t = 0; t < seconds; t += dt) ground.update(dt, performance.now() / 1000);
   return window.__vehicleWeaponDebug();
 };
-window.__groundMove = (dx, dy) => { ground?.setMove(dx, dy); return window.__groundDebug(); };
+window.__groundMove = (dx, dy) => { ground?.setMove(dx, dy); race?.setInput({ dx, dy }); return window.__groundDebug(); };
 window.__groundTeleport = (x, z) => {
   if (!ground) return 'no ground';
   const y = world.groundHeight(x, z);
@@ -6607,6 +6764,14 @@ window.__extDebug = () => ({
   training: missionState?.train ? { ...missionState.train, target: undefined } : null,
   squadVisible: !el('squad-bar')?.classList.contains('hidden'),
   waterVisible: !el('btn-water')?.classList.contains('hidden'),
-  waterSpray: missionState?.waterSpray
+  waterSpray: missionState?.waterSpray,
+  race: {
+    active: !!race?.active, mode: race?.mode, config: race?.config?.id,
+    speed: +(race?.speed || 0).toFixed(2), yaw: +(race?.yaw || 0).toFixed(3),
+    pos: race?.car ? [+race.car.position.x.toFixed(1), +race.car.position.y.toFixed(1), +race.car.position.z.toFixed(1)] : null,
+    trackLen: +(raceTrack?.totalLength || 0).toFixed(1),
+    trackBuilt: !!raceTrack?.built,
+    hudVisible: !!el('race-hud') && !el('race-hud').classList.contains('hidden')
+  }
 });
 window.__squadTest = (cmd, from) => handleSquadCommand(cmd, from);

@@ -639,6 +639,45 @@ export const VEHICLES = [
   { id: 'machinegun-truck', name: '双管机枪车', icon: '🔫', sub: '双管高射机枪 · 可驾驶可扫射', color: '#687252', cabin: '#253024', maxSpeed: 23, accel: 13, turnRate: 1.4, speedText: '82 公里/小时', model: './models/machinegun-truck.glb', yawOffset: Math.PI, weapon: 'gun', weaponName: '机枪扫射', weaponCd: 0.18, range: 560 }
 ];
 
+/** 首页「汽车 · 赛车」子分类：3 款 CC0 现成赛车 + 2 款原创卡通飞车 */
+export const RACE_CARS = [
+  {
+    id: 'race-formula', name: '杏色方程式', icon: '🏎', sub: 'CC0 开放式方程式 · 灵活过弯',
+    color: '#ffbf69', cabin: '#1f2530', maxSpeed: 74, accel: 34, turnRate: 1.9,
+    grip: 0.92, driftPower: 1.05, nitroPower: 1.35, speedText: '266 公里/小时',
+    model: './models/race-formula.glb', yawOffset: Math.PI, race: true
+  },
+  {
+    id: 'race-f1', name: '红纹 F1 飞车', icon: '🏁', sub: 'CC0 一级方程式 · 极速直线',
+    color: '#e04b3a', cabin: '#1b1f26', maxSpeed: 82, accel: 36, turnRate: 1.75,
+    grip: 0.88, driftPower: 1.0, nitroPower: 1.45, speedText: '295 公里/小时',
+    model: './models/race-f1.glb', yawOffset: 0, race: true
+  },
+  {
+    id: 'race-sports', name: '条纹跑车', icon: '🚘', sub: 'CC0 双门赛车 · 稳健抓地',
+    color: '#ff8f75', cabin: '#202a36', maxSpeed: 70, accel: 32, turnRate: 1.72,
+    grip: 1.0, driftPower: 0.95, nitroPower: 1.3, speedText: '252 公里/小时',
+    model: './models/race-sports.glb', yawOffset: Math.PI, race: true
+  },
+  {
+    id: 'kart-cute', name: '小小卡丁', icon: '🛺', sub: 'Q 版卡通飞车 · 轻松漂移',
+    color: '#ff5fa2', cabin: '#fff3d4', maxSpeed: 58, accel: 30, turnRate: 2.25,
+    grip: 1.08, driftPower: 1.25, nitroPower: 1.28, speedText: '209 公里/小时',
+    kart: true, kartStyle: 'cute', race: true
+  },
+  {
+    id: 'kart-neon', name: '霓虹飞车', icon: '⚡', sub: 'Q 版尾翼飞车 · 集气超快',
+    color: '#38d6ff', cabin: '#122c4a', maxSpeed: 64, accel: 33, turnRate: 2.1,
+    grip: 1.0, driftPower: 1.2, nitroPower: 1.4, speedText: '230 公里/小时',
+    kart: true, kartStyle: 'neon', race: true
+  }
+];
+
+export const ALL_VEHICLES = [...VEHICLES, ...RACE_CARS];
+export function getVehicleById(id) {
+  return ALL_VEHICLES.find(v => v.id === id) || VEHICLES[0];
+}
+
 export const MODES = {
   L1: {
     id: 'L1',

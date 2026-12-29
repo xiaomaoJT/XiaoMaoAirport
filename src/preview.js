@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { loadGLB } from './gltf-loader.js';
-import { VEHICLES } from './config.js';
+import { getVehicleById } from './config.js';
 import { attachVehicleTurret } from './vehicle-turret.js';
+import { buildKartMesh } from './kart-mesh.js';
 
 const std = (color, opts = {}) => new THREE.MeshStandardMaterial({
   color, roughness: 0.75, metalness: 0.05, ...opts
@@ -606,14 +607,14 @@ function buildParentDiorama() {
  */
 export async function buildPreview(kind, data = {}) {
   if (kind === 'vehicles') {
-    const v = VEHICLES.find(x => x.id === data.vehicleId) || VEHICLES[0];
+    const v = getVehicleById(data.vehicleId);
     const g = new THREE.Group();
     // 归一化后的 GLB 自带缩放与平移，炮塔必须挂在外层未缩放的 holder 上，
     // 才能与车体共享同一套世界坐标（与游戏内 world.js 的挂载方式完全一致）
     const holder = new THREE.Group();
     try {
-      const car = await normalizeProp(v.model, 9.5, v.yawOffset);
-      holder.add(car);
+      if (v.kart) holder.add(buildKartMesh(v));
+      else holder.add(await normalizeProp(v.model, 9.5, v.yawOffset));
     } catch (_) {
       const body = new THREE.Mesh(new THREE.BoxGeometry(2.9, 4.2, 8.8), std(v.color));
       body.position.y = 2.1; holder.add(body);

@@ -29,6 +29,8 @@
 | 来源 | 作者 / 站点 | 许可链接 | 用途 |
 |---|---|---|---|
 | https://grab3d.com/models/vehicles/passenger-airplane | Grab3D | https://creativecommons.org/publicdomain/zero/1.0/ | A320 精模等 |
+| https://grab3d.com/models/vehicles/race-car · https://grab3d.com/models/vehicles/sports-car | Grab3D | 同上 | 赛车（方程式 / 跑车） |
+| https://mint.gg/free-3d-models/formula-race-car | Mint | 同上 | F1 赛车 |
 | https://mint.gg/free-3d-models / https://github.com/mintdotgg/free-3d-models | Mint | 同上 | 飞机、车辆、地勤设备、机场建筑、聚落建筑等 |
 | https://github.com/zuujis-cc0/free-game-assets-aircraft | Zuujis | 同上 | B747-400、An 系列战斗机、G650、协和号等 |
 | https://polyhaven.com/a/textures · https://polyhaven.com/a/hdris | Poly Haven | 同上 | PBR 地表贴图与 2K HDRI |
