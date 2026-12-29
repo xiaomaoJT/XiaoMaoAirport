@@ -5249,34 +5249,50 @@ const ROUTE_KEY = 'xiaomao-airport-route-v1';
 const flightPlan = { points: [], active: 0, running: false, ring: null, beacons: [], planning: false, tick: 0 };
 const PLAN_ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
 
-/* ---------- 视角中上位置的立体「^」航向箭头（相机挂载，真实三维指向） ---------- */
+/* ---------- 视角中上位置的蓝色立体折面导航指针（相机挂载，真实三维指向） ---------- */
 const planArrow = (() => {
   const root = new THREE.Group();
   root.name = 'PlanArrowHUD';
   root.position.set(0, 1.95, -8);
   root.visible = false;
-  const bodyMat = new THREE.MeshStandardMaterial({
-    color: '#ffc066', emissive: '#ff9f43', emissiveIntensity: 0.85,
-    roughness: 0.3, metalness: 0.15,
-    transparent: true, opacity: 0.86,
-    depthTest: false, depthWrite: false, fog: false, toneMapped: false
-  });
-  const pointer = new THREE.Group();
-  // 立体折角「^」：尖端沿 -Z 指向目标，两臂向后 (+Z) 向 ±X / +Y 明显张开，方棱柱带厚度
-  const apex = new THREE.Vector3(0, 0, -0.16);
-  for (const side of [-1, 1]) {
-    const end = new THREE.Vector3(side * 0.22, 0.30, 0.12);
-    const delta = new THREE.Vector3().subVectors(end, apex);
-    const len = delta.length();
-    const arm = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, len, 4), bodyMat);
-    arm.position.copy(apex).add(end).multiplyScalar(0.5);
-    arm.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), delta.normalize());
-    arm.renderOrder = 999;
-    pointer.add(arm);
+
+  // 闭合 8 面立体箭镞：尖端沿 -Z 指向目标，前脊 C + 后脊 D 构成真实体积，尾部内凹成 V
+  const T = [0, -0.30, -0.30];
+  const L = [-0.21, 0.20, 0.02];
+  const R = [0.21, 0.20, 0.02];
+  const C = [0, 0.02, -0.10];
+  const D = [0, 0.10, 0.24];
+  const B = [0, 0.12, 0.02];
+  const faces = [
+    [T, C, L, '#ffd97a'], // 正面左主（亮）
+    [T, R, C, '#e07b1a'], // 正面右主（暗）
+    [C, B, L, '#ffb547'], // 正面左尾
+    [C, R, B, '#b85a0e'], // 正面右尾
+    [T, L, D, '#f29e35'], // 背面左主
+    [T, D, R, '#a64b0a'], // 背面右主
+    [L, B, D, '#d97c1c'], // 背面左尾
+    [R, D, B, '#7d3406']  // 背面右尾
+  ];
+  const positions = [], colors = [];
+  for (const [a, b, c, hex] of faces) {
+    const col = new THREE.Color(hex);
+    for (const v of [a, b, c]) {
+      positions.push(v[0], v[1], v[2]);
+      colors.push(col.r, col.g, col.b);
+    }
   }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+  const pointer = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+    vertexColors: true, side: THREE.DoubleSide,
+    transparent: true, opacity: 0.96,
+    depthTest: false, depthWrite: false, fog: false, toneMapped: false
+  }));
+  pointer.renderOrder = 999;
   root.add(pointer);
   camera.add(root);
-  return { root, pointer, bodyMat };
+  return { root, pointer };
 })();
 const _arrowTo = new THREE.Vector3();
 const _arrowInv = new THREE.Quaternion();
@@ -5286,7 +5302,7 @@ const _arrowU = new THREE.Vector3();
 const _arrowOpen = new THREE.Vector3();
 const _arrowRollAxis = new THREE.Vector3();
 const _arrowRoll = new THREE.Quaternion();
-/** 用四元数让「^」尖端沿真实三维方向指向目标，并自动滚转让折角始终正对视线 */
+/** 用四元数让指针尖端沿真实三维方向指向目标，并自动滚转让折面始终正对视线 */
 function updatePlanArrow() {
   const p = flightPlan.running && phase === 'flying' && flight?.pos && world
     ? flightPlan.points[flightPlan.active] : null;
@@ -5297,7 +5313,7 @@ function updatePlanArrow() {
   _arrowTo.applyQuaternion(_arrowInv); // 相机局部：前方 -Z、右 +X、上 +Y
   const azimuth = Math.atan2(_arrowTo.x, -_arrowTo.z);
   const elevation = Math.atan2(_arrowTo.y, Math.hypot(_arrowTo.x, _arrowTo.z));
-  // 侧后方压到相机前半空间，避免箭头穿到脸前；正后方朝下提示掉头
+  // 侧后方压到相机前半空间，避免指针穿到脸前；正后方朝下提示掉头
   if (_arrowTo.z > -0.18) {
     const horiz = Math.hypot(_arrowTo.x, _arrowTo.y);
     if (horiz < 0.001) _arrowTo.set(0, -1, -0.18).normalize();
@@ -5308,7 +5324,7 @@ function updatePlanArrow() {
     }
   }
   planArrow.pointer.quaternion.setFromUnitVectors(_arrowFwd, _arrowTo);
-  // 绕箭矢轴滚转，使两臂张开方向 (+Y) 在屏幕投影上尽量朝下，保持「^」可读
+  // 绕指针轴滚转，使两翼张开方向 (+Y) 在屏幕投影上尽量朝下，保持折面可读
   _arrowU.copy(_arrowUp).applyQuaternion(planArrow.pointer.quaternion);
   _arrowOpen.set(0, -1, 0).addScaledVector(_arrowTo, _arrowTo.y);
   if (_arrowOpen.lengthSq() < 1e-5) _arrowOpen.set(1, 0, 0).addScaledVector(_arrowTo, -_arrowTo.x);
@@ -5322,13 +5338,9 @@ function updatePlanArrow() {
     planArrow.pointer.quaternion.premultiply(_arrowRoll);
   }
 
-  const dist = Math.hypot(p.x - flight.pos.x, p.z - flight.pos.z);
-  const near = dist < 600;
-  const offscreen = Math.abs(azimuth) > 0.55 || Math.abs(elevation) > 0.42;
   const compact = window.innerHeight < 520;
   planArrow.root.position.y = compact ? 2.05 : 1.95;
-  planArrow.root.scale.setScalar(compact ? 0.80 : 0.95);
-  planArrow.bodyMat.color.set(near ? '#ffe08a' : (offscreen ? '#ff9c6b' : '#ffc066'));
+  planArrow.root.scale.setScalar(compact ? 0.82 : 0.98);
   planArrow.root.visible = true;
 }
 
