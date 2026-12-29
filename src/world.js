@@ -1374,6 +1374,35 @@ export class World {
   }
 
   /* ---------- 云 ---------- */
+  /** 丝缕卷云软边贴图：边缘 alpha 渐隐到 0，避免高空出现硬边灰色矩形块 */
+  makeCirrusTexture() {
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 128;
+    const ctx = c.getContext('2d');
+    ctx.clearRect(0, 0, c.width, c.height);
+    const blobs = [
+      [0.24, 0.56, 0.24, 0.22, 0.52],
+      [0.46, 0.46, 0.30, 0.26, 0.74],
+      [0.68, 0.54, 0.26, 0.22, 0.50],
+      [0.40, 0.62, 0.22, 0.16, 0.36]
+    ];
+    for (const [cx, cy, rx, ry, a] of blobs) {
+      ctx.save();
+      ctx.translate(cx * c.width, cy * c.height);
+      ctx.scale(rx * c.width, ry * c.height);
+      const g = ctx.createRadialGradient(0, 0, 0, 0, 0, 1);
+      g.addColorStop(0, `rgba(255,255,255,${a})`);
+      g.addColorStop(0.5, `rgba(255,255,255,${a * 0.45})`);
+      g.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = g;
+      ctx.beginPath(); ctx.arc(0, 0, 1, 0, Math.PI * 2); ctx.fill();
+      ctx.restore();
+    }
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
   buildClouds() {
     // 分层体积云：低层积云 + 高层卷云
     const cumulus = this.makeCloudGeometry(7, 1);
@@ -1406,8 +1435,9 @@ export class World {
     this.root.add(clouds);
     this.clouds = clouds;
 
-    // 高层卷云
+    // 高层卷云：软边渐变贴图，夜间压暗，不再是一块突兀的灰色矩形
     const cirrusMat = new THREE.MeshBasicMaterial({
+      map: this.makeCirrusTexture(),
       color: '#ffffff', transparent: true, opacity: 0.26,
       depthWrite: false, side: THREE.DoubleSide, fog: false
     });
@@ -1868,6 +1898,58 @@ export class World {
     this.markers.push(group);
     this.animated.push({ obj: ring, type: 'spin' });
     return group;
+  }
+
+  /** 自定义航线航标：更大的橙色光环 + 垂直光柱，几公里外也一眼可见 */
+  addPlanBeacon(x, y, z, active = false) {
+    const group = new THREE.Group();
+    const ring = new THREE.Mesh(
+      new THREE.TorusGeometry(52, 3.4, 12, 48),
+      new THREE.MeshStandardMaterial({
+        color: active ? '#ffb84d' : '#7ee6ff',
+        emissive: active ? '#ff9f43' : '#38d6ff',
+        emissiveIntensity: active ? 1.15 : 0.55,
+        roughness: 0.25, metalness: 0.25, toneMapped: false
+      })
+    );
+    group.add(ring);
+    const inner = new THREE.Mesh(
+      new THREE.TorusGeometry(43, 1.0, 8, 40),
+      new THREE.MeshBasicMaterial({ color: active ? '#fff3d4' : '#d6f7ff', toneMapped: false })
+    );
+    group.add(inner);
+    const beam = new THREE.Mesh(
+      new THREE.CylinderGeometry(6, 6, 360, 12, 1, true),
+      new THREE.MeshBasicMaterial({
+        color: active ? '#ffc857' : '#7ee6ff',
+        transparent: true, opacity: active ? 0.24 : 0.10,
+        depthWrite: false, side: THREE.DoubleSide, fog: false,
+        blending: THREE.AdditiveBlending, toneMapped: false
+      })
+    );
+    beam.position.y = 180;
+    group.add(beam);
+    group.position.set(x, y, z);
+    group.userData = { radius: 52, label: 'flightplan', active, ring, inner, beam };
+    this.root.add(group);
+    this.markers.push(group);
+    this.animated.push({ obj: ring, type: 'spin' });
+    if (!active) group.scale.setScalar(0.9);
+    return group;
+  }
+
+  /** 切换自定义航线航标的高亮状态（当前目标橙色，其余青色预览） */
+  setPlanBeaconActive(group, active) {
+    if (!group?.userData?.ring) return;
+    const u = group.userData;
+    u.active = active;
+    u.ring.material.color.set(active ? '#ffb84d' : '#7ee6ff');
+    u.ring.material.emissive.set(active ? '#ff9f43' : '#38d6ff');
+    u.ring.material.emissiveIntensity = active ? 1.15 : 0.55;
+    u.inner.material.color.set(active ? '#fff3d4' : '#d6f7ff');
+    u.beam.material.color.set(active ? '#ffc857' : '#7ee6ff');
+    u.beam.material.opacity = active ? 0.24 : 0.10;
+    group.scale.setScalar(active ? 1.12 : 0.9);
   }
 
   /** 开放世界探索航标：沿地图撒一圈 */
@@ -2403,7 +2485,18 @@ export class World {
     }
     this.isNight = nightLit;
     this.dayness = dayness;
+    this._updateCirrusAppearance();
     this.updateEnvironment(this.hour);
+  }
+
+  /** 卷云颜色/透明度跟随天气与昼夜，夜里不出现发亮的灰色硬块 */
+  _updateCirrusAppearance() {
+    if (!this.cirrus?.length) return;
+    const W = WEATHER_PRESETS[this.weather] || WEATHER_PRESETS.clear;
+    const day = this.dayness ?? 1;
+    const m = this.cirrus[0].material;
+    m.color.set(W.cloudColor || '#fdfdff').lerp(new THREE.Color('#2a3a54'), (1 - day) * 0.78);
+    m.opacity = 0.32 * W.cloud * (0.30 + day * 0.70);
   }
 
   /** 按时刻选择环境 HDR 并缓存 PMREM 结果，切换时刻无需重复解码 */
@@ -2464,9 +2557,7 @@ export class World {
       this.clouds.material.color.set(W.cloudColor || '#fdfdff');
       this.clouds.count = Math.round(QUALITY_PRESET.clouds * W.cloudCount);
     }
-    if (this.cirrus) {
-      for (const c of this.cirrus) c.material.opacity = 0.26 * W.cloud;
-    }
+    this._updateCirrusAppearance();
 
     // 雨雪粒子
     this.setPrecipitation(W.precip, W.precipSpeed);

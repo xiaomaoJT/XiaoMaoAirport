@@ -1301,6 +1301,9 @@ function startMission(spawn = null, planeId = null) {
   el('ground-exit')?.classList.remove('hidden');
   document.body.classList.remove('in-chute');
   world.clearMarkers();
+  // 起飞会清空任务标记，重建已保存的自定义航线航标
+  clearPlanBeacons();
+  refreshPlanBeacons();
   // 成就统计：起飞次数、机型、天气、夜航
   store.stats.flights += 1;
   if (!store.stats.planes.includes(store.plane)) store.stats.planes.push(store.plane);
@@ -2111,6 +2114,7 @@ function backToMenu() {
   show('ground-hud', false);
   show('nav-modal', false);
   show('nav-status', false);
+  show('plan-status', false);
   voice.stopAll();
   sfx.silence();
   show('crash-modal', false);
@@ -2566,6 +2570,15 @@ bindTap('minimap-toggle', () => {
   const panel = el('minimap-panel');
   panel.classList.toggle('hidden');
   el('flightplan-bar')?.classList.toggle('hidden', panel.classList.contains('hidden'));
+  refreshEnvChips();
+  syncFlightPlanUI();
+  keepEnvDrawerOpen();
+});
+bindTap('minimap-close', () => {
+  sfx.cue('ui');
+  const panel = el('minimap-panel');
+  panel.classList.add('hidden');
+  el('flightplan-bar')?.classList.add('hidden');
   refreshEnvChips();
   syncFlightPlanUI();
   keepEnvDrawerOpen();
@@ -5229,7 +5242,8 @@ function tick(now) {
 
 /* ---------- 自定义航线 / 飞行计划 ---------- */
 const ROUTE_KEY = 'xiaomao-airport-route-v1';
-const flightPlan = { points: [], active: 0, running: false, ring: null, planning: false, tick: 0 };
+const flightPlan = { points: [], active: 0, running: false, ring: null, beacons: [], planning: false, tick: 0 };
+const PLAN_ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
 function loadFlightPlan() {
   try {
     const arr = JSON.parse(localStorage.getItem(ROUTE_KEY) || '[]');
@@ -5240,13 +5254,37 @@ function loadFlightPlan() {
 function saveFlightPlan() {
   try { localStorage.setItem(ROUTE_KEY, JSON.stringify(flightPlan.points)); } catch (_) {}
 }
-function stopFlightPlan(clearRing = true) {
-  flightPlan.running = false;
-  if (clearRing) removeTempRing(flightPlan.ring);
+function clearPlanBeacons() {
+  for (const b of flightPlan.beacons) removeTempRing(b);
+  flightPlan.beacons = [];
   flightPlan.ring = null;
+}
+/** 为每个已规划航点建立 3D 光环 + 光柱；规划阶段即可见，当前目标高亮橙色 */
+function refreshPlanBeacons() {
+  if (!world) return;
+  while (flightPlan.beacons.length > flightPlan.points.length) {
+    removeTempRing(flightPlan.beacons.pop());
+  }
+  flightPlan.points.forEach((p, i) => {
+    const y = (world.groundHeight?.(p.x, p.z) ?? 0) + 180;
+    let b = flightPlan.beacons[i];
+    if (!b) {
+      b = world.addPlanBeacon(p.x, y, p.z, i === flightPlan.active);
+      flightPlan.beacons.push(b);
+    } else {
+      b.position.set(p.x, y, p.z);
+      world.setPlanBeaconActive(b, i === flightPlan.active);
+    }
+  });
+  flightPlan.ring = flightPlan.beacons[flightPlan.active] || null;
   minimap?.setRoute(flightPlan.points, flightPlan.active);
+}
+function stopFlightPlan() {
+  flightPlan.running = false;
+  refreshPlanBeacons();
   const startBtn = el('fp-start');
   if (startBtn) startBtn.textContent = '▶ 开始航线';
+  updatePlanStatusHUD();
 }
 function syncFlightPlanUI() {
   const modeBtn = el('fp-mode'), startBtn = el('fp-start'), clearBtn = el('fp-clear');
@@ -5257,27 +5295,36 @@ function syncFlightPlanUI() {
     startBtn.textContent = flightPlan.running ? '⏹ 停止航线' : '▶ 开始航线';
   }
   clearBtn?.classList.toggle('hidden', flightPlan.points.length === 0);
-  minimap?.setRoute(flightPlan.points, flightPlan.active);
+  refreshPlanBeacons();
   const cap = el('minimap-caption');
   if (cap) cap.textContent = flightPlan.planning
     ? `规划中 ${flightPlan.points.length}/8 · 点击地图添加`
     : `${world?.map?.name || 'XiaoMao 领空'} · ${minimap?.zoom ? '近景' : '全图'}`;
+  updatePlanStatusHUD();
 }
-function spawnPlanRing() {
-  removeTempRing(flightPlan.ring);
-  const p = flightPlan.points[flightPlan.active];
-  if (!p || !world) { flightPlan.ring = null; return; }
-  const y = world.groundHeight(p.x, p.z) + 180;
-  flightPlan.ring = world.addRing(p.x, y, p.z, 'flightplan');
-  minimap?.setRoute(flightPlan.points, flightPlan.active);
+/** 航线目标方位与距离提示，帮助孩子在天空里找到航标 */
+function updatePlanStatusHUD() {
+  const box = el('plan-status'), txt = el('plan-status-text');
+  if (!box || !txt) return;
+  const p = flightPlan.running && phase === 'flying' && flight?.pos
+    ? flightPlan.points[flightPlan.active] : null;
+  if (!p) { box.classList.add('hidden'); return; }
+  const dx = p.x - flight.pos.x, dz = p.z - flight.pos.z;
+  const dist = Math.hypot(dx, dz);
+  const rel = Math.atan2(dx, -dz) + (flight.yaw || 0);
+  const idx = ((Math.round(rel / (Math.PI / 4)) % 8) + 8) % 8;
+  const d = dist >= 1000 ? `${(dist / 1000).toFixed(1)} 公里` : `${Math.round(dist)} 米`;
+  txt.textContent = `🗺 航点 ${flightPlan.active + 1}/${flightPlan.points.length} ${PLAN_ARROWS[idx]} ${d}`;
+  box.classList.remove('hidden');
 }
 function updateFlightPlan() {
-  if (!flightPlan.running || phase !== 'flying' || !flight?.pos) return;
-  if (++flightPlan.tick % 8 !== 0) return; // 约每 0.13 秒检查一次
+  if (!flightPlan.running || phase !== 'flying' || !flight?.pos) { updatePlanStatusHUD(); return; }
+  updatePlanStatusHUD(); // 方位与距离每帧刷新，低帧率设备也不滞后
+  if (++flightPlan.tick % 8 !== 0) return; // 航点穿越判定约每 0.13 秒一次
   const p = flightPlan.points[flightPlan.active];
   if (!p) { stopFlightPlan(); return; }
   const dist = Math.hypot(flight.pos.x - p.x, flight.pos.z - p.z);
-  if (dist > 130) return;
+  if (dist > 180) return;
   flightPlan.active++;
   if (flightPlan.active >= flightPlan.points.length) {
     showAlert('🗺 自定义航线全部完成！', 2400);
@@ -5287,20 +5334,23 @@ function updateFlightPlan() {
     syncFlightPlanUI();
     return;
   }
-  spawnPlanRing();
   showAlert(`🗺 航点 ${flightPlan.active} / ${flightPlan.points.length} 已通过，前往下一航点`, 1600);
   syncFlightPlanUI();
 }
 loadFlightPlan();
 el('fp-mode')?.addEventListener('click', () => {
   flightPlan.planning = !flightPlan.planning;
-  if (flightPlan.planning && minimap?.zoom > 0.5) minimap.toggleZoom();
+  if (flightPlan.planning) {
+    if (flightPlan.running) stopFlightPlan();
+    if (minimap?.zoom > 0.5) minimap.toggleZoom();
+  }
   showAlert(flightPlan.planning ? '🗺 点击小地图添加航点（最多 8 个）' : '🗺 航线规划已结束', 1800);
   syncFlightPlanUI();
 });
 el('fp-clear')?.addEventListener('click', () => {
   flightPlan.points = [];
   flightPlan.active = 0;
+  clearPlanBeacons();
   stopFlightPlan();
   saveFlightPlan();
   syncFlightPlanUI();
@@ -5308,9 +5358,9 @@ el('fp-clear')?.addEventListener('click', () => {
 el('fp-start')?.addEventListener('click', () => {
   if (flightPlan.running) { stopFlightPlan(); syncFlightPlanUI(); return; }
   if (flightPlan.points.length < 2) return;
+  flightPlan.planning = false;
   flightPlan.active = 0;
   flightPlan.running = true;
-  spawnPlanRing();
   syncFlightPlanUI();
   showAlert('🗺 自定义航线已接通，跟随橙色航标飞行', 2200);
 });
@@ -5328,7 +5378,7 @@ el('minimap-canvas')?.addEventListener('pointerdown', (e) => {
   flightPlan.points.push({ x: Math.round(p.x), z: Math.round(p.z) });
   saveFlightPlan();
   syncFlightPlanUI();
-  showAlert(`🗺 已添加航点 ${flightPlan.points.length}`, 1200);
+  showAlert(`🗺 已添加航点 ${flightPlan.points.length}，天空中出现对应光环`, 1400);
 });
 syncFlightPlanUI();
 

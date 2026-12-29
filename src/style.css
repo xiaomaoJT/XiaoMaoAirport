@@ -681,6 +681,20 @@ a, [role="button"] { touch-action: manipulation; }
   image-rendering: auto;
   touch-action: none;
 }
+.minimap-close {
+  position: absolute;
+  top: 4px; right: 4px;
+  width: 24px; height: 24px;
+  display: flex; align-items: center; justify-content: center;
+  padding: 0; border-radius: 7px;
+  border: 1px solid rgba(56, 214, 255, 0.55);
+  background: rgba(7, 19, 33, 0.88);
+  color: #eaf6ff; font-size: 13px; line-height: 1;
+  cursor: pointer; pointer-events: auto;
+  box-shadow: 0 2px 8px rgba(0, 8, 20, 0.45);
+}
+.minimap-close:hover { border-color: var(--cyan); color: var(--cyan); }
+.minimap-close:active { background: var(--cyan-soft); }
 .minimap-caption {
   margin-top: 6px;
   font-family: var(--mono);
@@ -2271,7 +2285,7 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 /* 所有胶囊/圆角标签统一按内容自适应宽度并给足行高，避免中文字体行盒在
    Safari 下撑出圆角背景（表现为「胶囊没有包住文字」） */
 .env-chip, .env-pill, .enemy-count-chip, .range-hint, .mode-badge,
-.alert-banner, .threat-bar, .stall-warn, .nav-status, .badge-toast.in-stack,
+.alert-banner, .threat-bar, .stall-warn, .nav-status, .plan-status, .badge-toast.in-stack,
 .damage-warning, .quick-land-btn, .phase-banner, .gyro-chip, .mp-hud-chip, .preview-badge,
 .cockpit-alert, .repair-guide {
   display: inline-flex;
@@ -2300,8 +2314,10 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 
 /* 「更多」抽屉：小屏保留标签、限制在视口内并置于通知栈之上 */
 .hud-env { width: max-content; max-width: calc(100vw - 24px); flex-wrap: nowrap; }
+/* 弹出层必须高于 .hud-notices(z:8) 与 .minimap-panel(z:10)：否则长告警会把抽屉盖住 */
+.hud-env.expanded { z-index: 14; }
 .env-extra {
-  z-index: 12;
+  z-index: 15;
   max-width: calc(100vw - 24px);
   backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
 }
@@ -2757,8 +2773,21 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
 #hud:has(.minimap-panel:not(.hidden)) .squad-bar {
   display: none !important;
 }
+/* 自定义航线目标指引：与导航状态条同风格，橙金色突出当前航点 */
+.plan-status {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 5px 12px; border-radius: 8px; max-width: 100%;
+  background: rgba(28, 20, 6, 0.78);
+  border: 1px solid rgba(255, 184, 77, 0.65);
+  font-family: var(--mono); font-size: 11px; font-weight: 600;
+  color: #ffd28a; white-space: nowrap;
+  box-shadow: 0 0 12px rgba(255, 184, 77, 0.16);
+  backdrop-filter: blur(4px); -webkit-backdrop-filter: blur(4px);
+}
+
 /* 极矮横屏进一步收窄小地图，但保留清晰可点的航点规划画布 */
 @media (max-height: 400px) and (orientation: landscape) {
   .minimap-panel canvas { width: 112px; height: 112px; }
   .fp-btn { font-size: 9px; padding: 3px 5px; }
+  .minimap-close { width: 20px; height: 20px; font-size: 11px; }
 }
