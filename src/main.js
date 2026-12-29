@@ -5249,64 +5249,42 @@ const ROUTE_KEY = 'xiaomao-airport-route-v1';
 const flightPlan = { points: [], active: 0, running: false, ring: null, beacons: [], planning: false, tick: 0 };
 const PLAN_ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
 
-/* ---------- 视角中上位置的 3D 航线指引箭头（相机挂载，实时指向当前航点） ---------- */
+/* ---------- 视角中上位置的极简 3D 航向箭头（相机挂载，方位与俯仰共同指示） ---------- */
 const planArrow = (() => {
   const root = new THREE.Group();
   root.name = 'PlanArrowHUD';
-  root.position.set(0, 1.72, -8);
+  root.position.set(0, 1.95, -8);
   root.visible = false;
-  const hudMat = (color, opacity = 1) => new THREE.MeshBasicMaterial({
-    color, transparent: opacity < 1, opacity,
-    depthTest: false, depthWrite: false, fog: false, toneMapped: false
+  const shape = new THREE.Shape();
+  shape.moveTo(0, 0.26);
+  shape.lineTo(-0.17, 0.02);
+  shape.lineTo(-0.065, 0.02);
+  shape.lineTo(-0.065, -0.20);
+  shape.lineTo(0.065, -0.20);
+  shape.lineTo(0.065, 0.02);
+  shape.lineTo(0.17, 0.02);
+  shape.closePath();
+  const geo = new THREE.ExtrudeGeometry(shape, {
+    depth: 0.045, bevelEnabled: true, bevelSize: 0.012, bevelThickness: 0.012, bevelSegments: 1
   });
+  geo.translate(0, 0, -0.0225);
   const bodyMat = new THREE.MeshStandardMaterial({
-    color: '#ffb84d', emissive: '#ff9f43', emissiveIntensity: 1.1,
-    roughness: 0.25, metalness: 0.2,
+    color: '#ffc066', emissive: '#ff9f43', emissiveIntensity: 0.85,
+    roughness: 0.3, metalness: 0.15,
+    transparent: true, opacity: 0.82,
     depthTest: false, depthWrite: false, fog: false, toneMapped: false
   });
-  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.028, 8, 36), hudMat('#ffb84d', 0.55));
-  halo.renderOrder = 998;
-  root.add(halo);
-  const tickMat = hudMat('#ffd28a', 0.52);
-  for (let i = 0; i < 4; i++) {
-    const a = i * Math.PI / 2;
-    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.085, 0.022), tickMat);
-    tick.position.set(Math.sin(a) * 0.66, Math.cos(a) * 0.66, 0);
-    tick.rotation.z = -a;
-    tick.renderOrder = 998;
-    root.add(tick);
-  }
-  const hub = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), hudMat('#fff3d4'));
-  hub.renderOrder = 1000;
-  root.add(hub);
-
-  const pointer = new THREE.Group(); // 以四元数沿真实 3D 方向延伸指向目标（含方位与俯仰）
+  const pointer = new THREE.Group();
+  const mesh = new THREE.Mesh(geo, bodyMat);
+  mesh.renderOrder = 999;
+  pointer.add(mesh);
   root.add(pointer);
-  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.075, 0.075, 1.10, 10), bodyMat);
-  shaft.rotation.x = -Math.PI / 2;
-  shaft.position.z = -0.38;
-  const head = new THREE.Mesh(new THREE.ConeGeometry(0.21, 0.44, 12), bodyMat);
-  head.rotation.x = -Math.PI / 2;
-  head.position.z = -1.12;
-  pointer.add(shaft, head);
-  const wingMat = hudMat('#fff3d4');
-  for (const [sx, sy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-    const wing = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.28, 0.20), wingMat);
-    wing.position.set(sx * 0.14, sy * 0.14, 0.14);
-    wing.rotation.z = sy !== 0 ? Math.PI / 2 : 0;
-    pointer.add(wing);
-  }
-  const tip = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), hudMat('#fff3d4'));
-  tip.position.z = -1.36;
-  pointer.add(tip);
-  pointer.traverse(o => { if (o.isMesh) o.renderOrder = 999; });
   camera.add(root);
-  return { root, pointer, halo, bodyMat };
+  return { root, pointer, bodyMat };
 })();
 const _arrowTo = new THREE.Vector3();
 const _arrowInv = new THREE.Quaternion();
-const _arrowForward = new THREE.Vector3(0, 0, -1);
-/** 每帧把 3D 箭矢真实指向当前航点：方位与俯仰共同决定三维朝向，正后方朝下提示掉头 */
+/** 方位与俯仰共同决定箭头指向：正前方朝上、目标更高更朝上、更低则压向下、背后朝下提示掉头 */
 function updatePlanArrow() {
   const p = flightPlan.running && phase === 'flying' && flight?.pos && world
     ? flightPlan.points[flightPlan.active] : null;
@@ -5314,32 +5292,24 @@ function updatePlanArrow() {
   const y = (world.groundHeight?.(p.x, p.z) ?? 0) + 320;
   _arrowTo.set(p.x - camera.position.x, y - camera.position.y, p.z - camera.position.z).normalize();
   _arrowInv.copy(camera.quaternion).invert();
-  _arrowTo.applyQuaternion(_arrowInv); // 相机局部坐标：前方 -Z、右 +X、上 +Y
+  _arrowTo.applyQuaternion(_arrowInv); // 相机局部：前方 -Z、右 +X、上 +Y
   const azimuth = Math.atan2(_arrowTo.x, -_arrowTo.z);
   const elevation = Math.atan2(_arrowTo.y, Math.hypot(_arrowTo.x, _arrowTo.z));
-  // 目标在侧后方时压到侧后平面，避免箭矢反向穿到相机背后；正后方朝下提示掉头
-  if (_arrowTo.z > -0.18) {
-    const horiz = Math.hypot(_arrowTo.x, _arrowTo.y);
-    if (horiz < 0.001) _arrowTo.set(0, -1, -0.18);
-    else {
-      _arrowTo.x = _arrowTo.x / horiz * 0.984;
-      _arrowTo.y = _arrowTo.y / horiz * 0.984;
-      _arrowTo.z = -0.18;
-    }
-  }
-  planArrow.pointer.quaternion.setFromUnitVectors(_arrowForward, _arrowTo);
+  // 正前方 (-z = 1) 映射为朝上，俯仰直接参与屏幕上下指向，避免只剩平面方位旋转
+  const sx = _arrowTo.x;
+  const sy = -_arrowTo.z * Math.cos(elevation) + elevation * 2.2;
+  const screenAngle = Math.atan2(sx, sy);
+  planArrow.pointer.rotation.z = -screenAngle;
+  // 轻微 3D 俯仰倾斜 + 挤出厚度，任意视角都保持简洁立体、不产生透视畸变
+  planArrow.pointer.rotation.x = Math.max(-0.28, Math.min(0.28, -elevation * 0.35));
 
   const dist = Math.hypot(p.x - flight.pos.x, p.z - flight.pos.z);
   const near = dist < 600;
   const offscreen = Math.abs(azimuth) > 0.55 || Math.abs(elevation) > 0.42;
   const compact = window.innerHeight < 520;
-  const pulse = 1 + Math.sin(performance.now() * (near ? 0.01 : 0.006)) * 0.05;
-  planArrow.root.position.y = compact ? 1.95 : 1.72;
-  planArrow.root.scale.setScalar((compact ? 0.70 : 0.85) * (near ? 1.08 : 1) * pulse);
-  const ringColor = near ? '#ffe08a' : (offscreen ? '#ff8c5a' : '#ffb84d');
-  planArrow.halo.material.color.set(ringColor);
-  planArrow.bodyMat.color.set(near ? '#ffe08a' : '#ffb84d');
-  planArrow.bodyMat.emissive.set(near ? '#ffd166' : '#ff9f43');
+  planArrow.root.position.y = compact ? 2.05 : 1.95;
+  planArrow.root.scale.setScalar(compact ? 0.78 : 0.92);
+  planArrow.bodyMat.color.set(near ? '#ffe08a' : (offscreen ? '#ff9c6b' : '#ffc066'));
   planArrow.root.visible = true;
 }
 
@@ -6594,10 +6564,8 @@ window.__extDebug = () => ({
     points: flightPlan.points.length, active: flightPlan.active,
     running: flightPlan.running, planning: flightPlan.planning,
     arrowVisible: planArrow.root.visible,
-    arrowDir: (() => {
-      const v = new THREE.Vector3(0, 0, -1).applyQuaternion(planArrow.pointer.quaternion);
-      return [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)];
-    })()
+    arrowAngleDeg: +(planArrow.pointer.rotation.z * 180 / Math.PI).toFixed(1),
+    arrowTiltDeg: +(planArrow.pointer.rotation.x * 180 / Math.PI).toFixed(1)
   },
   training: missionState?.train ? { ...missionState.train, target: undefined } : null,
   squadVisible: !el('squad-bar')?.classList.contains('hidden'),
