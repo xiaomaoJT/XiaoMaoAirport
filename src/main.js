@@ -1130,6 +1130,7 @@ function selectWeather(id) {
   renderWeatherList();
   world?.setWeather(id);
   updateLaunchSummary();
+  refreshEnvChips();
   refreshMenuPreview();
   const w = WEATHER_PRESETS[id];
   sfx.cue(id === 'storm' ? 'thunder' : 'ui');
@@ -1144,6 +1145,7 @@ function selectHour(h) {
   renderTimeList();
   updateLaunchSummary();
   world?.setTimeOfDay(h);
+  refreshEnvChips();
   refreshMenuPreview();
   menuSay('已切换时间');
 }
@@ -1595,6 +1597,7 @@ function startMission(spawn = null, planeId = null) {
       const gm = ensureGround();
       gm.startVehicle(car);
       phase = 'ground';
+      checklist.hide();
       show('cockpit', false);
       show('ground-hud', true);
       sfx.silence();
@@ -2041,6 +2044,7 @@ function finishMission() {
   const ms = missionState;
   clearGunHold();
   phase = 'result';
+  checklist.hide();
   el('enemy-panel')?.classList.add('hidden');
   el('landing-guide')?.classList.add('hidden');
   el('repair-guide')?.classList.add('hidden');
@@ -3881,6 +3885,7 @@ function toggleGroundMode() {
   const gm = ensureGround();
   gm.start();
   phase = 'ground';
+  checklist.hide();
   show('cockpit', false);
   show('ground-hud', true);
   sfx.silence();
@@ -3979,6 +3984,7 @@ function onChuteLanded(pos, yaw) {
   const gm = ensureGround();
   gm.start({ pos, yaw });
   phase = 'ground';
+  checklist.hide();
   updateHudButtons();
   // 跳伞后本架飞机已无人/坠落，禁止从地面 HUD 直接「返回飞行」
   el('ground-exit')?.classList.add('hidden');

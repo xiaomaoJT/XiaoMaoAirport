@@ -2747,3 +2747,11 @@ body.aux-open .enemy-panel { opacity: 0 !important; visibility: hidden !importan
   .squad-btn { padding: 3px 6px; font-size: 9px; }
   .result-track canvas { max-height: 140px; }
 }
+
+/* 小地图优先级：打开时独占左上槽位，避免与战况/检查单/编队栏重叠遮挡地图 */
+.minimap-panel { z-index: 10; }
+#hud:has(.minimap-panel:not(.hidden)) .enemy-panel,
+#hud:has(.minimap-panel:not(.hidden)) .checklist-panel,
+#hud:has(.minimap-panel:not(.hidden)) .squad-bar {
+  display: none !important;
+}
