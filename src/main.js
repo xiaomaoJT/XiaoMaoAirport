@@ -82,6 +82,8 @@ refuelShield.visible = false;
 scene.add(refuelShield);
 // 远裁剪面必须大于世界边长（64km），否则远处地形会被裁掉
 const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.6, 120000);
+// 相机加入场景图，使挂载在相机上的 3D 航线指引箭头能被渲染
+scene.add(camera);
 const voice = new VoiceGuide();
 const sfx = new SoundEngine(() => voice.audioCtx);
 voice.attachSfx(sfx);
@@ -4989,6 +4991,7 @@ function tick(now) {
       updateBoostMissileHUD();
       if (store.enemyEnabled) updateEnemyHUD();
     }
+    updatePlanArrow();
     updateAdaptiveResolution(dt);
     renderer.render(scene, camera);
     return;
@@ -5236,6 +5239,7 @@ function tick(now) {
     camera.position.y += (Math.random() - 0.5) * amp;
     camera.position.z += (Math.random() - 0.5) * amp;
   }
+  updatePlanArrow();
   updateAdaptiveResolution(dt);
   renderer.render(scene, camera);
 }
@@ -5244,6 +5248,88 @@ function tick(now) {
 const ROUTE_KEY = 'xiaomao-airport-route-v1';
 const flightPlan = { points: [], active: 0, running: false, ring: null, beacons: [], planning: false, tick: 0 };
 const PLAN_ARROWS = ['↑', '↗', '→', '↘', '↓', '↙', '←', '↖'];
+
+/* ---------- 视角中上位置的 3D 航线指引箭头（相机挂载，实时指向当前航点） ---------- */
+const planArrow = (() => {
+  const root = new THREE.Group();
+  root.name = 'PlanArrowHUD';
+  root.position.set(0, 1.72, -8);
+  root.visible = false;
+  const hudMat = (color, opacity = 1) => new THREE.MeshBasicMaterial({
+    color, transparent: opacity < 1, opacity,
+    depthTest: false, depthWrite: false, fog: false, toneMapped: false
+  });
+  const bodyMat = new THREE.MeshStandardMaterial({
+    color: '#ffb84d', emissive: '#ff9f43', emissiveIntensity: 1.1,
+    roughness: 0.25, metalness: 0.2,
+    depthTest: false, depthWrite: false, fog: false, toneMapped: false
+  });
+  const halo = new THREE.Mesh(new THREE.TorusGeometry(0.56, 0.028, 8, 36), hudMat('#ffb84d', 0.75));
+  halo.renderOrder = 998;
+  root.add(halo);
+  const tickMat = hudMat('#ffd28a', 0.72);
+  for (let i = 0; i < 4; i++) {
+    const a = i * Math.PI / 2;
+    const tick = new THREE.Mesh(new THREE.BoxGeometry(0.022, 0.085, 0.022), tickMat);
+    tick.position.set(Math.sin(a) * 0.66, Math.cos(a) * 0.66, 0);
+    tick.rotation.z = -a;
+    tick.renderOrder = 998;
+    root.add(tick);
+  }
+  const hub = new THREE.Mesh(new THREE.SphereGeometry(0.06, 10, 8), hudMat('#fff3d4'));
+  hub.renderOrder = 1000;
+  root.add(hub);
+
+  const pointer = new THREE.Group(); // 绕 Z 旋转：屏幕方位（正前方朝上）
+  const tilt = new THREE.Group();    // 绕 X 旋转：俯仰带来的 3D 倾斜
+  pointer.add(tilt);
+  root.add(pointer);
+  const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.06, 0.06, 0.56, 10), bodyMat);
+  shaft.position.y = -0.06;
+  const head = new THREE.Mesh(new THREE.ConeGeometry(0.195, 0.38, 12), bodyMat);
+  head.position.y = 0.41;
+  tilt.add(shaft, head);
+  const wingMat = hudMat('#fff3d4');
+  for (const s of [-1, 1]) {
+    const wing = new THREE.Mesh(new THREE.BoxGeometry(0.05, 0.20, 0.12), wingMat);
+    wing.position.set(s * 0.115, -0.28, 0);
+    wing.rotation.z = s * 0.38;
+    tilt.add(wing);
+  }
+  tilt.traverse(o => { if (o.isMesh) o.renderOrder = 999; });
+  camera.add(root);
+  return { root, pointer, tilt, halo, bodyMat };
+})();
+const _arrowTo = new THREE.Vector3();
+const _arrowInv = new THREE.Quaternion();
+/** 每帧把 3D 箭头指向当前目标航点；正前方朝上、偏右顺时针指右、正后方朝下提示掉头 */
+function updatePlanArrow() {
+  const p = flightPlan.running && phase === 'flying' && flight?.pos && world
+    ? flightPlan.points[flightPlan.active] : null;
+  if (!p) { planArrow.root.visible = false; return; }
+  const y = (world.groundHeight?.(p.x, p.z) ?? 0) + 180;
+  _arrowTo.set(p.x - camera.position.x, y - camera.position.y, p.z - camera.position.z).normalize();
+  _arrowInv.copy(camera.quaternion).invert();
+  _arrowTo.applyQuaternion(_arrowInv); // 相机局部坐标：前方 -Z、右 +X、上 +Y
+  const azimuth = Math.atan2(_arrowTo.x, -_arrowTo.z);
+  const elevation = Math.atan2(_arrowTo.y, Math.hypot(_arrowTo.x, _arrowTo.z));
+  planArrow.pointer.rotation.z = -azimuth;
+  planArrow.tilt.rotation.x = Math.max(-0.45, Math.min(0.45, -elevation * 0.6));
+
+  const dist = Math.hypot(p.x - flight.pos.x, p.z - flight.pos.z);
+  const near = dist < 600;
+  const offscreen = Math.abs(azimuth) > 0.55 || Math.abs(elevation) > 0.42;
+  const compact = window.innerHeight < 520;
+  const pulse = 1 + Math.sin(performance.now() * (near ? 0.01 : 0.006)) * 0.05;
+  planArrow.root.position.y = compact ? 1.95 : 1.72;
+  planArrow.root.scale.setScalar((compact ? 0.82 : 1) * (near ? 1.1 : 1) * pulse);
+  const ringColor = near ? '#ffe08a' : (offscreen ? '#ff8c5a' : '#ffb84d');
+  planArrow.halo.material.color.set(ringColor);
+  planArrow.bodyMat.color.set(near ? '#ffe08a' : '#ffb84d');
+  planArrow.bodyMat.emissive.set(near ? '#ffd166' : '#ff9f43');
+  planArrow.root.visible = true;
+}
+
 function loadFlightPlan() {
   try {
     const arr = JSON.parse(localStorage.getItem(ROUTE_KEY) || '[]');
@@ -6491,7 +6577,13 @@ window.__riverDebug = () => {
 };
 window.__extDebug = () => ({
   checklist: { visible: checklist.visible, done: checklist.done, mode: checklist.mode },
-  flightPlan: { points: flightPlan.points.length, active: flightPlan.active, running: flightPlan.running, planning: flightPlan.planning },
+  flightPlan: {
+    points: flightPlan.points.length, active: flightPlan.active,
+    running: flightPlan.running, planning: flightPlan.planning,
+    arrowVisible: planArrow.root.visible,
+    arrowZRot: +planArrow.pointer.rotation.z.toFixed(3),
+    arrowTilt: +planArrow.tilt.rotation.x.toFixed(3)
+  },
   training: missionState?.train ? { ...missionState.train, target: undefined } : null,
   squadVisible: !el('squad-bar')?.classList.contains('hidden'),
   waterVisible: !el('btn-water')?.classList.contains('hidden'),
