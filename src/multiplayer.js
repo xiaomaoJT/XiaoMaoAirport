@@ -318,6 +318,7 @@ export class MultiplayerSession {
       const g = this.guestFlight;
       if (g && this.guestRef?.alive !== false) {
         const inp = this.guestInput;
+        this.hooks.syncRaceGuest?.(inp.rc || null);
         g.pitchInput = inp.pitch || 0;
         g.rollInput = inp.roll || 0;
         g.yawInput = inp.yaw || 0;
@@ -396,6 +397,11 @@ export class MultiplayerSession {
       gun: !!this._pendingGun, bomb: !!this._pendingBomb, flare: !!this._pendingFlare,
       seq: (this.guestInput.seq || 0) + 1
     };
+    const rc = this.hooks.getRace?.();
+    if (rc?.active && rc.car) {
+      const p = rc.car.position;
+      inp.rc = [Q(p.x), Q(p.y), Q(p.z), Q(rc.yaw, 100), Q(rc.speed), Q(rc.nitro, 1)];
+    }
     this._pendingBoost = this._pendingMissile = this._pendingGun = this._pendingBomb = this._pendingFlare = false;
     this.guestInput = inp;
     this.net.sendInput(inp);
@@ -469,6 +475,16 @@ export class MultiplayerSession {
       fu: Math.round((host?.fuel ?? 1) * 100),
       evts: this.events.splice(0, this.events.length)
     };
+    // M3 竞速轻同步：仅在双方处于赛车时附加 10 个数字，飞行联机快照零增量
+    const rc = this.hooks.getRace?.();
+    if (rc?.active && rc.car) {
+      const p = rc.car.position;
+      snap.rc = [
+        Q(p.x), Q(p.y), Q(p.z), Q(rc.yaw, 100), Q(rc.speed),
+        Q(rc.nitro, 1), rc.lap || 1, rc.cpIndex || 0, Q(rc.elapsed),
+        rc.mode === 'time-trial' ? 1 : 0
+      ];
+    }
     if (slowTick) {
       snap.tr = pack(this.world.traffic?.planes, CULL_RADIUS.traffic, p => posRot(p.holder, [
         p.stage || 0, Q(p.holder.rotation.x, 100), Q(p.holder.rotation.z, 100)
@@ -545,6 +561,13 @@ export class MultiplayerSession {
     const f = this.getFlight();
     const ac = this.getAircraft();
     if (!f) return;
+    const rcNow = curr.rc || prev.rc;
+    if (rcNow) {
+      const o = prev.rc && curr.rc ? prev.rc : null;
+      const mixRc = (i, s = 10) => o ? lerp(UQ(o[i], s), UQ(rcNow[i], s), a) : UQ(rcNow[i], s);
+      this.hooks.syncRaceRemote?.([mixRc(0), mixRc(1), mixRc(2), mixRc(3, 100), mixRc(4),
+        UQ(rcNow[5], 1), rcNow[6], rcNow[7], UQ(rcNow[8]), rcNow[9]]);
+    } else this.hooks.syncRaceRemote?.(null);
     const cp = curr.p || [], pp = prev.p || [];
     if (cp[0]?.[1]) this.hostPlaneId = cp[0][1];
     for (let i = 0; i < cp.length; i++) {

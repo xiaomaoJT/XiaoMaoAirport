@@ -1361,9 +1361,30 @@ function ensureRaceHud() {
   return raceHud;
 }
 
+/** 联机竞速轻同步：远端玩家车体代理，只有收到快照时才创建/显示 */
+let remoteKarts = {};
+function syncRemoteKart(who, data) {
+  if (!data) {
+    if (remoteKarts[who]) remoteKarts[who].visible = false;
+    return;
+  }
+  if (!remoteKarts[who]) {
+    const holder = new THREE.Group();
+    holder.name = `RemoteRaceCar-${who}`;
+    holder.add(buildKartMesh({ color: who === 'host' ? '#38d6ff' : '#ff8f43', cabin: '#203040', kartStyle: 'neon' }));
+    scene.add(holder);
+    remoteKarts[who] = holder;
+  }
+  const k = remoteKarts[who];
+  k.visible = true;
+  k.position.set(data[0], data[1], data[2]);
+  k.rotation.y = data[3];
+}
+
 function raceStop(clearTrack = false) {
   race?.stop();
   race = null;
+  for (const k of Object.values(remoteKarts)) k.visible = false;
   raceHud?.hide();
   document.body.classList.remove('in-race');
   show('ground-hud', false);
@@ -1407,6 +1428,7 @@ function startRace(mode = store.raceMode || 'time-trial') {
     onEvent: (type, data) => {
       if (type === 'tip') raceHud?.tip(data?.text, data?.ms);
       else if (type === 'finish') {
+        raceHud?.update(race?.getHudState());
         raceHud?.showResult(data);
         showAlert(data.title || '🏁 竞速完成', 2400);
         voice.subtitle('冲线完成');
@@ -1416,6 +1438,7 @@ function startRace(mode = store.raceMode || 'time-trial') {
       }
     }
   });
+  for (const k of Object.values(remoteKarts)) k.visible = false;
   ensureRaceHud().show(mode);
   document.body.classList.add('in-race');
   show('ground-hud', true);
@@ -4575,6 +4598,9 @@ function mpEnsureSession() {
     getAmmoMode: () => store.ammoMode,
     getSupplyPoints: () => supply?.getDynamicPoints?.() || [],
     getTankers: () => refuel?.getTankerSnapshots?.() || [],
+    getRace: () => race,
+    syncRaceRemote: (data) => syncRemoteKart('host', data),
+    syncRaceGuest: (data) => syncRemoteKart('guest', data),
     syncTankers: (list) => refuel?.applyTankerSnapshots?.(list),
     syncAmmoMode: (m) => {
       if (!AMMO_MODES[m] || (m === store.ammoMode && supply?.mode === m)) return;
@@ -6793,6 +6819,12 @@ window.__extDebug = () => ({
     raceHud?.update(race.getHudState());
     return window.__extDebug().race;
   },
+  raceWarp: (x, z) => {
+    if (!race?.car || !world) return null;
+    race.car.position.set(x, world.groundHeight(x, z) + 0.16, z);
+    race.trackHint = -1;
+    return window.__extDebug().race;
+  },
   training: missionState?.train ? { ...missionState.train, target: undefined } : null,
   squadVisible: !el('squad-bar')?.classList.contains('hidden'),
   waterVisible: !el('btn-water')?.classList.contains('hidden'),
@@ -6805,6 +6837,12 @@ window.__extDebug = () => ({
     nitroTimer: +(race?.nitroTimer || 0).toFixed(2), nitroCount: race?.nitroCount || 0,
     driftScore: +(race?.driftScore || 0).toFixed(1), drifting: !!race?.drifting,
     lap: race?.lap || 0, cpIndex: race?.cpIndex || 0, finished: !!race?.finished,
+    position: race?.position || 1, racers: race?.racers || 1,
+    aiCount: race?.ai?.length || 0, ghostActive: !!race?.ghostMesh?.visible,
+    padBoostTimer: +(race?.padBoostTimer || 0).toFixed(2),
+    boostPads: raceTrack?.boostPads?.length || 0,
+    padPos: raceTrack?.boostPads?.map(p => [+p.x.toFixed(1), +p.z.toFixed(1)]) || [],
+    remoteKarts: Object.values(remoteKarts).filter(k => k.visible).length,
     pos: race?.car ? [+race.car.position.x.toFixed(1), +race.car.position.y.toFixed(1), +race.car.position.z.toFixed(1)] : null,
     cam: [+camera.position.x.toFixed(1), +camera.position.y.toFixed(1), +camera.position.z.toFixed(1)],
     trackLen: +(raceTrack?.totalLength || 0).toFixed(1),

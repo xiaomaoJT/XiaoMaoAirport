@@ -16,6 +16,13 @@ const formatTime = (sec) => {
   return `${String(m).padStart(2, '0')}:${s.toFixed(1).padStart(4, '0')}`;
 };
 
+/** M3 AI 对手：不同速度、走线与涂装，沿赛道样条巡航，不互相碰撞避免卡死 */
+const AI_DEFS = [
+  { name: '蓝焰号', color: '#38d6ff', cabin: '#10324a', speedFactor: 0.86, lane: -4.2, kartStyle: 'neon' },
+  { name: '闪电号', color: '#ffd24d', cabin: '#3a2a08', speedFactor: 0.80, lane: 4.2, kartStyle: 'cute' },
+  { name: '小橘号', color: '#ff8f43', cabin: '#3a1d08', speedFactor: 0.75, lane: 0.0, kartStyle: 'cute' }
+];
+
 /** 三段氮气档位：25% / 60% / 100% 依次解锁，推力与极速递增 */
 export const NITRO_TIERS = [
   { tier: 1, min: 25, cost: 25, duration: 1.4, thrust: 1.30, top: 1.18 },
@@ -351,6 +358,44 @@ export class RaceTrack {
     this.group.add(g);
   }
 
+  /** 赛道加速带：4 处发光箭头贴片，合并为 1 draw call */
+  _buildBoostPads() {
+    const pos = [], col = [], idx = [];
+    const c1 = new THREE.Color('#38d6ff'), c2 = new THREE.Color('#ffe07a');
+    for (const pad of this.boostPads) {
+      const nx = Math.cos(pad.heading), nz = -Math.sin(pad.heading);
+      const fx = -Math.sin(pad.heading), fz = -Math.cos(pad.heading);
+      for (let k = 0; k < 3; k++) {
+        const back = 6 - k * 5;
+        const cx = pad.x - fx * back, cz = pad.z - fz * back;
+        const w = 4.6 - k * 0.5, tip = 3.2;
+        const A = [cx - nx * w, pad.y + 0.24, cz - nz * w];
+        const B = [cx + nx * w, pad.y + 0.24, cz + nz * w];
+        const C = [cx + fx * tip, pad.y + 0.24, cz + fz * tip];
+        const base = pos.length / 3;
+        for (const v of [A, B, C]) { pos.push(v[0], v[1], v[2]); col.push(c1.r, c1.g, c1.b); }
+        idx.push(base, base + 1, base + 2);
+        const base2 = pos.length / 3;
+        const D = [cx - nx * w * 0.45, pad.y + 0.25, cz - nz * w * 0.45];
+        const E = [cx + nx * w * 0.45, pad.y + 0.25, cz + nz * w * 0.45];
+        const F = [cx + fx * tip * 0.55, pad.y + 0.25, cz + fz * tip * 0.55];
+        for (const v of [D, E, F]) { pos.push(v[0], v[1], v[2]); col.push(c2.r, c2.g, c2.b); }
+        idx.push(base2, base2 + 1, base2 + 2);
+      }
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
+    geo.setIndex(idx);
+    const mesh = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+      vertexColors: true, transparent: true, opacity: 0.78,
+      blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide,
+      polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8, toneMapped: false
+    }));
+    mesh.name = 'race-boost-pads';
+    this.group.add(mesh);
+  }
+
   build() {
     if (this.built) return this.group;
     this._buildCenterline();
@@ -358,11 +403,12 @@ export class RaceTrack {
     this._buildRoad();
     this._buildMarkings();
     this._buildStartGate();
+    this.boostPads = [0.14, 0.38, 0.63, 0.86].map(t => ({ t, s: t * this.totalLength, ...this.sample(t), cd: 0 }));
+    this._buildBoostPads();
     const cpCount = 12;
     this.checkpoints = Array.from({ length: cpCount }, (_, i) => ({
       index: i, t: i / cpCount, s: i / cpCount * this.totalLength, ...this.sample(i / cpCount)
     }));
-    this.boostPads = [0.14, 0.38, 0.63, 0.86].map(t => ({ t, s: t * this.totalLength, ...this.sample(t) }));
     this.built = true;
     return this.group;
   }
@@ -495,6 +541,13 @@ export class RaceController {
     this.position = 1;
     this.racers = 1;
     this.offTrackWarn = 0;
+    this.startS = 0;
+    this.padBoostTimer = 0;
+    this.ai = [];
+    this.ghostMesh = null;
+    this.ghostData = null;
+    this.ghostSamples = [];
+    this.ghostTick = 0;
     this._initFx();
   }
 
@@ -576,6 +629,139 @@ export class RaceController {
     }
   }
 
+  /* ---------- M3：AI 对手 / 幽灵车 / 加速带 / 名次 ---------- */
+  /** unwrapped：相对玩家起跑线的累计推进距离（负值=起跑线后方），名次与 AI 进度共用同一标尺 */
+  _initAi() {
+    this._disposeAi();
+    if (this.mode !== 'time-trial') return;
+    AI_DEFS.forEach((def, i) => {
+      const mesh = buildKartMesh(def);
+      mesh.name = `RaceAI-${def.name}`;
+      this.scene.add(mesh);
+      this.ai.push({
+        ...def, mesh, unwrapped: -((i + 1) * 13), s: 0,
+        lap: 1, totalTime: 0, finishTime: Infinity, padBoost: 0, speed: 0
+      });
+    });
+    this._updateAi(0); // 起跑即刻摆放到发车位，避免首帧堆在原点
+  }
+
+  _disposeAi() {
+    for (const a of this.ai) a.mesh?.parent?.remove(a.mesh);
+    this.ai = [];
+  }
+
+  _initGhost() {
+    this._disposeGhost();
+    if (this.mode !== 'time-trial') return;
+    const rec = loadRaceRecords();
+    if (!Array.isArray(rec.ghost) || rec.ghost.length < 4) return;
+    this.ghostData = rec.ghost;
+    const mesh = buildKartMesh({ color: '#9de8ff', cabin: '#dff7ff', kartStyle: 'neon' });
+    mesh.traverse(o => {
+      if (o.isMesh && o.material) {
+        o.material = o.material.clone();
+        o.material.transparent = true; o.material.opacity = 0.26; o.material.depthWrite = false;
+      }
+    });
+    mesh.name = 'RaceGhost';
+    this.scene.add(mesh);
+    this.ghostMesh = mesh;
+  }
+
+  _disposeGhost() {
+    if (this.ghostMesh) this.ghostMesh.parent?.remove(this.ghostMesh);
+    this.ghostMesh = null;
+    this.ghostData = null;
+  }
+
+  _updateGhost() {
+    if (!this.ghostMesh || !this.ghostData) return;
+    const t = this.elapsed - this.lapStart, data = this.ghostData;
+    if (t > data[data.length - 1][0] + 0.5) { this.ghostMesh.visible = false; return; }
+    this.ghostMesh.visible = true;
+    let lo = 0, hi = data.length - 1;
+    while (lo < hi - 1) { const mid = (lo + hi) >> 1; if (data[mid][0] <= t) lo = mid; else hi = mid; }
+    const a = data[lo], b = data[hi];
+    const k = clamp((t - a[0]) / Math.max(1e-4, b[0] - a[0]), 0, 1);
+    this.ghostMesh.position.set(
+      a[1] + (b[1] - a[1]) * k, a[2] + (b[2] - a[2]) * k, a[3] + (b[3] - a[3]) * k
+    );
+    this.ghostMesh.rotation.y = a[4] + wrapPi(b[4] - a[4]) * k;
+  }
+
+  _recordGhost(dt) {
+    if (this.mode !== 'time-trial' || !this.car) return;
+    this.ghostTick += dt;
+    if (this.ghostTick < 0.25) return;
+    this.ghostTick = 0;
+    const p = this.car.position;
+    this.ghostSamples.push([
+      +(this.elapsed - this.lapStart).toFixed(2), +p.x.toFixed(1), +p.y.toFixed(1),
+      +p.z.toFixed(1), +this.yaw.toFixed(3)
+    ]);
+  }
+
+  _updateAi(dt) {
+    if (!this.ai.length) return;
+    const L = this.track.totalLength, cfg = this.config || RACE_CARS[0];
+    for (const a of this.ai) {
+      if (a.finishTime < Infinity) continue;
+      const s0 = ((this.startS + a.unwrapped) % L + L) % L;
+      const t = s0 / L;
+      const p = this.track.sample(t), ahead = this.track.sample((t + 36 / L) % 1);
+      const curve = Math.abs(wrapPi(ahead.heading - p.heading));
+      a.padBoost = Math.max(0, a.padBoost - dt);
+      const speed = (cfg.maxSpeed || 70) * a.speedFactor *
+        (1 - clamp(curve / 0.75, 0, 0.30)) * (a.padBoost > 0 ? 1.22 : 1);
+      a.speed = speed;
+      a.unwrapped += speed * dt;
+      a.totalTime += dt;
+      a.s = ((this.startS + a.unwrapped) % L + L) % L;
+      a.lap = clamp(Math.floor(a.unwrapped / L) + 1, 1, this.totalLaps);
+      if (a.unwrapped >= this.totalLaps * L) {
+        a.finishTime = a.totalTime;
+        a.mesh.visible = false;
+        continue;
+      }
+      const q = this.track.sample(a.s / L);
+      const nx = Math.cos(q.heading), nz = -Math.sin(q.heading);
+      a.mesh.position.set(q.x + nx * a.lane, q.y + 0.16, q.z + nz * a.lane);
+      a.mesh.rotation.y = q.heading + Math.sin(a.unwrapped * 0.02) * 0.03;
+      if (a.padBoost <= 0) {
+        for (const pad of this.track.boostPads) {
+          if (Math.hypot(a.mesh.position.x - pad.x, a.mesh.position.z - pad.z) < 10) {
+            a.padBoost = 1.0; break;
+          }
+        }
+      }
+    }
+  }
+
+  _updateBoostPads(dt) {
+    this.padBoostTimer = Math.max(0, this.padBoostTimer - dt);
+    for (const pad of this.track.boostPads || []) {
+      pad.cd = Math.max(0, (pad.cd || 0) - dt);
+      if (pad.cd > 0 || !this.car) continue;
+      if (Math.hypot(this.car.position.x - pad.x, this.car.position.z - pad.z) < 11) {
+        pad.cd = 2.5;
+        this.nitro = clamp(this.nitro + 12, 0, 100);
+        this.speed = Math.min(this.speed + 9, (this.config?.maxSpeed || 70) * 1.5);
+        this.padBoostTimer = 0.8;
+        this.onEvent?.('tip', { text: '⚡ 加速带 +12 集气', ms: 1100 });
+      }
+    }
+  }
+
+  _updateRank(near) {
+    if (!this.ai.length) { this.position = 1; return; }
+    const L = this.track.totalLength;
+    const my = (this.lap - 1) * L + ((near.s - this.startS + L) % L);
+    let rank = 1;
+    for (const a of this.ai) if (a.unwrapped > my) rank++;
+    this.position = rank;
+  }
+
   start({ car, config, mode = 'free', slot = 0 }) {
     if (!car || !this.track?.built) return false;
     this.car = car;
@@ -605,6 +791,14 @@ export class RaceController {
     car.position.set(start.x, start.y + 0.16, start.z);
     car.rotation.y = this.yaw;
     this.prevS = this.track.nearestOnTrack(start.x, start.z).s;
+    this.startS = this.prevS;
+    this.padBoostTimer = 0;
+    this.ghostSamples = [];
+    this.ghostTick = 0;
+    this._initAi();
+    this._initGhost();
+    this.racers = 1 + this.ai.length;
+    this.position = 1;
     this.camPos.set(start.x + Math.sin(this.yaw) * 19, start.y + 7.5, start.z + Math.cos(this.yaw) * 19);
     this.camLook.set(start.x - Math.sin(this.yaw) * 6, start.y + 1.8, start.z - Math.cos(this.yaw) * 6);
     this.snapCamera();
@@ -615,6 +809,14 @@ export class RaceController {
     this.active = false;
     this.car = null;
     this.speed = 0;
+    this.padBoostTimer = 0;
+    this.ghostSamples = [];
+    this.ghostTick = 0;
+    this.position = 1;
+    this.racers = 1;
+    this._disposeAi();
+    this._disposeGhost();
+    for (const pad of this.track?.boostPads || []) pad.cd = 0;
     this.input = { dx: 0, dy: 0, handbrake: false, nitro: false };
     for (const key of ['smoke', 'skid', 'flame']) {
       for (const it of this.fx[key].list) it.mesh.visible = false;
@@ -657,9 +859,23 @@ export class RaceController {
     } else if (this.offTrackWarn < 0) this.offTrackWarn = 0;
     if (res.lapDone) {
       const lapTime = this.elapsed - this.lapStart;
+      const rec = loadRaceRecords();
+      // 只保存最快单圈的幽灵轨迹，并立即用于后续圈回放
+      if (lapTime < (rec.bestLap || Infinity) && this.ghostSamples.length >= 4) {
+        rec.ghost = this.ghostSamples.slice(0, 600);
+        this.ghostData = rec.ghost;
+        saveRaceRecords(rec);
+        if (!this.ghostMesh && this.mode === 'time-trial') this._initGhost();
+        this.ghostData = rec.ghost;
+        this.onEvent?.('tip', { text: '👻 已记录最快单圈幽灵轨迹', ms: 1600 });
+      }
       this.lapTimes.push(lapTime);
       this.lapStart = this.elapsed;
+      this.ghostSamples = [];
+      this.ghostTick = 0;
       if (lapTime < this.bestLap) this.bestLap = lapTime;
+      rec.bestLap = Math.min(rec.bestLap || Infinity, this.bestLap);
+      saveRaceRecords(rec);
       if (this.lap >= this.totalLaps) { this.finish(); return; }
       this.lap++;
       this.onEvent?.('tip', { text: `🏁 第 ${this.lap} 圈 · 上圈 ${formatTime(lapTime)}`, ms: 2200 });
@@ -682,6 +898,25 @@ export class RaceController {
     rec.byCar = rec.byCar || {};
     const cid = this.config?.id || 'race';
     rec.byCar[cid] = Math.min(rec.byCar[cid] || Infinity, total);
+    // 首次完赛且无幽灵轨迹时兜底保存当前单圈采样
+    if (!Array.isArray(rec.ghost) && this.ghostSamples.length >= 4) rec.ghost = this.ghostSamples.slice(0, 600);
+    const L = this.track?.totalLength || 3900;
+    const cfg = this.config || RACE_CARS[0];
+    const rows = [{ name: `你 · ${cfg.name || cfg.id || '赛车'}`, time: total, self: true }];
+    for (const a of this.ai) {
+      const remaining = Math.max(0, this.totalLaps * L - a.unwrapped);
+      const est = a.finishTime < Infinity
+        ? a.finishTime
+        : a.totalTime + remaining / Math.max(8, a.speed || (cfg.maxSpeed || 70) * 0.7);
+      rows.push({ name: a.name, time: est, self: false });
+    }
+    rows.sort((a, b) => a.time - b.time);
+    this.position = rows.findIndex(r => r.self) + 1;
+    this.racers = rows.length;
+    rec.history = (Array.isArray(rec.history) ? rec.history : []);
+    rec.history.push({ time: total, bestLap: this.bestLap, drift: Math.round(this.driftScore), car: cid, rank: this.position, at: Date.now() });
+    rec.history.sort((a, b) => a.time - b.time);
+    rec.history = rec.history.slice(0, 8);
     saveRaceRecords(rec);
     const summary = {
       title: newBest ? '🏆 新纪录！冲线完成' : '🏁 竞速完成',
@@ -693,7 +928,9 @@ export class RaceController {
         ['圈数', `${this.totalLaps} 圈`],
         ['名次', `第 ${this.position} / ${this.racers} 名`]
       ],
-      board: [],
+      board: rows.map(r => ({ name: r.name, time: r.time, self: r.self })),
+      history: rec.history.slice(0, 5),
+      position: this.position, racers: this.racers,
       total, bestLap: this.bestLap, driftScore: this.driftScore, nitroCount: this.nitroCount
     };
     this.onEvent?.('finish', summary);
@@ -719,6 +956,13 @@ export class RaceController {
     const near = this.track.nearestOnTrack(p.x, p.z, this.trackHint);
     this.trackHint = near.idx;
     if (this.mode === 'time-trial') this._updateProgress(dt, near);
+    this._updateAi(dt);
+    this._updateBoostPads(dt);
+    if (this.active) {
+      this._updateRank(near);
+      this._updateGhost();
+      if (this.mode === 'time-trial') this._recordGhost(dt);
+    }
 
     // 追尾相机：随车速略微拉远并抬高，视野更开阔
     const dist = 17 + Math.abs(this.speed) * 0.10;
@@ -747,6 +991,7 @@ export class RaceController {
       driftScore: this.driftScore, drifting: this.drifting || this.driftTime > 0,
       bestLap: this.bestLap, position: this.position, racers: this.racers,
       nitroCount: this.nitroCount, finished: this.finished,
+      ghostActive: !!this.ghostMesh?.visible, padBoostTimer: this.padBoostTimer,
       offTrack: this.trackHint >= 0 ? this.track.nearestOnTrack(this.car?.position.x || 0, this.car?.position.z || 0, this.trackHint).dist > this.track.width * 0.8 : false
     };
   }

@@ -2892,6 +2892,7 @@ body.in-race .ground-stick { pointer-events: auto; }
 .rb-row { display: flex; justify-content: space-between; padding: 4px 6px; font-size: 12px; border-radius: 6px; }
 .rb-row.self { background: rgba(255, 184, 77, .2); color: #ffe2a0; font-weight: 700; }
 .rb-row b { font-family: var(--mono); }
+.rb-title { margin: 8px 6px 2px; font-size: 11px; letter-spacing: .08em; color: #9db4c9; border-top: 1px solid rgba(255,255,255,.12); padding-top: 6px; }
 .race-result-actions { display: flex; gap: 10px; margin-top: 16px; }
 .race-result-actions button { flex: 1; }
 

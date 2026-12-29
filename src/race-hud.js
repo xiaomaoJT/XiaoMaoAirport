@@ -131,9 +131,15 @@ export class RaceHUD {
       `<div><span>${k}</span><b>${v}</b></div>`).join('');
     const board = this.el('race-result-board');
     if (board) {
-      board.classList.toggle('hidden', !(data.board || []).length);
-      board.innerHTML = (data.board || []).map((row, i) =>
+      const rows = data.board || [], hist = data.history || [];
+      board.classList.toggle('hidden', !rows.length && !hist.length);
+      let html = rows.map((row, i) =>
         `<div class="rb-row${row.self ? ' self' : ''}"><span>${i + 1}. ${row.name}</span><b>${RaceHUD.formatTime(row.time)}</b></div>`).join('');
+      if (hist.length) {
+        html += `<div class="rb-title">个人最佳成绩</div>` + hist.map((h, i) =>
+          `<div class="rb-row"><span>${i + 1}. ${RaceHUD.formatTime(h.time)} · 第 ${h.rank || '-'} 名</span><b>漂移 ${Math.round(h.drift || 0)}</b></div>`).join('');
+      }
+      board.innerHTML = html;
     }
   }
 }

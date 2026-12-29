@@ -1,0 +1,115 @@
+import assert from 'node:assert/strict';
+import * as THREE from 'three';
+import { RaceController } from '../src/race.js';
+import { RACE_CARS } from '../src/config.js';
+
+// Node 端无浏览器 localStorage：用内存 Map 兜底，覆盖幽灵/成绩持久化链路
+const kv = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (kv.has(k) ? kv.get(k) : null),
+  setItem: (k, v) => kv.set(k, String(v))
+};
+
+const L = 1200, R = 100;
+const sampleAt = (t) => {
+  const a = (((t % 1) + 1) % 1) * L;
+  const th = a / L * Math.PI * 2;
+  return { x: Math.cos(th) * R, z: Math.sin(th) * R, y: 0, heading: th + Math.PI / 2, s: a };
+};
+const track = {
+  built: true, totalLength: L, width: 20,
+  checkpoints: Array.from({ length: 12 }, (_, i) => ({ index: i, s: i / 12 * L })),
+  boostPads: [{ t: 0.14, s: 0.14 * L, ...sampleAt(0.14), cd: 0 }],
+  points: [],
+  sample: sampleAt,
+  nearestOnTrack(x, z) {
+    const th = Math.atan2(z, x);
+    const a = ((th / (Math.PI * 2)) % 1 + 1) % 1 * L;
+    return { s: a, dist: 0, lateral: 0, idx: 0, heading: a / L * Math.PI * 2 + Math.PI / 2, x, z, y: 0 };
+  },
+  getGridSlot(slot = 0) {
+    return { ...sampleAt(1 - (18 + slot * 13) / L), y: 0 };
+  }
+};
+const world = { groundHeight: () => 0 };
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera();
+const makeCtrl = () => new RaceController({ scene, world, camera, track, onEvent: () => {} });
+const cfg = RACE_CARS.find(c => c.id === 'race-formula');
+const car = new THREE.Group();
+car.userData.vehicleConfig = cfg;
+
+// 1. 起跑：3 名 AI 在发车位、名次 1/4、全部位于赛道上
+const c = makeCtrl();
+assert.equal(c.start({ car, config: cfg, mode: 'time-trial', slot: 0 }), true);
+assert.equal(c.ai.length, 3);
+assert.equal(c.racers, 4);
+assert.equal(c.position, 1);
+assert.ok(c.ai.every(a => a.unwrapped < 0), 'AI 起跑应在玩家后方');
+assert.ok(c.ai.every(a => Math.abs(Math.hypot(a.mesh.position.x, a.mesh.position.z) - R) < 6), 'AI 未贴合赛道');
+assert.ok(track.boostPads.length === 1);
+
+// 2. AI 推进与名次：起跑第 1，AI 超过后名次按累计推进距离准确下降
+c._updateRank({ s: c.startS });
+assert.equal(c.position, 1, '起跑时 AI 在后方，玩家应第 1');
+const before = c.ai[0].unwrapped;
+for (let i = 0; i < 60; i++) c._updateAi(1 / 60);
+assert.ok(c.ai[0].unwrapped > before, 'AI 未推进');
+c._updateRank({ s: c.startS });
+assert.equal(c.position, 4, '玩家静止 1s 后 3 名 AI 均超越，应为第 4');
+c.ai.forEach(a => { a.unwrapped = -30; });
+c.ai[0].unwrapped = 50;
+c._updateRank({ s: c.startS });
+assert.equal(c.position, 2, '仅 1 名 AI 领先时应为第 2');
+
+// 3. 加速带：首次触发加气提速，冷却内不重复触发
+const pad = track.boostPads[0];
+c.car.position.set(pad.x, 0, pad.z);
+c._updateBoostPads(1 / 60);
+assert.equal(c.nitro, 12);
+assert.ok(c.padBoostTimer > 0);
+assert.ok(c.speed >= 9);
+c._updateBoostPads(1 / 60);
+assert.equal(c.nitro, 12, '冷却期内不应重复加气');
+
+// 4. 幽灵轨迹：采样、最快单圈保存、下一局自动加载回放模型
+c._recordGhost(0.25);
+assert.equal(c.ghostSamples.length, 1);
+assert.equal(c.ghostSamples[0].length, 5);
+for (let i = 0; i < 4; i++) c._recordGhost(0.25);
+c.elapsed = 30;
+c.lapStart = 0;
+c.cpIndex = 11;
+c.prevS = L - 5;
+c._updateProgress(1 / 60, { s: 2, dist: 0 });
+const rec = JSON.parse(kv.get('xiaomao-race-records-v1'));
+assert.ok(Array.isArray(rec.ghost) && rec.ghost.length >= 4, '最快单圈幽灵轨迹未保存');
+assert.deepEqual(c.ghostData, rec.ghost, '新圈应立即回放新幽灵');
+const c2 = makeCtrl();
+assert.equal(c2.start({ car: new THREE.Group(), config: cfg, mode: 'time-trial' }), true);
+assert.ok(c2.ghostMesh, '下一局未加载幽灵车模型');
+c2._updateGhost();
+assert.equal(c2.ghostMesh.visible, true);
+
+// 5. 结算：排行榜含玩家与 3 名 AI，个人历史成绩入库
+let summary = null;
+const c3 = new RaceController({ scene, world, camera, track, onEvent: (t, d) => { if (t === 'finish') summary = d; } });
+c3.start({ car: new THREE.Group(), config: cfg, mode: 'time-trial' });
+c3.ai.forEach(a => { a.unwrapped = -30; a.totalTime = 40; a.speed = 60; });
+c3.elapsed = 95;
+c3.bestLap = 30;
+c3.driftScore = 420;
+c3.nitroCount = 5;
+c3.finish();
+assert.ok(summary && summary.board.length === 4, '结算排行榜行数错误');
+assert.equal(summary.board.filter(r => r.self).length, 1);
+assert.equal(summary.position, 1);
+assert.ok(summary.history.length >= 1, '历史成绩未写入');
+
+// 6. stop 清理：AI / 幽灵网格移除，加速带冷却复位
+c3.stop();
+assert.equal(c3.ai.length, 0);
+assert.equal(c3.ghostMesh, null);
+assert.equal(track.boostPads[0].cd, 0);
+
+console.log('RACE M3 TEST PASS · AI 推进/名次/加速带/幽灵轨迹/排行榜/清理全部通过');
