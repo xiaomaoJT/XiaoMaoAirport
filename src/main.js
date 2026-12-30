@@ -167,8 +167,8 @@ cockpitAlerts.setShowEnglish(!!store.showEnglishCall);
   });
 })();
 
-/** 首页点击播报：只播单条已录 Kokoro 短句（无动态拼接延迟），先解锁音频再即时发声 */
-const MENU_SPOKEN_FALLBACK = '收到，请保持注意';
+/** 首页点击播报：只播单条已录 Kokoro 短句（无动态拼接延迟）；未适配的文案改用点击音效，不再播通用兜底语音 */
+const MENU_SPOKEN_FALLBACK = null;
 function menuSay(text) {
   if (!text || phase !== 'menu') return;
   voice.unlock();
@@ -178,7 +178,8 @@ function menuSay(text) {
     ? raw
     : ([`已选择${raw}`, `已切换到${raw}`, `已打开${raw}页面`].find(k => map[k]) || MENU_SPOKEN_FALLBACK);
   window.__lastMenuSpoken = spoken;
-  voice.say(spoken, { force: true, priority: true });
+  if (spoken) voice.say(spoken, { force: true, priority: true });
+  else sfx.cue('ui');
 }
 
 let flight = null;
@@ -582,7 +583,6 @@ function renderPlanePanel() {
       b.innerHTML = `<span>${c.icon} ${c.name}</span><small>${count}</small>`;
       b.onclick = () => {
         if (store.planeCat === c.id) return;
-        sfx.cue('ui');
         store.planeCat = c.id;
         save(store);
         menuSay('已切换机型分类');
@@ -695,7 +695,6 @@ function renderVehiclePanel() {
       b.innerHTML = `<span>${c.icon} ${c.name}</span><small>${count}</small>`;
       b.onclick = () => {
         if (store.vehicleCat === c.id) return;
-        sfx.cue('ui');
         store.vehicleCat = c.id;
         save(store);
         menuSay('已切换车辆分类');
@@ -6850,6 +6849,9 @@ window.__extDebug = () => ({
       return [+v.x.toFixed(2), +v.y.toFixed(2), +v.z.toFixed(2)];
     })()
   },
+  phase,
+  bombs: missiles?.bombs?.length || 0,
+  groundFires: missiles?.firePatches?.length || 0,
   raceFinish: () => race?.finish?.(),
   raceTeleport: (t, lateral = 0, yawDelta = 0) => {
     if (!race?.active || !raceTrack || !race.car) return null;

@@ -621,6 +621,22 @@ a, [role="button"] { touch-action: manipulation; }
   color: var(--text);
   box-shadow: 0 0 14px rgba(56, 214, 255, 0.22);
 }
+/* 视角页面：视角切换按钮加大，方便触摸点击（不影响 HUD 环境快捷胶囊） */
+#view-list { gap: 12px; }
+#view-list .env-pill {
+  padding: 18px 26px;
+  min-height: 64px;
+  font-size: 18px;
+  font-weight: 600;
+  gap: 12px;
+  border-radius: 18px;
+}
+#view-list .env-pill .env-icon { font-size: 24px; }
+@media (max-height: 500px) and (orientation: landscape) {
+  #view-list { gap: 8px; }
+  #view-list .env-pill { padding: 12px 18px; min-height: 52px; font-size: 15px; }
+  #view-list .env-pill .env-icon { font-size: 20px; }
+}
 
 /* ---------- HUD：环境快捷条 ---------- */
 .hud-env {

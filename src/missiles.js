@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { applyTargetDamage } from './damage.js';
-import { glowTexture, smokeTexture } from './fx.js';
+import { createFireMaterial, glowTexture, smokeTexture } from './fx.js';
 
 /**
  * 导弹 / 机枪 / 自由落体投放航弹 / 干扰弹系统（三阶段打击：冒烟 → 着火 → 爆炸）
@@ -40,6 +40,7 @@ export class MissileSystem {
     this.missiles = [];
     this.bombs = [];
     this.flares = [];
+    this.firePatches = [];  // 航弹触地后的地面持续燃烧火场
     this.bPuffs = [];
     this.launchGlows = [];
     this.flareCooldown = 0;
@@ -85,6 +86,8 @@ export class MissileSystem {
     this.bombFlameGeo.rotateX(Math.PI / 2);
     this.flareCoreGeo = new THREE.SphereGeometry(0.35, 8, 6);
     this.flareHaloGeo = new THREE.SphereGeometry(0.75, 8, 6);
+    this.fireConeGeo = new THREE.ConeGeometry(1.1, 3.6, 7, 1, true).translate(0, 1.8, 0);
+    this.emberGeo = new THREE.CircleGeometry(5.5, 16).rotateX(-Math.PI / 2);
   }
 
   /** 小翼展机型的武器特效放大系数：战斗机适度放大，客机/运输机保持原尺度 */
@@ -150,6 +153,8 @@ export class MissileSystem {
     this._clearFlares();
     for (const g of this.launchGlows) { this.root.remove(g.sprite); g.sprite.material.dispose(); }
     this.launchGlows = [];
+    for (const f of this.firePatches) this._removeGroundFire(f);
+    this.firePatches = [];
     this.gunDamageAt?.clear();
     this.lastHitResult = null;
     for (const b of this.bursts) {
@@ -343,6 +348,9 @@ export class MissileSystem {
 
   _detonateBomb(b, pos) {
     this.spawnBurst(pos, 2.0);
+    // 触地或近地引爆：留下持续燃烧的地面火场（高空引爆不在地面凭空起火）
+    const groundY = this.traffic?.getHeight?.(pos.x, pos.z) || 0;
+    if (pos.y <= groundY + 32) this.spawnGroundFire(pos, 1.0 + Math.min(0.35, ((b.fxScale || 1) - 1) * 0.35));
     const blast = 78;
     let hitAny = false;
     for (const t of this.getTargets()) {
@@ -355,6 +363,97 @@ export class MissileSystem {
       this.onHit?.(t, pos.clone(), res, 'bomb');
     }
     if (!hitAny) this.onExpire?.();
+  }
+
+  /** 航弹触地火场：余烬 + 7 簇动态火焰舌 + 克制暖光 + 上升烟柱，约 7.5 秒渐熄 */
+  spawnGroundFire(pos, scale = 1.0, life = 7.5) {
+    const s = THREE.MathUtils.clamp(scale, 0.7, 1.5);
+    const groundY = this.traffic?.getHeight?.(pos.x, pos.z) || 0;
+    const group = new THREE.Group();
+    group.position.set(pos.x, groundY + 0.12, pos.z);
+
+    const ember = new THREE.Mesh(this.emberGeo, new THREE.MeshBasicMaterial({
+      color: '#ff5b1f', transparent: true, opacity: 0.32,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+    }));
+    ember.scale.setScalar(s * 0.9);
+    group.add(ember);
+
+    const fireMat = createFireMaterial({ opacity: 0.72 });
+    const flames = [];
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + Math.random() * 0.5;
+      const rad = i === 0 ? 0 : (0.8 + Math.random() * 1.8) * s;
+      const cone = new THREE.Mesh(this.fireConeGeo, fireMat);
+      const bx = Math.cos(a) * rad, bz = Math.sin(a) * rad;
+      cone.position.set(bx, 0, bz);
+      cone.rotation.y = Math.random() * Math.PI * 2;
+      const baseH = (i === 0 ? 1.15 : 0.62 + Math.random() * 0.4) * s;
+      cone.scale.set(0.72 * s, baseH, 0.72 * s);
+      group.add(cone);
+      flames.push({ mesh: cone, bx, bz, baseH, phase: Math.random() * Math.PI * 2, radius: 0.72 * s });
+    }
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({
+      map: glowTexture(), color: '#ff9c3c', transparent: true, opacity: 0.32,
+      blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false
+    }));
+    glow.position.y = 1.8 * s;
+    glow.scale.setScalar(8 * s);
+    group.add(glow);
+
+    const smokes = [];
+    for (let i = 0; i < 5; i++) {
+      const puff = new THREE.Sprite(new THREE.SpriteMaterial({
+        map: smokeTexture(), color: '#3c4147', transparent: true, opacity: 0.18, depthWrite: false
+      }));
+      const a = Math.random() * Math.PI * 2, rad = Math.random() * 1.6 * s;
+      puff.position.set(Math.cos(a) * rad, Math.random() * 5 * s, Math.sin(a) * rad);
+      puff.scale.setScalar((2.2 + Math.random() * 1.2) * s);
+      group.add(puff);
+      smokes.push({ mesh: puff, bx: puff.position.x, bz: puff.position.z, phase: Math.random() * 3 });
+    }
+    this.root.add(group);
+    const patch = { group, ember, fireMat, flames, glow, smokes, scale: s, age: 0, life };
+    this.firePatches.push(patch);
+    return patch;
+  }
+
+  _removeGroundFire(f) {
+    this.root.remove(f.group);
+    f.ember.material.dispose();
+    f.fireMat.dispose();
+    f.glow.material.dispose();
+    for (const s of f.smokes) s.mesh.material.dispose();
+  }
+
+  _updateGroundFires(dt) {
+    for (let i = this.firePatches.length - 1; i >= 0; i--) {
+      const f = this.firePatches[i];
+      f.age += dt;
+      const t = f.age / f.life;
+      if (t >= 1) { this._removeGroundFire(f); this.firePatches.splice(i, 1); continue; }
+      // 前 0.8s 旺燃，随后约 6.7s 缓慢衰减至熄灭
+      const intensity = t < 0.11 ? (0.45 + 0.55 * t / 0.11) : Math.pow(1 - (t - 0.11) / 0.89, 1.35);
+      f.fireMat.uniforms.uTime.value = f.age;
+      f.fireMat.uniforms.uOpacity.value = 0.72 * intensity;
+      f.ember.material.opacity = 0.32 * Math.pow(intensity, 0.7);
+      f.ember.scale.setScalar(f.scale * (0.9 + 0.06 * Math.sin(f.age * 5)));
+      f.glow.material.opacity = 0.32 * intensity;
+      f.glow.scale.setScalar(8 * f.scale * (0.65 + 0.35 * intensity));
+      for (const fl of f.flames) {
+        const flick = 0.72 + 0.2 * Math.sin(f.age * 11 + fl.phase) + 0.12 * Math.cos(f.age * 17 + fl.phase * 1.7);
+        fl.mesh.visible = intensity > 0.01;
+        fl.mesh.scale.set(fl.radius * (0.9 + 0.1 * flick), Math.max(0.03, fl.baseH * flick * intensity), fl.radius * (0.9 + 0.1 * flick));
+        fl.mesh.position.x = fl.bx + Math.sin(f.age * 4.5 + fl.phase) * 0.2 * f.scale;
+        fl.mesh.position.z = fl.bz + Math.cos(f.age * 5.2 + fl.phase) * 0.2 * f.scale;
+      }
+      for (const sm of f.smokes) {
+        const h = ((f.age * 2.4 + sm.phase) % (14 * f.scale));
+        sm.mesh.position.set(sm.bx + Math.sin(f.age * 1.4 + sm.phase) * 0.6, 0.8 + h, sm.bz);
+        sm.mesh.scale.setScalar((2.2 + h * 0.14) * f.scale);
+        sm.mesh.material.opacity = 0.18 * intensity * (1 - h / (14 * f.scale));
+      }
+    }
   }
 
   /** 发射干扰弹：无敌军演习时也可投放红外诱饵，敌军演习时由 EnemySystem 负责诱骗导弹 */
@@ -782,6 +881,7 @@ export class MissileSystem {
   updateBursts(dt) {
     this._updateFlares(dt);
     this._updateLaunchGlows(dt);
+    this._updateGroundFires(dt);
     for (let i = this.bursts.length - 1; i >= 0; i--) {
       const b = this.bursts[i];
       b.age += dt;
@@ -811,6 +911,7 @@ export class MissileSystem {
     this.clear();
     this.scene.remove(this.root);
     for (const g of [this.bodyGeo, this.noseGeo, this.flameGeo, this.trailGeo, this.burstGeo, this.sparkGeo, this.tracerGeo,
-      this.bombBodyGeo, this.bombNoseGeo, this.bombFinGeo, this.bombFlameGeo, this.flareCoreGeo, this.flareHaloGeo]) g.dispose();
+      this.bombBodyGeo, this.bombNoseGeo, this.bombFinGeo, this.bombFlameGeo, this.flareCoreGeo, this.flareHaloGeo,
+      this.fireConeGeo, this.emberGeo]) g.dispose();
   }
 }

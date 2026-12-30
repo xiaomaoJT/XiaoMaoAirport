@@ -179,7 +179,7 @@ assert.equal(track.boostPads[0].cd, 0);
   cf.car.position.set(gapP.x + gapNx * 20, 0, gapP.z + gapNz * 20);
   const nearGap = { ...gapP, s: 40, dist: 20, lateral: 20 };
   cf._collideWalls(nearGap, 1 / 60);
-  assert.ok(Math.abs(nearGap.dist - 11.65) < 0.02, '一圈未完成时出口应仍受护栏约束');
+  assert.ok(Math.abs(nearGap.dist - 12) < 0.02, `一圈未完成时出口应仍受护栏约束 (${nearGap.dist.toFixed(2)})`);
   // 顺序通过 12 个检查点完成一圈
   cf.prevS = 0;
   const p = sampleAt(0);

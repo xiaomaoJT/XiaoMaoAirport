@@ -409,16 +409,17 @@ export class RaceTrack {
     const a = pts[bestIdx], b = pts[bestIdx + 1];
     const s = a.s + (b.s - a.s) * bestF;
     const heading = a.heading + wrapPi(b.heading - a.heading) * bestF;
+    const px = a.x + (b.x - a.x) * bestF, pz = a.z + (b.z - a.z) * bestF;
     const nx = Math.cos(heading), nz = -Math.sin(heading);
     return {
-      dist: Math.sqrt(bestD2), lateral: (x - a.x) * nx + (z - a.z) * nz,
-      s, heading, idx: bestIdx, x: a.x + (b.x - a.x) * bestF,
-      z: a.z + (b.z - a.z) * bestF, y: a.y + (b.y - a.y) * bestF
+      dist: Math.sqrt(bestD2), lateral: (x - px) * nx + (z - pz) * nz,
+      s, heading, idx: bestIdx, f: bestF, x: px, z: pz,
+      y: a.y + (b.y - a.y) * bestF
     };
   }
 
   /** 候选护栏点是否落在任一近道通行带内：重叠处不立主道护栏，避免立柱挡住近道 */
-  _railInShortcut(x, z, margin = 3.4) {
+  _railInShortcut(x, z, margin = 5.0) {
     for (const sc of this.shortcuts) {
       const r = this._projectOpen(sc.points, x, z);
       if (r && r.dist < sc.width / 2 + margin) return true;
@@ -544,12 +545,13 @@ export class RaceTrack {
           );
         }
         // 护栏：首尾 22m 留开口与主道无缝连通；落在主道路面内的段不重复立栏
+        // 护栏外移至 half+4.0，与碰撞边界 half+2.0 + 车身半宽 1.8m 对齐，避免擦栏时车身穿模
         if (p.s >= 22 && p.s <= sc.totalLength - 22) {
           for (const side of [-1, 1]) {
-            const x = p.x + nx * (half + 2.6) * side, z = p.z + nz * (half + 2.6) * side;
-            const qx = qp.x + qnx * (half + 2.6) * side, qz = qp.z + qnz * (half + 2.6) * side;
+            const x = p.x + nx * (half + 4.0) * side, z = p.z + nz * (half + 4.0) * side;
+            const qx = qp.x + qnx * (half + 4.0) * side, qz = qp.z + qnz * (half + 4.0) * side;
             const main = this.nearestMain(x, z);
-            if (!main.shortcut && main.dist < this.width / 2 + 3.4) continue;
+            if (!main.shortcut && main.dist < this.width / 2 + 5.0) continue;
             const a = [x, p.y + 0.85, z], b = [x, p.y + 1.18, z];
             const c = [qx, qp.y + 1.18, qz], d = [qx, qp.y + 0.85, qz];
             pushRail(a, b, c, d);
@@ -1239,8 +1241,9 @@ export class RaceController {
   }
 
   /**
-   * 护栏碰撞：主道 + 近道取「可通行区域并集」，避免分叉/汇合处两套投影互相弹车导致卡死。
-   * 只要车仍在任一路面内就不弹不减速；只有完全离开所有路面才贴到最近边界并回正。
+   * 护栏碰撞：主道 + 近道取「可通行区域并集」，避免分叉/汇合处两套投影互相弹车。
+   * 越界时只沿法向推回超出量并顺墙滑行：不瞬移、不强行回正朝向、不每帧叠乘减速，
+   * 彻底消除近道擦栏时像「自动复位」一样的顿挫感。
    */
   _collideWalls(near, dt) {
     // 自由模式跑完一圈后，从终点右侧缺口驶出即进入开放世界，不再受赛道约束
@@ -1269,29 +1272,35 @@ export class RaceController {
       if (!r || r.dist > sc.width / 2 + 14) continue;
       candidates.push({ x: r.x, z: r.z, heading: r.heading, limit: sc.width / 2 + 2.0 });
     }
+    // 用真实欧氏距离判定越界：近道端点外自然按圆形收口，不会把主道上的车误拉回近道端点
     let best = null, bestExcess = Infinity, bestLat = 0;
     for (const c of candidates) {
       const nx = Math.cos(c.heading), nz = -Math.sin(c.heading);
       const lat = (p.x - c.x) * nx + (p.z - c.z) * nz;
-      const excess = Math.abs(lat) - c.limit;
+      const excess = Math.hypot(p.x - c.x, p.z - c.z) - c.limit;
       if (excess < bestExcess) { bestExcess = excess; best = c; bestLat = lat; }
     }
     if (!best || bestExcess <= 0) return;
     const sign = Math.sign(bestLat) || 1, nx = Math.cos(best.heading), nz = -Math.sin(best.heading);
-    // 贴护栏留 0.35m 余量，下一帧即回到合法区域，不再每帧反复乘 0.55 卡成 0 km/h
-    const clampDist = best.limit - 0.35;
-    p.x = best.x + nx * sign * clampDist;
-    p.z = best.z + nz * sign * clampDist;
+    // 只推回越界量，保留沿墙切向位移，绝不把车瞬移钉到固定半径
+    p.x -= nx * sign * bestExcess;
+    p.z -= nz * sign * bestExcess;
     p.y = this.world.groundHeight(p.x, p.z) + 0.16;
-    near.dist = clampDist;
-    this.yaw = best.heading + wrapPi(this.yaw - best.heading) * 0.35;
+    near.dist = Math.hypot(p.x - best.x, p.z - best.z);
+    // 顺墙轻推朝向（每次仅 3%，且按与当前朝向最接近的切线方向，不会掉头）
+    const tangent = Math.abs(wrapPi(this.yaw - best.heading)) < Math.PI / 2 ? best.heading : best.heading + Math.PI;
+    this.yaw = tangent + wrapPi(this.yaw - tangent) * 0.97;
     this.velYaw = wrapPi(this.yaw + this.slip);
     this.car.rotation.y = this.yaw;
-    if (this.wallCooldown <= 0) {
-      this.speed *= 0.6;
-      this.slip *= 0.25;
-      this.wallCooldown = 0.65;
-      this.onEvent?.('tip', { text: '🛡 撞到护栏，已减速回正', ms: 1100 });
+    const vx = -Math.sin(this.velYaw) * this.speed, vz = -Math.cos(this.velYaw) * this.speed;
+    const vn = (vx * nx + vz * nz) * sign; // >0 表示正朝护栏外冲
+    const severe = bestExcess > 4; // 被顶飞/瞬移到路面外时的兜底，与轻微擦栏区分
+    if (this.wallCooldown <= 0 && (severe || vn > 0.5)) {
+      const impact = Math.min(1, Math.max(0, vn) / Math.max(1, Math.abs(this.speed)));
+      this.speed *= severe ? 0.55 : (1 - 0.30 * impact); // 擦栏几乎不掉速，正撞最多损失 30%
+      this.slip *= 0.4;
+      this.wallCooldown = 0.9;
+      this.onEvent?.('tip', { text: severe ? '🛡 撞到护栏，已减速回正' : '🛡 擦到护栏，已顺墙减速', ms: 900 });
       for (const s of [-1, 1]) {
         this._spawnFx(this.fx.smoke, new THREE.Vector3(p.x + nx * s, p.y + 0.6, p.z + nz * s), 0.45, 0, 0.9);
       }

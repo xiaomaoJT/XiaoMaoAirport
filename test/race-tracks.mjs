@@ -205,6 +205,36 @@ for (const sc of hair.shortcuts) {
   assert.equal(ctrl.nitroTimer, 0);
   assert.ok(Math.abs(wrap(ctrl.yaw - p.heading)) < 0.02, '复位朝向未回正');
 }
+// 近道擦栏：只推回越界量、不瞬移、不强行回正朝向、不骤降速度（消除「自动复位」体感）
+{
+  const sc = hair.shortcuts.find(s => s.id === 'sc-hairpin');
+  const p = sc.points[Math.floor(sc.points.length * 0.45)];
+  const nx = Math.cos(p.heading), nz = -Math.sin(p.heading);
+  const limit = sc.width / 2 + 2.0;
+  const startX = p.x + nx * (limit + 1.2), startZ = p.z + nz * (limit + 1.2);
+  ctrl.car.position.set(startX, 0.16, startZ);
+  ctrl.yaw = p.heading + 0.18;
+  ctrl.velYaw = ctrl.yaw;
+  ctrl.speed = 45;
+  ctrl.slip = 0;
+  ctrl.wallCooldown = 0;
+  const before = ctrl.car.position.clone(), beforeYaw = ctrl.yaw;
+  const near = hair.nearestOnTrack(startX, startZ, ctrl.trackHint);
+  ctrl._collideWalls(near, 1 / 60);
+  const push = Math.hypot(ctrl.car.position.x - before.x, ctrl.car.position.z - before.z);
+  assert.ok(push <= 1.35, `近道擦栏被瞬移 ${push.toFixed(2)}m`);
+  assert.ok(Math.abs(wrap(ctrl.yaw - beforeYaw)) < 0.02, `近道擦栏被强行回正 ${Math.abs(wrap(ctrl.yaw - beforeYaw)).toFixed(3)}rad`);
+  assert.ok(ctrl.speed > 40, `近道擦栏骤降速度至 ${ctrl.speed.toFixed(1)}m/s`);
+  assert.ok(near.dist <= limit + 0.05, '近道擦栏后仍越界');
+}
+// _projectOpen 横向距离口径必须与欧氏距离一致（急弯处旧版用线段起点会造成误判）
+for (const sc of hair.shortcuts) {
+  for (const p of sc.points) {
+    const nx = Math.cos(p.heading), nz = -Math.sin(p.heading);
+    const r = hair._projectOpen(sc.points, p.x + nx * 3, p.z + nz * 3);
+    assert.ok(Math.abs(Math.abs(r.lateral) - r.dist) < 0.05, `${sc.id} 急弯横向距离计算偏差 ${Math.abs(Math.abs(r.lateral) - r.dist).toFixed(2)}m`);
+  }
+}
 ctrl.stop();
 
 loop.dispose();
